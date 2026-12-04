@@ -180,8 +180,15 @@ textarea { width: 100%; min-height: 80px; resize: vertical; background: var(--pa
 textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
 .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; align-items: center; }
 .msg { margin-right: auto; font-size: 13px; color: var(--red); }
-.btn { border-radius: 10px; padding: 9px 16px; font: 500 14px var(--font); cursor: pointer; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); }
+.btn { border-radius: 9px; padding: 9px 14px; font: 600 14px var(--font); cursor: pointer; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); }
 .btn:hover { border-color: var(--muted); }
+.btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.btn .action-icon { display: inline-block; width: 1.1em; margin-right: .4em; text-align: center; }
+.btn.catalog-link:not([hidden]) { display: inline-flex; align-items: center; gap: 7px; color: var(--cyan); text-decoration: none; border-color: #2ef2ff55; }
+.btn.catalog-link:hover { border-color: var(--cyan); box-shadow: 0 0 12px #2ef2ff45; }
+.btn.catalog-link svg { width: 15px; height: 15px; }
+.btn.amber { color: var(--amber); border-color: #ffc53d66; }
+.btn.amber:hover { border-color: var(--amber); background: #ffc53d15; }
 .btn.go { border-color: var(--green); color: var(--green); box-shadow: 0 0 12px rgba(61,255,158,.25); }
 .btn.go:hover { background: rgba(61,255,158,.1); }
 .btn.hot { border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 12px rgba(46,242,255,.25); }
@@ -260,7 +267,9 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
   <span class="pill maint" id="maint" hidden title="El operador está cambiando cosas: el tablero no inicia nada hasta que termine">mantenimiento</span>
   <div class="live" id="live"><i></i><span>conectando</span></div>
   <button class="btn bot-open" id="bot-open" title="Pide ayuda al operador con un problema del tablero"><span id="bot-face"></span>Operador</button>
-  <a class="btn" id="board-catalog" href="/" hidden>Tableros</a>
+  <a class="btn catalog-link" id="board-catalog" href="/" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true" focusable="false"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg>Tableros
+  </a>
   <button class="btn power" id="close-board" title="Cerrar el tablero">⏻ Cerrar tablero</button>
 </header>
 <main>
@@ -289,12 +298,12 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
       <option value="full">Acceso total</option>
     </select>
     <span id="bot-about"></span>
-    <button class="btn" id="bot-new" title="Empieza otra conversación con un agente nuevo">Nueva conversación</button>
+    <button class="btn" id="bot-new" title="Empieza otra conversación con un agente nuevo"><span class="action-icon" aria-hidden="true">+</span>Nueva conversación</button>
   </div>
   <div class="body" id="bot-body"></div>
   <div class="foot">
     <textarea id="bot-text" placeholder="¿Qué le pasa al tablero?"></textarea>
-    <div class="actions"><span class="msg" id="bot-msg"></span><button class="btn" id="bot-stop" hidden>Detener</button><button class="btn go" id="bot-send">Enviar</button></div>
+    <div class="actions"><span class="msg" id="bot-msg"></span><button class="btn danger" id="bot-stop" hidden><span class="action-icon" aria-hidden="true">■</span>Detener</button><button class="btn go" id="bot-send"><span class="action-icon" aria-hidden="true">↗</span>Enviar</button></div>
   </div>
 </aside>
 <div class="toast" id="toast"></div>
@@ -973,7 +982,7 @@ function renderFoot(f, full) {
   $("p-foot").dataset.key = key;
   const draft = $("feedback")?.value || "";
   let html = "", buttons = "";
-  if (f.status === "ready") buttons = `<button class="btn hot" data-act="start">Iniciar</button>`;
+  if (f.status === "ready") buttons = `<button class="btn hot" data-act="start"><span class="action-icon" aria-hidden="true">▷</span>Iniciar</button>`;
   if (f.status === "approval") {
     html = `<textarea id="feedback" placeholder="Qué cambiarías (obligatorio para pedir cambios)"></textarea>`;
     // Try the real app by hand before deciding: one button per way the project lists, a stop for the running one.
@@ -981,7 +990,7 @@ function renderFoot(f, full) {
     if (trial && trial.targets.length) html += `<div class="answers"><span class="hint">Pruébala a mano${trial.running ? `: «${esc(trial.running)}» en marcha` : ""}</span>${trial.targets.map((t) => trial.running === t.name
       ? `<button class="btn" data-untry="${esc(t.name)}">■ Parar ${esc(t.name)}</button>`
       : `<button class="btn" data-try="${esc(t.name)}" title="${esc(t.open || "Arranca la app")}">▶ Probar ${esc(t.name)}</button>`).join("")}${trial.error ? `<span class="hint">${esc(trial.error)}</span>` : ""}</div>`;
-    buttons = `<button class="btn" data-act="revise">Pedir cambios</button><button class="btn go" data-act="approve">${esc(state.nodes.find((node) => (node.stages || []).includes(f.stage))?.approve || "Aprobar")}</button>`;
+    buttons = `<button class="btn amber" data-act="revise"><span class="action-icon" aria-hidden="true">↶</span>Pedir cambios</button><button class="btn go" data-act="approve"><span class="action-icon" aria-hidden="true">✓</span>${esc(state.nodes.find((node) => (node.stages || []).includes(f.stage))?.approve || "Aprobar")}</button>`;
   }
   if (f.status === "blocked") {
     // The agent's suggested answers, the recommended one first; any other answer goes in the text box.
@@ -991,7 +1000,7 @@ function renderFoot(f, full) {
     buttons = `<button class="btn${options ? "" : " go"}" data-act="answer">Responder</button>`;
   }
   if (f.status === "error") buttons = (f.diagnoses_left > 0 ? `<button class="btn" data-act="diagnose" title="Un agente investiga el error en el worktree, lo arregla y reintenta la etapa">Diagnosticar y arreglar</button>` : "")
-    + `<button class="btn hot" data-act="retry">Reintentar</button>`;
+    + `<button class="btn hot" data-act="retry"><span class="action-icon" aria-hidden="true">↻</span>Reintentar</button>`;
   if (f.status === "done") buttons = `<button class="btn" data-act="archive">Quitar del tablero</button>`;
   if (f.status === "working" || f.status === "queued") buttons = f.pausing ? (f.pausing === "step" ? `<button class="btn" data-act="resume">No pausar</button><button class="btn" data-pause="now" title="Detiene ya al agente; se pierde lo que lleva de esta sesión">Pausar ya</button>` : "")
     : `<button class="btn" data-pause="now" title="Detiene ya al agente; se pierde lo que lleva de esta sesión">Pausar ya</button><button class="btn go" data-pause="step" title="Deja terminar la sesión del agente y no empieza la siguiente"><small>Recomendada</small>Pausar al acabar la sesión</button>`;

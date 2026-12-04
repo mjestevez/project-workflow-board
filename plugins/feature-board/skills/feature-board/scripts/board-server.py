@@ -27,6 +27,38 @@ agent_tools = importlib.import_module("board-agents")
 EXECUTORS = tuple(agent_tools.PACKAGES)
 PROJECT = r"[a-z0-9][a-z0-9-]{0,62}"
 MAX_BODY = 128 * 1024
+PORTAL_STYLE = engine.PAGE.with_name("portal.css").read_text(encoding="utf-8")
+ICONS = {
+    "grid": "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+    "agents": "M7 8h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3Zm5 0V4m-2 0h4M8 13h.01M16 13h.01M9 17h6",
+    "git": "M6 9v6m12-6v2a4 4 0 0 1-4 4H6m2-8a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm12 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM8 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
+    "plus": "M12 5v14M5 12h14",
+    "play": "m8 5 12 7-12 7V5Z",
+    "open": "M13 5h6v6m0-6-8 8m5 0v5H5V7h5",
+    "power": "M12 3v9m5-6a8 8 0 1 1-10 0",
+    "refresh": "M19 11a7 7 0 0 0-12-5L4 9m0 0V4m0 5h5m-4 4a7 7 0 0 0 12 5l3-3m0 0v5m0-5h-5",
+    "download": "M12 4v11m-4-4 4 4 4-4M5 16v4h14v-4",
+    "link": "m10 13 4-4m-6 7-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0m5-2 1-1a3 3 0 0 1 4 4l-4 4a3 3 0 0 1-4 0",
+    "send": "m4 5 16 7-16 7 3-7-3-7Zm3 7h13",
+    "close": "m6 6 12 12M18 6 6 18",
+    "back": "M19 12H5m0 0 6 6m-6-6 6-6",
+}
+
+
+def icon(name):
+    return (f'<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" '
+            f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
+            f'<path d="{ICONS[name]}"/></svg>')
+
+
+def button(label, symbol, tone="secondary", disabled=False):
+    return (f'<button type="submit" class="action {tone}"{" disabled" if disabled else ""}>'
+            f'{icon(symbol)}{escape(label)}</button>')
+
+
+def action_link(href, label, symbol, tone="secondary", external=False):
+    target = ' target="_blank" rel="noopener noreferrer"' if external else ""
+    return f'<a class="action {tone}" href="{escape(href)}"{target}>{icon(symbol)}{escape(label)}</a>'
 
 
 def repository_url(value):
@@ -163,27 +195,48 @@ def dashboard(catalog):
         branch = config.get("branch", "")
         branches = sorted(set(config["branches"]) | ({branch} if branch else set()))
         if active:
-            controls = f"""<p>Activo · {escape(active['base'])} · {escape(active['executor'])}</p>
-                <p><a href="{prefix}">Abrir tablero</a></p>
-                <form action="/projects/{name}/close" method="post"><button>Esperar y cerrar</button></form>"""
+            controls = f"""<p class="metadata">{escape(active['base'])} · {escape(active['executor'])}</p>
+                <div class="actions">{action_link(prefix, "Abrir tablero", "open", "launch")}
+                <form action="/projects/{name}/close" method="post">
+                {button("Esperar y cerrar", "power", "warning")}</form></div>"""
         else:
-            controls = f"""<form action="/projects/{name}/start" method="post">
-                <label>Rama <select name="branch" required>{options(branches, branch)}</select></label>
-                <label>Agente <select name="executor" required>{options(installed, config.get('executor'))}</select></label>
-                <label>Workflow <select name="workflow" required>
-                {options(catalog.workflows, config.get('workflow'))}</select></label>
-                <label><input type="checkbox" name="push" {"checked" if config.get("push") else ""}>
-                Publicar tras integrar</label><button {"disabled" if not installed or not branches else ""}>Levantar tablero</button>
-                </form><form action="/projects/{name}/refresh" method="post"><button>Actualizar ramas</button></form>"""
+            controls = f"""<form class="form-stack" action="/projects/{name}/start" method="post">
+                <div class="field-grid">
+                    <label>Rama <select name="branch" required>{options(branches, branch)}</select></label>
+                    <label>Agente <select name="executor" required>{options(installed, config.get('executor'))}</select></label>
+                    <label>Workflow <select name="workflow" required>
+                    {options(catalog.workflows, config.get('workflow'))}</select></label>
+                </div>
+                <div class="actions">
+                    {button("Levantar tablero", "play", "launch", disabled=not installed or not branches)}
+                    <label class="check"><input type="checkbox" name="push" {"checked" if config.get("push") else ""}>
+                    Publicar tras integrar</label>
+                </div>
+                </form><form action="/projects/{name}/refresh" method="post">{button("Actualizar ramas", "refresh")}</form>"""
         title = escape(config.get("name", name))
-        cards.append((not active, f"<section><h2>{title}</h2><p>{escape(config['remote'])}</p>{controls}</section>"))
-    status = "" if installed else "<p>No hay agentes disponibles en el servidor.</p>"
+        status = '<span class="badge ready">Activo</span>' if active else '<span class="badge">Sin arrancar</span>'
+        cards.append((not active, f"""<section class="panel project-card{' active' if active else ''}">
+            <header class="panel-head"><span class="panel-mark">{icon("git")}</span>
+                <div class="panel-title"><h2>{title}</h2><p class="remote">{escape(config['remote'])}</p></div>
+                {status}
+            </header>{controls}</section>"""))
+    notice = "" if installed else '<p class="feedback">No hay agentes disponibles en el servidor.</p>'
+    projects = "".join(card for _, card in sorted(cards))
+    empty = f'<p class="panel empty">{icon("git")} Aún no hay proyectos.</p>' if not cards else ""
+    active_count = sum(not stopped for stopped, _ in cards)
+    summary = f"{len(cards)} {'proyecto' if len(cards) == 1 else 'proyectos'} · {active_count} {'activo' if active_count == 1 else 'activos'}"
     return page("Tableros", f"""
-        <nav><a href="/agents">Agentes</a></nav>{status}{''.join(card for _, card in sorted(cards))}
-        <section><h2>Añadir proyecto</h2><form action="/projects" method="post">
-        <label>Nombre <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{{0,62}}"></label>
-        <label>URL Git <input name="remote" required placeholder="git@github.com:equipo/proyecto.git"></label>
-        <button>Añadir</button></form></section>""")
+        {notice}<div class="workspace">
+            <div class="project-list">{projects}{empty}</div>
+            <section class="panel add-project">
+                <header class="panel-head"><span class="panel-mark">{icon("plus")}</span><h2>Añadir proyecto</h2></header>
+                <form class="form-stack" action="/projects" method="post">
+                    <label>Nombre <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{{0,62}}"></label>
+                    <label>URL Git <input name="remote" required placeholder="git@github.com:equipo/proyecto.git"></label>
+                    {button("Añadir proyecto", "plus", "primary")}
+                </form>
+            </section>
+        </div>""", current="/", summary=summary)
 
 
 def agents_page(agents):
@@ -197,27 +250,32 @@ def agents_page(agents):
         installed = agents.executable(name)
         controls = ""
         if agents.supported and not busy:
-            action, button = ("login", "Conectar") if installed else ("install", "Instalar")
+            action, label, symbol, tone = ("login", "Conectar", "link", "connect") if installed else (
+                "install", "Instalar", "download", "primary")
             fields = ""
             if name == "opencode" and installed:
-                fields = """<label>Proveedor <input name="provider" placeholder="anthropic" required></label>
-                    <label>Método <input name="method" value="key" required></label>
-                    <a href="https://opencode.ai/docs/cli/providers/" target="_blank" rel="noopener noreferrer">Métodos de conexión</a>"""
-            controls = f'<form action="/agents/{name}/{action}" method="post">{fields}<button>{button}</button></form>'
+                fields = """<div class="field-grid">
+                        <label>Proveedor <input name="provider" placeholder="anthropic" required></label>
+                        <label>Método <input name="method" value="key" required></label>
+                    </div>
+                    <a class="help-link" href="https://opencode.ai/docs/cli/providers/" target="_blank" rel="noopener noreferrer">Métodos de conexión</a>"""
+            controls = f'''<form class="form-stack" action="/agents/{name}/{action}" method="post">
+                {fields}<div class="actions">{button(label, symbol, tone)}</div></form>'''
         if task and task[0] == name:
             _, action, result, link, code, terminal = task
             if result == "running":
                 state = "Instalando…" if action == "install" else "Conectando…"
                 if link:
-                    controls += f'<p><a href="{escape(link)}" target="_blank" rel="noopener noreferrer">Abrir autorización</a></p>'
+                    controls += f'<div class="actions">{action_link(link, "Abrir autorización", "open", "connect", external=True)}</div>'
                 if code:
-                    controls += f"<p>Código de un solo uso <strong>{escape(code)}</strong></p>"
+                    controls += f'<p class="device-code">Código de un solo uso <strong>{escape(code)}</strong></p>'
                 if terminal:
-                    controls += f"""<form action="/agents/{name}/submit" method="post">
+                    controls += f"""<form class="form-stack" action="/agents/{name}/submit" method="post">
                         <label>Código o clave <input name="value" type="password" maxlength="2048" autocomplete="off"></label>
-                        <button>Enviar o continuar</button></form>"""
-                controls += f"""<form action="/agents/{name}/cancel" method="post"><button>Cancelar</button>
-                    <a href="/agents">Actualizar estado</a></form>"""
+                        <div class="actions">{button("Enviar o continuar", "send", "primary")}</div></form>"""
+                controls += f"""<div class="actions"><form action="/agents/{name}/cancel" method="post">
+                    {button("Cancelar", "close", "danger")}</form>
+                    {action_link("/agents", "Actualizar estado", "refresh")}</div>"""
                 refresh = not (terminal or link)
             else:
                 messages = {
@@ -226,28 +284,40 @@ def agents_page(agents):
                     "expired": "Ha caducado el tiempo de la operación.",
                     "cancelled": "Operación cancelada.",
                 }
-                controls = f"<p>{messages[result]}</p>" + controls
-        details = f"{state} · {version}" if version else state
-        cards.append(f"<section><h2>{title}</h2><p>{escape(details)}</p>{controls}</section>")
-    availability = "" if agents.supported else "<p>La gestión de agentes requiere Linux y una cuenta sin privilegios.</p>"
-    return page("Agentes", f'<nav><a href="/">Tableros</a></nav>{availability}{"".join(cards)}', refresh=refresh)
+                controls = f'<p class="feedback {result}" role="status">{messages[result]}</p>' + controls
+        badge = "ready" if state == "Listo" else "waiting" if installed else ""
+        version_label = f'<span class="version">{escape(version)}</span>' if version else ""
+        cards.append(f"""<section class="panel agent-card {name}">
+            <header class="panel-head"><span class="panel-mark">{icon("agents")}</span>
+                <div class="panel-title"><h2>{title}</h2><div class="agent-state">
+                    <span class="badge {badge}">{escape(state)}</span>{version_label}
+                </div></div>
+            </header>{controls}</section>""")
+    availability = "" if agents.supported else '<p class="feedback">La gestión de agentes requiere Linux y una cuenta sin privilegios.</p>'
+    return page("Agentes", f'{availability}<div class="agent-grid">{"".join(cards)}</div>', current="/agents", refresh=refresh)
 
 
-def page(title, content, refresh=False):
+def page(title, content, current=None, summary="", refresh=False):
     reload = '<meta http-equiv="refresh" content="2;url=/agents">' if refresh else ""
-    return f"""<!doctype html><html lang="es"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">{reload}<title>{title}</title>
-    <style>
-    :root {{ color-scheme: dark; font: 16px system-ui; background: #10141d; color: #eef2ff }}
-    main {{ max-width: 62rem; margin: auto; padding: 1.5rem }}
-    nav {{ margin-bottom: 1rem }}
-    section {{ border: 1px solid #3a4760; border-radius: .6rem; padding: 1rem; margin-bottom: 1rem }}
-    h2 {{ margin-top: 0 }} p {{ overflow-wrap: anywhere }}
-    form {{ display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin: .5rem 0 }}
-    label {{ display: grid; gap: .25rem }} label:has(input[type=checkbox]) {{ display: flex }}
-    input, select, button {{ font: inherit; padding: .5rem }}
-    a {{ color: #a9cbff }} button {{ cursor: pointer }}
-    </style><main><h1>{title}</h1>{content}</main></html>"""
+    links = "".join(
+        f'<a class="nav-item" href="{href}"{" aria-current=page" if href == current else ""}>{icon(symbol)}{label}</a>'
+        for href, label, symbol in (("/", "Tableros", "grid"), ("/agents", "Agentes", "agents"))
+    )
+    subtitle = f'<p class="summary">{escape(summary)}</p>' if summary else ""
+    return f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">{reload}<title>{escape(title)} · Workflow Board</title>
+    <style>{PORTAL_STYLE}</style></head>
+    <body><header class="topbar"><div class="shell">
+        <a class="brand" href="/"><span class="brand-mark">{icon("grid")}</span><span>Workflow <strong>Board</strong></span></a>
+        <nav class="navigation" aria-label="Navegación principal">{links}</nav>
+    </div></header>
+    <main class="shell"><div class="page-title"><h1>{escape(title)}</h1>{subtitle}</div>{content}</main></body></html>"""
+
+
+def message_page(title, message=""):
+    details = f"<pre>{escape(message)}</pre>" if message else ""
+    return page(title, f'<section class="panel error-panel">{details}'
+                f'{action_link("/", "Volver a tableros", "back", "primary")}</section>')
 
 
 def handler(catalog, origins, password, lan=None):
@@ -321,8 +391,7 @@ def handler(catalog, origins, password, lan=None):
                     return self.project_action(path)
                 return self.reply(404)
             except (ValueError, engine.WorkflowError, subprocess.SubprocessError, OSError) as error:
-                return self.reply(409, page("No se pudo completar la operación",
-                                           f'<pre>{escape(str(error))}</pre><a href="/">Volver a tableros</a>'))
+                return self.reply(409, message_page("No se pudo completar la operación", str(error)))
 
         def body(self):
             length = int(self.headers.get("Content-Length", "0"))
@@ -369,7 +438,7 @@ def handler(catalog, origins, password, lan=None):
                 return self.reply(404)
             info = catalog.active(name)
             if not info:
-                return self.reply(404, page("Tablero cerrado", '<a href="/">Volver a tableros</a>'))
+                return self.reply(404, message_page("Tablero cerrado"))
             body = b'{"mode":"idle"}' if close else self.body() if self.command == "POST" else None
             headers = {"X-Board-Token": info["token"], "Content-Type": "application/json"}
             with closing(http.client.HTTPConnection("127.0.0.1", info["port"], timeout=45)) as backend:
