@@ -1,0 +1,18 @@
+{
+  "skills": [
+    {
+      "name": "feature-board",
+      "version": "855a0d725ad35adf57bea83811683f9e63d2589f1e05b64e19d247acbb504d97",
+      "files": [
+        "SKILL.md",
+        "agents/openai.yaml",
+        "assets/board.html",
+        "assets/opencode-guard/index.js",
+        "assets/opencode-guard/package.json",
+        "references/feature-board.md",
+        "scripts/feature-board.py",
+        "scripts/read_guard.py"
+      ]
+    }
+  ]
+}

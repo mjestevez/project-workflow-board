@@ -1,0 +1,14 @@
+{
+  "name": "mjestevez-workflow-board",
+  "description": "Local web board for agent workflows.",
+  "owner": {
+    "name": "mjestevez"
+  },
+  "plugins": [
+    {
+      "name": "feature-board",
+      "source": "./plugins/feature-board",
+      "description": "Optional web board for Project Workflow: run features through the workflow's steps and approve them on a local web page."
+    }
+  ]
+}

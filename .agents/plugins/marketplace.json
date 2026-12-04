@@ -1,0 +1,20 @@
+{
+  "name": "mjestevez-workflow-board",
+  "interface": {
+    "displayName": "MJ Estevez Workflow Board"
+  },
+  "plugins": [
+    {
+      "name": "feature-board",
+      "source": {
+        "source": "local",
+        "path": "./plugins/feature-board"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
