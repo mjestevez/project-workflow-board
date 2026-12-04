@@ -91,8 +91,8 @@ class Agents:
                 return "", "Instalado"
         self.prefix.mkdir(exist_ok=True, mode=0o700)
         result = self.probe([executable, "--version"])
-        version_match = re.search(r"\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b", result.stdout) if result and result.returncode == 0 else None
-        version = version_match[0] if version_match else ""
+        version_match = re.search(r"\bv?(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)\b", result.stdout) if result and result.returncode == 0 else None
+        version = version_match[1] if version_match else ""
         command = {
             "codex": ["login", "status"],
             "claude": ["auth", "status"],

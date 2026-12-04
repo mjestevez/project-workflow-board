@@ -145,6 +145,17 @@ class RemoteBoardTest(unittest.TestCase):
 
 
 class AgentCommandsTest(unittest.TestCase):
+    def test_opencode_status_reads_a_version_with_v_prefix(self):
+        tools = remote.agent_tools
+        with tempfile.TemporaryDirectory() as directory:
+            agents = tools.Agents(Path(directory))
+            version = subprocess.CompletedProcess([], 0, stdout="opencode v2.4.4\n")
+            credentials = subprocess.CompletedProcess([], 0, stdout="[]")
+            with patch.object(tools.Agents, "supported", new_callable=PropertyMock, return_value=True), \
+                    patch.object(agents, "executable", return_value="opencode"), \
+                    patch.object(agents, "probe", side_effect=[version, credentials]):
+                self.assertEqual(agents.status("opencode"), ("2.4.4", "Sin credenciales guardadas"))
+
     def test_commands_use_fixed_packages_and_provider_identifiers(self):
         tools = remote.agent_tools
         with tempfile.TemporaryDirectory() as directory, patch.object(tools.Agents, "supported", new_callable=PropertyMock,
