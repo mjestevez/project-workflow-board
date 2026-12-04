@@ -307,6 +307,10 @@ Para dejarlo en marcha tras reiniciar la VM, ejecuta el comando con systemd. Una
 
 Limita el puerto HTTPS del panel en el firewall de la VM a tu LAN. Para acceder desde fuera de casa, permite también el acceso desde tus dispositivos autorizados por VPN y deja el puerto del panel sin redirigir en el router.
 
+Para una instalación privada sin contraseña, añade `--allow-unauthenticated-from CIDR` al comando con TLS directo y sustituye `CIDR` por la subred autorizada. El panel verifica la dirección IP del cliente y exige que cada petición de escritura provenga del mismo origen HTTPS. En este modo puedes omitir `WORKFLOW_BOARD_PASSWORD`. Todos los dispositivos de la subred autorizada podrán gestionar los tableros y agentes.
+
+Puedes repetir `--origin` para aceptar tanto el nombre como la IP. Incluye ambos como nombres alternativos en el certificado. Si el router no publica nombres locales, Avahi puede anunciar `workflow-board.local` mediante mDNS en la misma red. Permite UDP 5353 para mDNS en esa red, además del puerto HTTPS del panel.
+
 ### Instalar y conectar agentes
 
 En **Agentes**, pulsa **Instalar** para descargar Codex, Claude Code u OpenCode 2 desde sus paquetes oficiales de npm. El panel instala las versiones fijadas en el código bajo `.agent-cli` en el directorio de datos, con la cuenta del servicio y sin `sudo`. También detecta las CLI que ya están en el `PATH` del servicio. La instalación requiere salida HTTPS al registro de npm.

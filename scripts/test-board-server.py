@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from ipaddress import ip_network
 from pathlib import Path
 from unittest.mock import PropertyMock, patch
 from urllib.parse import urlencode
@@ -24,10 +25,10 @@ AUTH = "Basic " + base64.b64encode(f"board:{PASSWORD}".encode()).decode()
 
 
 class RemoteBoardTest(unittest.TestCase):
-    def request(self, path, *, form=None, authorization=AUTH, origin=ORIGIN, events=False):
+    def request(self, path, *, form=None, authorization=AUTH, origin=ORIGIN, host="board.test", events=False):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
         try:
-            headers = {"Host": "board.test", "Authorization": authorization}
+            headers = {"Host": host, "Authorization": authorization}
             if origin:
                 headers["Origin"] = origin
             connection.request("GET" if form is None else "POST", path,
@@ -68,7 +69,7 @@ class RemoteBoardTest(unittest.TestCase):
             self.catalog = remote.Catalog(root / "state", {"feature-flow": WORKFLOW}, 1)
             with patch.dict(os.environ, rewrite), patch.object(self.catalog.agents, "executable", return_value="codex"):
                 with remote.ThreadingHTTPServer(("127.0.0.1", 0),
-                                                remote.handler(self.catalog, ORIGIN, PASSWORD)) as self.server:
+                                                remote.handler(self.catalog, [ORIGIN], PASSWORD)) as self.server:
                     worker = threading.Thread(target=self.server.serve_forever)
                     worker.start()
                     try:
@@ -120,7 +121,7 @@ class RemoteBoardTest(unittest.TestCase):
             catalog = remote.Catalog(Path(directory), {}, 1)
             agents = catalog.agents
             with patch.object(agents, "start") as start, patch.object(agents, "submit") as submit:
-                with remote.ThreadingHTTPServer(("127.0.0.1", 0), remote.handler(catalog, ORIGIN, PASSWORD)) as self.server:
+                with remote.ThreadingHTTPServer(("127.0.0.1", 0), remote.handler(catalog, [ORIGIN], PASSWORD)) as self.server:
                     worker = threading.Thread(target=self.server.serve_forever)
                     worker.start()
                     try:
@@ -139,6 +140,31 @@ class RemoteBoardTest(unittest.TestCase):
                         self.assertEqual(status, 303)
                         self.assertNotIn(b"test-secret", body)
                         submit.assert_called_once_with("opencode", "test-secret")
+                    finally:
+                        self.server.shutdown()
+                        worker.join()
+
+    def test_passwordless_lan_limits_source_and_matches_origin_to_host(self):
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = remote.Catalog(Path(directory), {}, 1)
+            origins = [ORIGIN, "https://board.local"]
+            for cidr, allowed in (("127.0.0.0/8", 200), ("192.0.2.0/24", 403)):
+                server_handler = remote.handler(catalog, origins, "", ip_network(cidr))
+                with remote.ThreadingHTTPServer(("127.0.0.1", 0), server_handler) as self.server:
+                    worker = threading.Thread(target=self.server.serve_forever)
+                    worker.start()
+                    try:
+                        self.assertEqual(self.request("/", authorization="")[0], allowed)
+                        self.assertEqual(self.request("/", authorization="", host="board.local")[0], allowed)
+                        self.assertEqual(self.request("/", authorization="", host="other.local")[0], 421)
+                        if allowed == 200:
+                            with patch.object(catalog.agents, "start") as start:
+                                self.assertEqual(self.request("/agents/codex/install", form={}, authorization="",
+                                                              host="board.local", origin=ORIGIN)[0], 403)
+                                start.assert_not_called()
+                                self.assertEqual(self.request("/agents/codex/install", form={}, authorization="",
+                                                              host="board.local", origin=origins[1])[0], 303)
+                                start.assert_called_once()
                     finally:
                         self.server.shutdown()
                         worker.join()

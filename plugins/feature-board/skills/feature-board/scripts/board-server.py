@@ -1,4 +1,4 @@
-"""Host private workflow boards behind a single authenticated entry point."""
+"""Host private workflow boards behind a single HTTPS entry point."""
 
 import argparse
 import base64
@@ -6,6 +6,7 @@ import binascii
 import hashlib
 import http.client
 import importlib
+from ipaddress import ip_address, ip_network
 import os
 import re
 import secrets
@@ -239,9 +240,9 @@ def page(title, content, refresh=False):
     </style><main><h1>{title}</h1>{content}</main></html>"""
 
 
-def handler(catalog, origin, password):
+def handler(catalog, origins, password, lan=None):
     expected = hashlib.sha256(f"board:{password}".encode()).digest()
-    host = urlsplit(origin).netloc.lower()
+    origins_by_host = {urlsplit(origin).netloc.lower(): origin for origin in origins}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -283,9 +284,13 @@ def handler(catalog, origin, password):
             self.dispatch()
 
         def dispatch(self):
-            if self.headers.get("Host", "").lower() != host:
+            origin = origins_by_host.get(self.headers.get("Host", "").lower())
+            if origin is None:
                 return self.reply(421)
-            if not self.authenticated():
+            if lan is not None:
+                if ip_address(self.client_address[0]) not in lan:
+                    return self.reply(403)
+            elif not self.authenticated():
                 return
             if self.command == "POST" and self.headers.get("Origin") != origin:
                 return self.reply(403)
@@ -389,20 +394,28 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", required=True, type=Path)
     parser.add_argument("--workflow", required=True, action="append", type=Path)
-    parser.add_argument("--origin", required=True, help="Public HTTPS origin without a trailing slash")
+    parser.add_argument("--origin", required=True, action="append", help="Allowed HTTPS origin without a trailing slash; repeat for aliases")
+    parser.add_argument("--allow-unauthenticated-from", type=ip_network, metavar="CIDR",
+                        help="Allow access only from this network without a password (requires direct HTTPS)")
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--cert", type=Path)
     parser.add_argument("--key", type=Path)
     parser.add_argument("--jobs", type=int, default=2, help="Concurrent stages per board")
     args = parser.parse_args()
-    origin = urlsplit(args.origin)
-    if not origin.hostname or origin.scheme != "https" or origin.username or origin.path or origin.query or origin.fragment:
-        parser.error("--origin must be an HTTPS origin without a path")
+    origins = []
+    for value in args.origin:
+        origin = urlsplit(value)
+        if (not origin.hostname or origin.scheme != "https" or origin.username is not None
+                or origin.path or origin.query or origin.fragment):
+            parser.error("--origin must be an HTTPS origin without a path")
+        origins.append(f"https://{origin.netloc.lower()}")
     if bool(args.cert) != bool(args.key) or (not args.cert and args.bind != "127.0.0.1"):
         parser.error("Provide --cert and --key together. Without TLS, only loopback is supported behind an HTTPS proxy.")
     password = os.environ.pop("WORKFLOW_BOARD_PASSWORD", "")
-    if len(password) < 16:
+    if args.allow_unauthenticated_from is not None and not args.cert:
+        parser.error("--allow-unauthenticated-from requires direct HTTPS with --cert and --key")
+    if args.allow_unauthenticated_from is None and len(password) < 16:
         parser.error("Set WORKFLOW_BOARD_PASSWORD to a strong password of at least 16 characters")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
@@ -413,13 +426,14 @@ def main():
         engine.Flow(folder.resolve())
         workflows[folder.name] = folder.resolve()
     catalog = Catalog(args.data, workflows, args.jobs)
-    with ThreadingHTTPServer((args.bind, args.port), handler(catalog, args.origin, password)) as server:
+    with ThreadingHTTPServer((args.bind, args.port),
+                             handler(catalog, origins, password, args.allow_unauthenticated_from)) as server:
         if args.cert:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_cert_chain(args.cert, args.key)
             server.socket = context.wrap_socket(server.socket, server_side=True)
-        print(f"Workflow Board: {args.origin}", flush=True)
+        print(f"Workflow Board: {', '.join(origins)}", flush=True)
         try:
             server.serve_forever()
         finally:
