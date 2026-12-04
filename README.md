@@ -323,7 +323,7 @@ Las CLI conservan las credenciales en el entorno de la cuenta del servicio. El p
 
 ### Añadir y abrir un proyecto
 
-1. Abre el panel y registra un nombre y una URL Git `https://` o `ssh://`. El servidor consulta las ramas usando sus propias credenciales de Git. Para repositorios privados, configura esas credenciales antes de añadirlos y usa una URL sin secretos.
+1. Abre el panel y registra un nombre y una dirección Git. Puedes pegar `git@github.com:equipo/proyecto.git` para SSH o `github.com/equipo/proyecto.git` para HTTPS. También se aceptan las URL completas. El panel conserva las mayúsculas del nombre y comprueba su unicidad sin distinguir mayúsculas de minúsculas. El servidor consulta las ramas con sus propias credenciales de Git. Para repositorios privados, configura esas credenciales antes de añadirlos y usa una URL sin secretos.
 2. Selecciona rama, agente y workflow. Puedes registrar varios workflows repitiendo `--workflow`. Activa **Publicar tras integrar** si quieres que esa instancia haga push según la política del proyecto.
 3. Pulsa **Levantar tablero**. El servidor clona la rama la primera vez. Al reabrirla, trae la punta remota y actualiza el clon con fast-forward. Si las ramas divergen, muestra el error de Git para que puedas revisarlo antes de continuar.
 4. El panel muestra los tableros activos primero. Puedes abrirlos o usar **Esperar y cerrar**. Cada proyecto admite un tablero activo a la vez. Cada rama conserva su clon, worktrees y estado, así que puedes cambiar de rama o agente después de cerrar el tablero. Tras reiniciar la VM, abre de nuevo los tableros que quieras recuperar.

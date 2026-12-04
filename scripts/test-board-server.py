@@ -62,10 +62,12 @@ class RemoteBoardTest(unittest.TestCase):
                 for args in (("init", "-b", "main"), ("-c", "user.name=Test", "-c", "user.email=test@example.com",
                               "commit", "--allow-empty", "-m", "Initial"), ("branch", "release/next")):
                     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
-            rewrite = {"GIT_CONFIG_COUNT": "2",
+            rewrite = {"GIT_CONFIG_COUNT": "3",
                        "GIT_CONFIG_KEY_0": f"url.{repositories.as_uri()}/.insteadOf",
                        "GIT_CONFIG_VALUE_0": "https://git.test/",
-                       "GIT_CONFIG_KEY_1": "protocol.file.allow", "GIT_CONFIG_VALUE_1": "always"}
+                       "GIT_CONFIG_KEY_1": "protocol.file.allow", "GIT_CONFIG_VALUE_1": "always",
+                       "GIT_CONFIG_KEY_2": f"url.{repositories.as_uri()}/.insteadOf",
+                       "GIT_CONFIG_VALUE_2": "ssh://git@git.test/"}
             self.catalog = remote.Catalog(root / "state", {"feature-flow": WORKFLOW}, 1)
             with patch.dict(os.environ, rewrite), patch.object(self.catalog.agents, "executable", return_value="codex"):
                 with remote.ThreadingHTTPServer(("127.0.0.1", 0),
@@ -75,16 +77,26 @@ class RemoteBoardTest(unittest.TestCase):
                     try:
                         self.assertEqual(self.request("/", authorization="")[0], 401)
                         self.assertEqual(self.request("/projects", form={}, origin="https://another.test")[0], 403)
-                        for name in ("uno", "dos"):
+                        for name, repo_url in (("Uno", "git@git.test:uno"), ("Dos", "git.test/dos")):
                             status, body = self.request("/projects", form={
-                                "name": name, "remote": f"https://git.test/{name}",
+                                "name": name, "remote": repo_url,
                             })
                             self.assertEqual(status, 303, body)
-                            self.assertFalse(self.catalog.checkouts(name))
+                            self.assertFalse(self.catalog.checkouts(name.lower()))
+                        self.assertEqual(self.request("/projects", form={
+                            "name": "UNO", "remote": "git.test/tres",
+                        })[0], 409)
+                        self.assertEqual(self.request("/projects", form={
+                            "name": "Otro", "remote": "ssh://git@git.test/uno",
+                        })[0], 409)
+                        self.assertEqual(self.catalog.config("uno")["remote"], "ssh://git@git.test/uno")
+                        self.assertEqual(self.catalog.config("dos")["remote"], "https://git.test/dos")
                         self.start("uno", "release/next")
                         self.start("dos")
                         status, dashboard = self.request("/")
                         self.assertEqual(status, 200)
+                        self.assertIn(b"<h2>Uno</h2>", dashboard)
+                        self.assertIn(b"<h2>Dos</h2>", dashboard)
                         self.assertIn(b"/boards/uno/", dashboard)
                         self.assertIn(b"/boards/dos/", dashboard)
                         self.assertEqual(self.request("/boards/uno/api/state", authorization="")[0], 401)

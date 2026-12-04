@@ -30,12 +30,19 @@ MAX_BODY = 128 * 1024
 
 
 def repository_url(value):
+    value = value.strip()
+    if "://" not in value:
+        scp = re.fullmatch(r"([a-zA-Z0-9_-]+@[a-zA-Z0-9][a-zA-Z0-9.-]*):/?([^/].*)", value)
+        if scp:
+            value = f"ssh://{scp[1]}/{scp[2]}"
+        elif re.fullmatch(r"(?:[a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]+(?::[0-9]+)?/.+", value):
+            value = f"https://{value}"
     url = urlsplit(value)
     if (re.search(r"[\s\\]", value) or url.scheme not in ("https", "ssh")
             or not url.hostname or url.hostname.startswith("-") or url.password is not None
             or (url.scheme == "https" and url.username is not None)
             or url.query or url.fragment or not url.path.startswith("/") or url.path == "/"):
-        raise ValueError("Usa una URL https:// o ssh:// de Git sin contraseña, token ni parámetros.")
+        raise ValueError("Introduce una dirección HTTPS o SSH de Git sin contraseña, token ni parámetros.")
     return value
 
 
@@ -69,7 +76,9 @@ class Catalog:
         return sorted(line.split("\trefs/heads/", 1)[1] for line in refs.splitlines())
 
     def add(self, name, remote):
-        folder = self.project(name)
+        if not re.fullmatch(PROJECT, name, re.IGNORECASE | re.ASCII):
+            raise ValueError("El nombre admite letras, números y guiones.")
+        folder = self.project(name.lower())
         remote = repository_url(remote)
         with self.lock:
             if folder.exists():
@@ -80,7 +89,7 @@ class Catalog:
             with tempfile.TemporaryDirectory(dir=self.root) as temporary:
                 staged = Path(temporary) / "project"
                 staged.mkdir()
-                engine.write_json(staged / "project.json", {"remote": remote, "branches": branches})
+                engine.write_json(staged / "project.json", {"name": name, "remote": remote, "branches": branches})
                 staged.rename(folder)
 
     def config(self, name):
@@ -166,13 +175,14 @@ def dashboard(catalog):
                 <label><input type="checkbox" name="push" {"checked" if config.get("push") else ""}>
                 Publicar tras integrar</label><button {"disabled" if not installed or not branches else ""}>Levantar tablero</button>
                 </form><form action="/projects/{name}/refresh" method="post"><button>Actualizar ramas</button></form>"""
-        cards.append((not active, f"<section><h2>{name}</h2><p>{escape(config['remote'])}</p>{controls}</section>"))
+        title = escape(config.get("name", name))
+        cards.append((not active, f"<section><h2>{title}</h2><p>{escape(config['remote'])}</p>{controls}</section>"))
     status = "" if installed else "<p>No hay agentes disponibles en el servidor.</p>"
     return page("Tableros", f"""
         <nav><a href="/agents">Agentes</a></nav>{status}{''.join(card for _, card in sorted(cards))}
         <section><h2>Añadir proyecto</h2><form action="/projects" method="post">
-        <label>Nombre <input name="name" required pattern="[a-z0-9][a-z0-9\\-]{{0,62}}"></label>
-        <label>URL Git <input name="remote" required placeholder="https://git.example.com/equipo/proyecto.git"></label>
+        <label>Nombre <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{{0,62}}"></label>
+        <label>URL Git <input name="remote" required placeholder="git@github.com:equipo/proyecto.git"></label>
         <button>Añadir</button></form></section>""")
 
 
