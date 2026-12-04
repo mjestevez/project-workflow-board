@@ -1323,6 +1323,30 @@ class BoardTest(BoardCase):
         self.assertEqual(board_module.child_steps(export, "Validador", 1000)[0]["what"], "Lee AnalisisView.swift")
         self.assertEqual(board_module.child_steps(export, "Validador", 3000), [])
 
+    def test_agent_activity_keeps_long_multiline_text_and_commands(self):
+        command = "printf '%s' " + "x" * 200 + "\nls /tmp"
+        message = "Estoy comprobando " + "x" * 200 + "\nSegunda línea."
+        content = [
+            {"type": "tool_use", "name": "Bash", "input": {"command": command}},
+            {"type": "text", "text": message},
+        ]
+        events = {
+            "claude": [{"type": "assistant", "message": {"content": content}}],
+            "codex": [
+                {"type": "item.started", "item": {"type": "command_execution", "command": command}},
+                {"type": "item.completed", "item": {"type": "agent_message", "text": message}},
+            ],
+            "opencode": [
+                {"type": "tool_use", "part": {"tool": "shell", "state": {"input": {"command": command}}}},
+                {"type": "text", "part": {"text": message}},
+            ],
+        }
+        for executor, stream in events.items():
+            with self.subTest(executor=executor):
+                steps = [step["what"] for event in stream
+                         for step in board_module.parse_agent_line(executor, event, 0, {})]
+                self.assertEqual(steps, ["Ejecuta " + command, "Escribe: " + message])
+
     def test_agent_feed_drives_the_board(self):
         self.board.register("example")
         state = self.board.load("example")

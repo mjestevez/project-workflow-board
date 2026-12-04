@@ -88,7 +88,8 @@ main { padding: 8px 24px 32px; position: relative; }
 .chip .spent { font: 10px var(--mono); color: var(--muted); margin-top: 4px; display: flex; gap: 8px; flex-wrap: wrap; }
 .agent { display: block; font: 11px var(--mono); color: var(--magenta); margin-top: 6px; word-break: break-word; }
 .steps { list-style: none; margin: 0; padding: 0; font-size: 13px; }
-.steps li { display: grid; grid-template-columns: 70px 110px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.steps li { display: grid; grid-template-columns: 70px 110px minmax(0, 1fr); gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.agent-text, .steps li > span, .bot .steps div { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
 .steps time { font: 11px var(--mono); color: var(--muted); }
 .steps b { color: var(--magenta); font-weight: 500; }
 .steps li:first-child span { color: var(--cyan); }
@@ -254,7 +255,11 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
 .bot .empty { color: var(--muted); font-size: 14px; line-height: 1.6; }
 .bot .request { border: 1px solid var(--amber); background: rgba(255,197,61,.08); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; }
 .bot .request .actions { margin-top: 8px; }
-@media (max-width: 640px) { header, main { padding-left: 16px; padding-right: 16px; } }
+@media (max-width: 640px) {
+  header, main { padding-left: 16px; padding-right: 16px; }
+  .steps li { grid-template-columns: 70px minmax(0, 1fr); gap: 4px 8px; }
+  .steps li > span { grid-column: 1 / -1; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -481,7 +486,7 @@ function editing(f, cls) {
 }
 
 function agentLine(step, cls) {
-  return ` <span class="${cls}" data-at="${step.at}">▸ ${esc(step.who)} · ${esc(step.what)} · <span class="ago">${ago(step.at)}</span></span>`;
+  return ` <span class="${cls}" data-at="${step.at}">▸ ${esc(step.who)} · <span class="agent-text">${esc(step.what)}</span> · <span class="ago">${ago(step.at)}</span></span>`;
 }
 
 function ago(at) {

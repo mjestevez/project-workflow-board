@@ -1259,27 +1259,27 @@ def describe_tool(name, data):
     data = data if isinstance(data, dict) else {}
     target = data.get("file_path") or data.get("filePath") or data.get("path") or ""
     if name in {"shell", "bash", "command_execution"}:
-        command_line = str(data.get("command", "")).strip().splitlines()[0] if data.get("command") else ""
+        command_line = str(data.get("command") or "").strip()
         command_line = re.sub(r"^cd \S+ && ", "", command_line)
-        return "Ejecuta " + command_line[:80]
+        return "Ejecuta " + command_line
     if name in {"read", "view", "notebookread"}:
         return "Lee " + short_path(target)
     if name in {"edit", "write", "patch", "multiedit", "apply_patch", "notebookedit", "file_change"}:
         return "Edita " + (short_path(target) or "ficheros")
     if name in {"grep", "glob", "search", "list", "ls"}:
-        return "Busca " + str(data.get("pattern") or target)[:50]
+        return "Busca " + str(data.get("pattern") or target)
     if name in {"subagent", "task", "agent"}:
-        return "Lanza: " + str(data.get("description", ""))[:80]
+        return "Lanza: " + str(data.get("description", ""))
     if name in {"todowrite", "todo_list"}:
         return "Actualiza su lista de tareas"
     if name in {"webfetch", "web_search"}:
-        return "Consulta " + str(data.get("url") or data.get("query") or "")[:60]
+        return "Consulta " + str(data.get("url") or data.get("query") or "")
     return "Usa " + (name or "una herramienta")
 
 
 def said(text):
     lines = [line.strip() for line in str(text).splitlines() if line.strip() and not line.strip().startswith(("```", "{", "}", '"'))]
-    return "Escribe: " + lines[0][:80] if lines else ""
+    return "Escribe: " + "\n".join(lines) if lines else ""
 
 
 def step(at, who, what, node=None, child=None):
@@ -1328,7 +1328,7 @@ def parse_agent_line(executor, event, now, roles, matchers=()):
             steps.append(step(now, "Agente", describe_tool("shell", item)))
         elif kind == "file_change":
             paths = [change.get("path") for change in item.get("changes") or []]
-            steps.append(step(now, "Agente", "Edita " + ", ".join(short_path(path) for path in paths[:3])))
+            steps.append(step(now, "Agente", "Edita " + ", ".join(short_path(path) for path in paths)))
         elif kind == "agent_message" and item.get("text", "").strip():
             steps.append(step(now, "Agente", said(item["text"])))
         elif kind == "mcp_tool_call":
@@ -3570,7 +3570,7 @@ def record_activity(feature, node, text, nodes, cwd=None, step=False):
     require(ACTIVITY_ID.fullmatch(feature), "Invalid item ID")
     require(node in nodes, "Report the node of the work in progress: " + ", ".join(nodes))
     path = activity_dir(cwd or Path.cwd()) / f"{feature}.json"
-    entry = {"node": node, "text": text[:160], "at": time.time(), **({"step": True} if step else {})}
+    entry = {"node": node, "text": text, "at": time.time(), **({"step": True} if step else {})}
     log = (read_json(path, {}) or {}).get("log", [])[-199:] + [entry]
     write_json(path, {**entry, "log": log})
 
