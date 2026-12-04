@@ -285,10 +285,42 @@ Al pulsar **Iniciar**, el tablero abre un worktree en `doc/intro` y ejecuta el r
 2. **Python sirve la interfaz y controla la ejecución.** `feature-board.py` sirve `board.html` en `127.0.0.1`, expone una API con token y transmite eventos a la interfaz. Cada etapa ejecuta el rol declarado en una sesión no interactiva de la CLI y registra su actividad. El estado se guarda en `project-workflow-board/` dentro del directorio común de Git.
 3. **Cada elemento usa su propio worktree.** El tablero crea la rama que declara `git.branch` y ejecuta los pasos. Al cerrar, aplica las operaciones del manifiesto y, si el flujo habilita la integración, incorpora el resultado a la rama base.
 
+## Modo servidor para uso personal
+
+Instala el board en una VM dedicada de Proxmox con Git, Python 3.9 o posterior, los workflows y las CLI de los agentes que uses. Configura Git y autentica las CLI con la cuenta de servicio de la VM. Las etapas pueden ejecutar comandos con los permisos de esa cuenta. Dale acceso a los repositorios de confianza que quieras gestionar y arranca el servicio con una cuenta sin privilegios de administración.
+
+El panel pide el usuario `board` y la contraseña de `WORKFLOW_BOARD_PASSWORD`. Guárdala fuera del repositorio y usa una contraseña aleatoria de al menos 16 caracteres. Elige un nombre que resuelva en tu LAN, como `board.home.arpa`, e instala en tus dispositivos la confianza necesaria para el certificado HTTPS de ese nombre.
+
+Este ejemplo usa HTTPS directamente en la VM. Sustituye el nombre, las rutas y el puerto por los de tu instalación.
+
+```bash
+python3 -B /opt/workflow-board/plugins/feature-board/skills/feature-board/scripts/board-server.py \
+  --data /var/lib/workflow-board \
+  --workflow /opt/project-workflow-skills/plugins/project-workflow/skills/feature-flow \
+  --origin https://board.home.arpa:8765 --bind 0.0.0.0 --port 8765 \
+  --cert /ruta/certificado.pem --key /ruta/clave.pem
+```
+
+Si ya tienes un proxy HTTPS en la misma VM, omite `--bind`, `--cert` y `--key`. El servidor escuchará en `127.0.0.1:8765`. El proxy debe preservar la cabecera `Host`, enrutar todo el sitio a ese puerto y transmitir los eventos sin buffering. `--origin` debe coincidir con la dirección HTTPS que abre el navegador, incluido el puerto si es distinto de 443.
+
+Para dejarlo en marcha tras reiniciar la VM, ejecuta el comando con systemd. Una unidad de sistema puede declarar `User=workflow-board`, `StateDirectory=workflow-board`, `UMask=0077`, `EnvironmentFile=/etc/workflow-board.env`, `Restart=on-failure` y el comando anterior en `ExecStart=`. Guarda el archivo de entorno con permisos de lectura solo para root. Usa una única instancia del servicio por directorio de datos.
+
+Limita el puerto HTTPS del panel en el firewall de la VM a tu LAN. Para acceder desde fuera de casa, permite también el acceso desde tus dispositivos autorizados por VPN y deja el puerto del panel sin redirigir en el router.
+
+### Añadir y abrir un proyecto
+
+1. Abre el panel y registra un nombre y una URL Git `https://` o `ssh://`. El servidor consulta las ramas usando sus propias credenciales de Git. Para repositorios privados, configura esas credenciales antes de añadirlos y usa una URL sin secretos.
+2. Selecciona rama, agente y workflow. Puedes registrar varios workflows repitiendo `--workflow`. Activa **Publicar tras integrar** si quieres que esa instancia haga push según la política del proyecto.
+3. Pulsa **Levantar tablero**. El servidor clona la rama la primera vez. Al reabrirla, trae la punta remota y actualiza el clon con fast-forward. Si las ramas divergen, muestra el error de Git para que puedas revisarlo antes de continuar.
+4. El panel muestra los tableros activos primero. Puedes abrirlos o usar **Esperar y cerrar**. Cada proyecto admite un tablero activo a la vez. Cada rama conserva su clon, worktrees y estado, así que puedes cambiar de rama o agente después de cerrar el tablero. Tras reiniciar la VM, abre de nuevo los tableros que quieras recuperar.
+
+El modo local sigue disponible desde la skill y desde la CLI. En modo servidor, las etapas y las pruebas manuales que lancen una aplicación se ejecutan en la VM. El panel sirve el board y sus artefactos, con las vistas previas propias de cada aplicación sujetas a cómo se publiquen en la VM.
+
 ## Pruebas
 
 Indica a la suite la ruta de un checkout compatible de Project Workflow. Las pruebas crean repositorios temporales y simulan las sesiones del agente.
 
 ```bash
 python -B scripts/test-feature-board.py /ruta/project-workflow-skills/plugins/project-workflow/skills/feature-flow
+python -B scripts/test-board-server.py /ruta/project-workflow-skills/plugins/project-workflow/skills/feature-flow
 ```

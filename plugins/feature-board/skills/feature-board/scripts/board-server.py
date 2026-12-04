@@ -1,0 +1,360 @@
+"""Host private workflow boards behind a single authenticated entry point."""
+
+import argparse
+import base64
+import binascii
+import hashlib
+import http.client
+import importlib
+import os
+import re
+import secrets
+import shutil
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+from contextlib import closing
+from html import escape
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+
+engine = importlib.import_module("feature-board")
+EXECUTORS = ("codex", "claude", "opencode")
+PROJECT = r"[a-z0-9][a-z0-9-]{0,62}"
+MAX_BODY = 128 * 1024
+
+
+def repository_url(value):
+    url = urlsplit(value)
+    if (re.search(r"[\s\\]", value) or url.scheme not in ("https", "ssh")
+            or not url.hostname or url.hostname.startswith("-") or url.password is not None
+            or (url.scheme == "https" and url.username is not None)
+            or url.query or url.fragment or not url.path.startswith("/") or url.path == "/"):
+        raise ValueError("Usa una URL https:// o ssh:// de Git sin contraseña, token ni parámetros.")
+    return value
+
+
+def options(values, selected=""):
+    return "".join(
+        f'<option value="{escape(value)}"{" selected" if value == selected else ""}>{escape(value)}</option>'
+        for value in values
+    )
+
+
+class Catalog:
+    def __init__(self, root, workflows, jobs):
+        self.root = root.resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.workflows = workflows
+        self.jobs = jobs
+        self.lock = threading.RLock()
+
+    def project(self, name):
+        if not re.fullmatch(PROJECT, name):
+            raise ValueError("El nombre admite letras minúsculas, números y guiones.")
+        return self.root / name
+
+    def git(self, *args, cwd=None):
+        return engine.command("git", *args, cwd=cwd or self.root, timeout=300,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+
+    def branches(self, remote):
+        refs = self.git("ls-remote", "--heads", "--", remote)
+        return sorted(line.split("\trefs/heads/", 1)[1] for line in refs.splitlines())
+
+    def add(self, name, remote):
+        folder = self.project(name)
+        remote = repository_url(remote)
+        with self.lock:
+            if folder.exists():
+                raise ValueError("Ya existe un proyecto con ese nombre.")
+            if any(config["remote"] == remote for _, config in self.projects()):
+                raise ValueError("Ya existe un proyecto con esa URL.")
+            branches = self.branches(remote)
+            with tempfile.TemporaryDirectory(dir=self.root) as temporary:
+                staged = Path(temporary) / "project"
+                staged.mkdir()
+                engine.write_json(staged / "project.json", {"remote": remote, "branches": branches})
+                staged.rename(folder)
+
+    def config(self, name):
+        config = engine.read_json(self.project(name) / "project.json")
+        if config is None:
+            raise ValueError("No existe el proyecto.")
+        return config
+
+    def projects(self):
+        for folder in sorted(self.root.iterdir()):
+            if folder.is_dir() and re.fullmatch(PROJECT, folder.name):
+                config = engine.read_json(folder / "project.json")
+                if config is not None:
+                    yield folder.name, config
+
+    def refresh(self, name):
+        with self.lock:
+            config = self.config(name)
+            config["branches"] = self.branches(config["remote"])
+            engine.write_json(self.project(name) / "project.json", config)
+
+    def checkouts(self, name):
+        return sorted(self.project(name).glob("branch-*/checkout"))
+
+    def active(self, name):
+        for checkout in self.checkouts(name):
+            info = engine.read_json(checkout / ".git" / "project-workflow-board" / "board.json")
+            if info and info.get("root") == str(checkout) and engine.alive(info):
+                return info
+        return None
+
+    def start(self, name, branch, executor, workflow, push):
+        with self.lock:
+            config = self.config(name)
+            if self.active(name):
+                raise ValueError("Cierra el tablero activo antes de abrir otro para este proyecto.")
+            if executor not in EXECUTORS or not shutil.which(executor):
+                raise ValueError("El ejecutor no está instalado en el servidor.")
+            if workflow not in self.workflows:
+                raise ValueError("Elige un workflow instalado.")
+            key = hashlib.sha256(branch.encode()).hexdigest()
+            workspace = self.project(name) / f"branch-{key}"
+            checkout = workspace / "checkout"
+            if not checkout.is_dir():
+                if branch not in config["branches"]:
+                    raise ValueError("Elige una rama del catálogo.")
+                with tempfile.TemporaryDirectory(dir=self.project(name)) as temporary:
+                    staged = Path(temporary) / "workspace"
+                    staged.mkdir()
+                    self.git("clone", "--branch", branch, "--", config["remote"], str(staged / "checkout"))
+                    staged.rename(workspace)
+            else:
+                self.git("fetch", "origin", f"refs/heads/{branch}", cwd=checkout)
+                self.git("merge", "--ff-only", "FETCH_HEAD", cwd=checkout)
+            args = ["--base", branch, "--executor", executor, "--workflow", str(self.workflows[workflow]),
+                    "--jobs", str(self.jobs)]
+            if push:
+                args.append("--push")
+            engine.command(sys.executable, "-B", str(engine.SCRIPT), *args, "open", cwd=checkout, timeout=30)
+            config.update(branch=branch, executor=executor, workflow=workflow, push=push)
+            engine.write_json(self.project(name) / "project.json", config)
+
+
+def dashboard(catalog):
+    installed = [executor for executor in EXECUTORS if shutil.which(executor)]
+    cards = []
+    for name, config in catalog.projects():
+        active = catalog.active(name)
+        prefix = f"/boards/{name}/"
+        branch = config.get("branch", "")
+        branches = sorted(set(config["branches"]) | ({branch} if branch else set()))
+        if active:
+            controls = f"""<p>Activo · {escape(active['base'])} · {escape(active['executor'])}</p>
+                <p><a href="{prefix}">Abrir tablero</a></p>
+                <form action="/projects/{name}/close" method="post"><button>Esperar y cerrar</button></form>"""
+        else:
+            controls = f"""<form action="/projects/{name}/start" method="post">
+                <label>Rama <select name="branch" required>{options(branches, branch)}</select></label>
+                <label>Agente <select name="executor" required>{options(installed, config.get('executor'))}</select></label>
+                <label>Workflow <select name="workflow" required>
+                {options(catalog.workflows, config.get('workflow'))}</select></label>
+                <label><input type="checkbox" name="push" {"checked" if config.get("push") else ""}>
+                Publicar tras integrar</label><button {"disabled" if not installed or not branches else ""}>Levantar tablero</button>
+                </form><form action="/projects/{name}/refresh" method="post"><button>Actualizar ramas</button></form>"""
+        cards.append((not active, f"<section><h2>{name}</h2><p>{escape(config['remote'])}</p>{controls}</section>"))
+    status = "" if installed else "<p>No hay agentes instalados en el servidor.</p>"
+    return page("Tableros", f"""
+        {status}{''.join(card for _, card in sorted(cards))}
+        <section><h2>Añadir proyecto</h2><form action="/projects" method="post">
+        <label>Nombre <input name="name" required pattern="[a-z0-9][a-z0-9\\-]{{0,62}}"></label>
+        <label>URL Git <input name="remote" required placeholder="https://git.example.com/equipo/proyecto.git"></label>
+        <button>Añadir</button></form></section>""")
+
+
+def page(title, content):
+    return f"""<!doctype html><html lang="es"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>
+    <style>
+    :root {{ color-scheme: dark; font: 16px system-ui; background: #10141d; color: #eef2ff }}
+    main {{ max-width: 62rem; margin: auto; padding: 1.5rem }}
+    section {{ border: 1px solid #3a4760; border-radius: .6rem; padding: 1rem; margin-bottom: 1rem }}
+    h2 {{ margin-top: 0 }} p {{ overflow-wrap: anywhere }}
+    form {{ display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin: .5rem 0 }}
+    label {{ display: grid; gap: .25rem }} label:has(input[type=checkbox]) {{ display: flex }}
+    input, select, button {{ font: inherit; padding: .5rem }}
+    a {{ color: #a9cbff }} button {{ cursor: pointer }}
+    </style><main><h1>{title}</h1>{content}</main></html>"""
+
+
+def handler(catalog, origin, password):
+    expected = hashlib.sha256(f"board:{password}".encode()).digest()
+    host = urlsplit(origin).netloc.lower()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def headers_for(self, kind, length=None):
+            self.send_header("Content-Type", kind)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "same-origin")
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            if length is not None:
+                self.send_header("Content-Length", str(length))
+
+        def reply(self, status, body="", **headers):
+            data = body.encode()
+            self.send_response(status)
+            self.headers_for("text/html; charset=utf-8", len(data))
+            for name, value in headers.items():
+                self.send_header(name.replace("_", "-"), value)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def authenticated(self):
+            scheme, _, value = self.headers.get("Authorization", "").partition(" ")
+            try:
+                supplied = hashlib.sha256(base64.b64decode(value, validate=True)).digest()
+            except (ValueError, binascii.Error):
+                supplied = b""
+            if scheme.lower() == "basic" and secrets.compare_digest(expected, supplied):
+                return True
+            self.reply(401, WWW_Authenticate='Basic realm="Workflow Board", charset="UTF-8"')
+            return False
+
+        def do_GET(self):
+            self.dispatch()
+
+        def do_POST(self):
+            self.dispatch()
+
+        def dispatch(self):
+            if self.headers.get("Host", "").lower() != host:
+                return self.reply(421)
+            if not self.authenticated():
+                return
+            if self.command == "POST" and self.headers.get("Origin") != origin:
+                return self.reply(403)
+            path = urlsplit(self.path).path
+            try:
+                match = re.fullmatch(rf"/boards/({PROJECT})(/.*)", path)
+                if match:
+                    return self.proxy(match[1], match[2])
+                if self.command == "GET" and path == "/":
+                    return self.reply(200, dashboard(catalog))
+                if self.command == "POST":
+                    return self.project_action(path)
+                return self.reply(404)
+            except (ValueError, engine.WorkflowError, subprocess.SubprocessError, OSError) as error:
+                return self.reply(409, page("No se pudo completar la operación",
+                                           f'<pre>{escape(str(error))}</pre><a href="/">Volver a tableros</a>'))
+
+        def body(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            if self.headers.get("Transfer-Encoding") or not 0 <= length <= MAX_BODY:
+                raise ValueError("Tamaño de solicitud no válido.")
+            return self.rfile.read(length)
+
+        def project_action(self, path):
+            form = parse_qs(self.body().decode("utf-8"))
+            fields = {key: values[0] for key, values in form.items()}
+            if path == "/projects":
+                catalog.add(fields.get("name", ""), fields.get("remote", ""))
+            else:
+                match = re.fullmatch(rf"/projects/({PROJECT})/(start|refresh|close)", path)
+                if not match:
+                    return self.reply(404)
+                name, action = match.groups()
+                if action == "start":
+                    catalog.start(name, fields.get("branch", ""), fields.get("executor", ""),
+                                  fields.get("workflow", ""), fields.get("push") == "on")
+                elif action == "refresh":
+                    catalog.refresh(name)
+                else:
+                    return self.proxy(name, "/api/close", close=True)
+            return self.reply(303, Location="/")
+
+        def proxy(self, name, path, close=False):
+            if path != "/" and not path.startswith("/api/"):
+                return self.reply(404)
+            info = catalog.active(name)
+            if not info:
+                return self.reply(404, page("Tablero cerrado", '<a href="/">Volver a tableros</a>'))
+            body = b'{"mode":"idle"}' if close else self.body() if self.command == "POST" else None
+            headers = {"X-Board-Token": info["token"], "Content-Type": "application/json"}
+            with closing(http.client.HTTPConnection("127.0.0.1", info["port"], timeout=45)) as backend:
+                backend.request(self.command, path, body=body, headers=headers)
+                try:
+                    response = backend.getresponse()
+                except http.client.RemoteDisconnected:
+                    if close and not catalog.active(name):
+                        return self.reply(303, Location="/")
+                    return self.reply(502)
+                if close and response.status == 200:
+                    return self.reply(303, Location="/")
+                kind = response.getheader("Content-Type", "application/octet-stream")
+                self.send_response(response.status)
+                self.headers_for(kind, response.getheader("Content-Length"))
+                if kind.startswith("text/html") and path != "/":
+                    self.send_header("Content-Security-Policy", "sandbox allow-scripts")
+                if path == "/api/events":
+                    self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                try:
+                    while chunk := response.read1(65536):
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                except (OSError, http.client.HTTPException):
+                    self.close_connection = True
+
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", required=True, type=Path)
+    parser.add_argument("--workflow", required=True, action="append", type=Path)
+    parser.add_argument("--origin", required=True, help="Public HTTPS origin without a trailing slash")
+    parser.add_argument("--bind", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--cert", type=Path)
+    parser.add_argument("--key", type=Path)
+    parser.add_argument("--jobs", type=int, default=2, help="Concurrent stages per board")
+    args = parser.parse_args()
+    origin = urlsplit(args.origin)
+    if not origin.hostname or origin.scheme != "https" or origin.username or origin.path or origin.query or origin.fragment:
+        parser.error("--origin must be an HTTPS origin without a path")
+    if bool(args.cert) != bool(args.key) or (not args.cert and args.bind != "127.0.0.1"):
+        parser.error("Provide --cert and --key together. Without TLS, only loopback is supported behind an HTTPS proxy.")
+    password = os.environ.pop("WORKFLOW_BOARD_PASSWORD", "")
+    if len(password) < 16:
+        parser.error("Set WORKFLOW_BOARD_PASSWORD to a strong password of at least 16 characters")
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    workflows = {}
+    for folder in args.workflow:
+        if folder.name in workflows:
+            parser.error("Workflow folder names must be distinct")
+        engine.Flow(folder.resolve())
+        workflows[folder.name] = folder.resolve()
+    catalog = Catalog(args.data, workflows, args.jobs)
+    with ThreadingHTTPServer((args.bind, args.port), handler(catalog, args.origin, password)) as server:
+        if args.cert:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(args.cert, args.key)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        print(f"Workflow Board: {args.origin}", flush=True)
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (engine.WorkflowError, OSError, ValueError) as error:
+        sys.exit(str(error))

@@ -3349,6 +3349,8 @@ def handler(board, token):
         def do_GET(self):
             url = urlparse(self.path)
             if url.path == "/api/ping":
+                if self.headers.get("X-Board-Token") and not self.authorized(url, header=True):
+                    return self.reply(403, {"error": "Token no válido"})
                 return self.reply(200, {"ok": True})
             if not self.authorized(url):
                 return self.reply(403, {"error": "Token no válido"})
@@ -3445,9 +3447,11 @@ def alive(info):
     if not info:
         return False
     try:
-        with urllib.request.urlopen(f'http://127.0.0.1:{info["port"]}/api/ping', timeout=2) as response:
+        request = urllib.request.Request(f'http://127.0.0.1:{info["port"]}/api/ping',
+                                         headers={"X-Board-Token": info["token"]})
+        with urllib.request.urlopen(request, timeout=2) as response:
             return response.status == 200
-    except OSError:
+    except (OSError, KeyError):
         return False
 
 
