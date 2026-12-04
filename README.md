@@ -321,6 +321,16 @@ En **Agentes**, pulsa **Instalar** para descargar Codex, Claude Code u OpenCode 
 
 Las CLI conservan las credenciales en el entorno de la cuenta del servicio. El panel entrega los códigos y las claves a la sesión interactiva en curso. Puedes cancelar la sesión desde el panel. La página muestra la versión instalada y el estado que comunica cada CLI.
 
+### Dependencias del sistema desde el operador
+
+En una VM Debian, instala [el instalador de dependencias](scripts/workflow-board-install) como `/usr/local/sbin/workflow-board-install`, propiedad de root y con permisos `0755`. El comando usa la fuente `/etc/apt/sources.list.d/debian.sources` y acepta nombres de paquetes. Configura esta regla con `visudo -f /etc/sudoers.d/workflow-board-install` si la cuenta del servicio se llama `workflow-board`.
+
+```sudoers
+workflow-board ALL=(root) NOPASSWD: NOSETENV: /usr/local/sbin/workflow-board-install
+```
+
+Cuando falte una herramienta del sistema, el operador identifica los paquetes y pide **Acceso total** para esa intervención. La instalación usa `sudo -n /usr/local/sbin/workflow-board-install paquete`. La regla de sudo pertenece a la cuenta del servicio y se limita a ese instalador.
+
 ### Añadir y abrir un proyecto
 
 1. Abre el panel y registra un nombre y una dirección Git. Puedes pegar `git@github.com:equipo/proyecto.git` para SSH o `github.com/equipo/proyecto.git` para HTTPS. También se aceptan las URL completas. El panel conserva las mayúsculas del nombre y comprueba su unicidad sin distinguir mayúsculas de minúsculas. El servidor consulta las ramas con sus propias credenciales de Git. Para repositorios privados, configura esas credenciales antes de añadirlos y usa una URL sin secretos.

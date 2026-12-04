@@ -1,0 +1,64 @@
+#!/usr/bin/python3 -I
+"""Install named Debian packages through a narrowly scoped sudo rule."""
+
+import os
+import re
+import subprocess
+import sys
+
+
+PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
+APT_OPTIONS = (
+    "-o", "Dir::Etc::sourcelist=/etc/apt/sources.list.d/debian.sources",
+    "-o", "Dir::Etc::sourceparts=-",
+    "-o", "DPkg::Lock::Timeout=30",
+)
+ENVIRONMENT = {
+    "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+    "HOME": "/root",
+    "LC_ALL": "C",
+    "DEBIAN_FRONTEND": "noninteractive",
+}
+
+
+def command(*args, capture=False, check=True):
+    return subprocess.run(args, cwd="/", env=ENVIRONMENT, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE if capture else None, text=True, check=check)
+
+
+def installed(package):
+    result = command("/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status}", "--", package,
+                     capture=True, check=False)
+    return result.returncode == 0 and result.stdout == "installed"
+
+
+def candidate(package):
+    policy = command("/usr/bin/apt-cache", *APT_OPTIONS, "policy", package, capture=True).stdout
+    version = re.search(r"^  Candidate: ([0-9][0-9a-zA-Z.+:~\-]*)$", policy, re.MULTILINE)
+    if not version:
+        raise ValueError(f"No hay una versión disponible en Debian para {package}.")
+    return f"{package}={version[1]}"
+
+
+def main(packages):
+    if not packages or any(not PACKAGE.fullmatch(package) for package in packages):
+        raise ValueError("Indica solo nombres de paquetes Debian, separados por espacios.")
+    if os.geteuid() != 0:
+        raise ValueError("Ejecuta sudo -n /usr/local/sbin/workflow-board-install seguido de los paquetes.")
+    missing = [package for package in dict.fromkeys(packages) if not installed(package)]
+    if not missing:
+        print("Los paquetes solicitados ya están instalados.")
+        return
+    command("/usr/bin/apt-get", *APT_OPTIONS, "--error-on=any", "update")
+    versions = [candidate(package) for package in missing]
+    command("/usr/bin/apt-get", *APT_OPTIONS, "--assume-yes", "--no-remove",
+            "--no-install-recommends", "install", "--", *versions)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except ValueError as error:
+        sys.exit(str(error))
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)

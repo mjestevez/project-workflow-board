@@ -129,6 +129,7 @@ DIAGNOSE_CONFLICT = (
 # The board's operator: a chat with an agent of the board's executor that fixes what blocks the board.
 BOT_LEVELS = ("read", "board", "full")
 BOT_FIELDS = ("reply", "level", "action")
+BOARD_PACKAGE_INSTALLER = Path("/usr/local/sbin/workflow-board-install")
 BOT_RULES = (
     "You are the operator of a feature board: a local service that runs agent sessions on the items of a project. "
     "You only help with problems of the board, its projects, its agents and executors, and the machine they run "
@@ -3311,6 +3312,12 @@ class Bot:
                     "X-Board-Operator: 1: GET /api/state; POST /api/features/<id>/retry, /diagnose, /resume and "
                     '/pause with the JSON body {"feedback": "now"} or {"feedback": "step"}.')
         parts.append(BOT_ACCESS[level] + " " + BOT_ESCALATE)
+        if BOARD_PACKAGE_INSTALLER.is_file():
+            parts.append(
+                f"To install system dependencies from Debian, use sudo -n {BOARD_PACKAGE_INSTALLER} "
+                "followed by the exact package names. If this turn is not full access, request full "
+                "access and list the packages before running the installer."
+            )
         items = [f'- {item["id"]}: {item["status"]} at {item["node"]}' + (f' ({item["detail"]})' if item["detail"] else "")
                  for item in board.snapshot()["features"]]
         parts.append("Items on the board now:\n" + ("\n".join(items) or "none"))
