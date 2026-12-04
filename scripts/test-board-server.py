@@ -10,7 +10,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
@@ -66,7 +66,7 @@ class RemoteBoardTest(unittest.TestCase):
                        "GIT_CONFIG_VALUE_0": "https://git.test/",
                        "GIT_CONFIG_KEY_1": "protocol.file.allow", "GIT_CONFIG_VALUE_1": "always"}
             self.catalog = remote.Catalog(root / "state", {"feature-flow": WORKFLOW}, 1)
-            with patch.dict(os.environ, rewrite), patch.object(remote.shutil, "which", return_value="codex"):
+            with patch.dict(os.environ, rewrite), patch.object(self.catalog.agents, "executable", return_value="codex"):
                 with remote.ThreadingHTTPServer(("127.0.0.1", 0),
                                                 remote.handler(self.catalog, ORIGIN, PASSWORD)) as self.server:
                     worker = threading.Thread(target=self.server.serve_forever)
@@ -114,6 +114,102 @@ class RemoteBoardTest(unittest.TestCase):
                         finally:
                             self.server.shutdown()
                             worker.join()
+
+    def test_agent_management_requires_authentication_and_same_origin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = remote.Catalog(Path(directory), {}, 1)
+            agents = catalog.agents
+            with patch.object(agents, "start") as start, patch.object(agents, "submit") as submit:
+                with remote.ThreadingHTTPServer(("127.0.0.1", 0), remote.handler(catalog, ORIGIN, PASSWORD)) as self.server:
+                    worker = threading.Thread(target=self.server.serve_forever)
+                    worker.start()
+                    try:
+                        self.assertEqual(self.request("/agents", authorization="")[0], 401)
+                        self.assertEqual(self.request("/agents/codex/install", form={}, origin="null")[0], 403)
+                        self.assertEqual(self.request("/agents/other/install", form={})[0], 404)
+                        start.assert_not_called()
+                        for name in ("codex", "claude", "opencode"):
+                            self.assertEqual(self.request(f"/agents/{name}/install", form={})[0], 303)
+                            start.assert_called_with(name, "install", "", "")
+                        self.assertEqual(self.request("/agents/opencode/login", form={
+                            "provider": "anthropic", "method": "key",
+                        })[0], 303)
+                        start.assert_called_with("opencode", "login", "anthropic", "key")
+                        status, body = self.request("/agents/opencode/submit", form={"value": "test-secret"})
+                        self.assertEqual(status, 303)
+                        self.assertNotIn(b"test-secret", body)
+                        submit.assert_called_once_with("opencode", "test-secret")
+                    finally:
+                        self.server.shutdown()
+                        worker.join()
+
+
+class AgentCommandsTest(unittest.TestCase):
+    def test_commands_use_fixed_packages_and_provider_identifiers(self):
+        tools = remote.agent_tools
+        with tempfile.TemporaryDirectory() as directory, patch.object(tools.Agents, "supported", new_callable=PropertyMock,
+                                                                      return_value=True):
+            root = Path(directory)
+            for name, package in tools.PACKAGES.items():
+                agents = tools.Agents(root)
+                with patch.object(agents, "run") as run, patch.object(
+                    agents, "executable", side_effect=lambda command: "npm" if command == "npm" else None,
+                ):
+                    agents.start(name, "install")
+                    agents.shutdown()
+                    self.assertEqual(run.call_args.args[1][-1], package)
+                    self.assertEqual(run.call_args.args[1][:5], ["npm", "install", "--global", "--prefix", str(agents.prefix)])
+            for name, command in {
+                "codex": ["login", "--device-auth"],
+                "claude": ["auth", "login"],
+                "opencode": ["auth", "login", "anthropic", "--method", "key", "--standalone"],
+            }.items():
+                agents = tools.Agents(root)
+                with patch.object(agents, "run") as run, patch.object(agents, "executable", return_value=name):
+                    if name == "opencode":
+                        with self.assertRaises(ValueError):
+                            agents.start(name, "login", "--help", "key")
+                    agents.start(name, "login", "anthropic", "key")
+                    agents.shutdown()
+                    self.assertEqual(run.call_args.args[1], [name, *command])
+
+    def test_challenge_exposes_authorization_but_ignores_output_after_secret_submission(self):
+        tools = remote.agent_tools
+        agents = tools.Agents(Path("."))
+        job = tools.Job("codex", "login")
+        agents.challenge(job, "https://example.test and https://auth.openai.com/codex/device\nAB12-C3D4")
+        self.assertEqual(job.link, "https://auth.openai.com/codex/device")
+        self.assertEqual(job.code, "AB12-C3D4")
+        job.sent = True
+        agents.challenge(job, "https://example.test/MY-SECRET\nAB12-SECR")
+        self.assertEqual(job.code, "AB12-C3D4")
+        claude = tools.Job("claude", "login")
+        agents.challenge(claude, "https://claude.ai/oauth/authorize?code=false\n"
+                                 "https://claude.com/cai/oauth/authorize?code=true")
+        self.assertEqual(claude.link, "https://claude.com/cai/oauth/authorize?code=true")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux pseudo-terminal")
+    def test_login_process_accepts_browser_response(self):
+        tools = remote.agent_tools
+        with tempfile.TemporaryDirectory() as directory:
+            agents = tools.Agents(Path(directory))
+            agents.prefix.mkdir()
+            agents.job = tools.Job("claude", "login")
+            command = [sys.executable, "-c",
+                       "print('https://claude.ai/oauth/authorize', flush=True); "
+                       "assert input() == 'fake-response'"]
+            agents.worker = threading.Thread(target=agents.run, args=(agents.job, command))
+            agents.worker.start()
+            try:
+                deadline = time.monotonic() + 5
+                while not agents.view()[3] and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual(agents.view()[3], "https://claude.ai/oauth/authorize")
+                agents.submit("claude", "fake-response")
+                agents.worker.join(timeout=5)
+                self.assertEqual(agents.view()[2:], ("done", "", "", False))
+            finally:
+                agents.shutdown()
 
 
 if __name__ == "__main__":

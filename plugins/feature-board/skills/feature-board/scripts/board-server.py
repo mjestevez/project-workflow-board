@@ -9,7 +9,6 @@ import importlib
 import os
 import re
 import secrets
-import shutil
 import ssl
 import subprocess
 import sys
@@ -23,7 +22,8 @@ from urllib.parse import parse_qs, urlsplit
 
 
 engine = importlib.import_module("feature-board")
-EXECUTORS = ("codex", "claude", "opencode")
+agent_tools = importlib.import_module("board-agents")
+EXECUTORS = tuple(agent_tools.PACKAGES)
 PROJECT = r"[a-z0-9][a-z0-9-]{0,62}"
 MAX_BODY = 128 * 1024
 
@@ -52,6 +52,7 @@ class Catalog:
         self.workflows = workflows
         self.jobs = jobs
         self.lock = threading.RLock()
+        self.agents = agent_tools.Agents(self.root)
 
     def project(self, name):
         if not re.fullmatch(PROJECT, name):
@@ -115,8 +116,8 @@ class Catalog:
             config = self.config(name)
             if self.active(name):
                 raise ValueError("Cierra el tablero activo antes de abrir otro para este proyecto.")
-            if executor not in EXECUTORS or not shutil.which(executor):
-                raise ValueError("El ejecutor no está instalado en el servidor.")
+            if executor not in EXECUTORS or not self.agents.available(executor):
+                raise ValueError("El ejecutor no está disponible. Comprueba su estado en Agentes.")
             if workflow not in self.workflows:
                 raise ValueError("Elige un workflow instalado.")
             key = hashlib.sha256(branch.encode()).hexdigest()
@@ -137,13 +138,14 @@ class Catalog:
                     "--jobs", str(self.jobs)]
             if push:
                 args.append("--push")
-            engine.command(sys.executable, "-B", str(engine.SCRIPT), *args, "open", cwd=checkout, timeout=30)
+            engine.command(sys.executable, "-B", str(engine.SCRIPT), *args, "open", cwd=checkout,
+                           timeout=30, env=self.agents.environment())
             config.update(branch=branch, executor=executor, workflow=workflow, push=push)
             engine.write_json(self.project(name) / "project.json", config)
 
 
 def dashboard(catalog):
-    installed = [executor for executor in EXECUTORS if shutil.which(executor)]
+    installed = [executor for executor in EXECUTORS if catalog.agents.available(executor)]
     cards = []
     for name, config in catalog.projects():
         active = catalog.active(name)
@@ -164,21 +166,70 @@ def dashboard(catalog):
                 Publicar tras integrar</label><button {"disabled" if not installed or not branches else ""}>Levantar tablero</button>
                 </form><form action="/projects/{name}/refresh" method="post"><button>Actualizar ramas</button></form>"""
         cards.append((not active, f"<section><h2>{name}</h2><p>{escape(config['remote'])}</p>{controls}</section>"))
-    status = "" if installed else "<p>No hay agentes instalados en el servidor.</p>"
+    status = "" if installed else "<p>No hay agentes disponibles en el servidor.</p>"
     return page("Tableros", f"""
-        {status}{''.join(card for _, card in sorted(cards))}
+        <nav><a href="/agents">Agentes</a></nav>{status}{''.join(card for _, card in sorted(cards))}
         <section><h2>Añadir proyecto</h2><form action="/projects" method="post">
         <label>Nombre <input name="name" required pattern="[a-z0-9][a-z0-9\\-]{{0,62}}"></label>
         <label>URL Git <input name="remote" required placeholder="https://git.example.com/equipo/proyecto.git"></label>
         <button>Añadir</button></form></section>""")
 
 
-def page(title, content):
+def agents_page(agents):
+    task = agents.view()
+    busy = task and task[2] == "running"
+    cards = []
+    refresh = False
+    for name in EXECUTORS:
+        title = agent_tools.LABELS[name]
+        version, state = agents.status(name)
+        installed = agents.executable(name)
+        controls = ""
+        if agents.supported and not busy:
+            action, button = ("login", "Conectar") if installed else ("install", "Instalar")
+            fields = ""
+            if name == "opencode" and installed:
+                fields = """<label>Proveedor <input name="provider" placeholder="anthropic" required></label>
+                    <label>Método <input name="method" value="key" required></label>
+                    <a href="https://opencode.ai/docs/cli/providers/" target="_blank" rel="noopener noreferrer">Métodos de conexión</a>"""
+            controls = f'<form action="/agents/{name}/{action}" method="post">{fields}<button>{button}</button></form>'
+        if task and task[0] == name:
+            _, action, result, link, code, terminal = task
+            if result == "running":
+                state = "Instalando…" if action == "install" else "Conectando…"
+                if link:
+                    controls += f'<p><a href="{escape(link)}" target="_blank" rel="noopener noreferrer">Abrir autorización</a></p>'
+                if code:
+                    controls += f"<p>Código de un solo uso <strong>{escape(code)}</strong></p>"
+                if terminal:
+                    controls += f"""<form action="/agents/{name}/submit" method="post">
+                        <label>Código o clave <input name="value" type="password" maxlength="2048" autocomplete="off"></label>
+                        <button>Enviar o continuar</button></form>"""
+                controls += f"""<form action="/agents/{name}/cancel" method="post"><button>Cancelar</button>
+                    <a href="/agents">Actualizar estado</a></form>"""
+                refresh = not (terminal or link)
+            else:
+                messages = {
+                    "done": "Instalación completada." if action == "install" else "Inicio de sesión completado.",
+                    "failed": "La operación ha fallado. Comprueba los requisitos de instalación o login y vuelve a intentarlo.",
+                    "expired": "Ha caducado el tiempo de la operación.",
+                    "cancelled": "Operación cancelada.",
+                }
+                controls = f"<p>{messages[result]}</p>" + controls
+        details = f"{state} · {version}" if version else state
+        cards.append(f"<section><h2>{title}</h2><p>{escape(details)}</p>{controls}</section>")
+    availability = "" if agents.supported else "<p>La gestión de agentes requiere Linux y una cuenta sin privilegios.</p>"
+    return page("Agentes", f'<nav><a href="/">Tableros</a></nav>{availability}{"".join(cards)}', refresh=refresh)
+
+
+def page(title, content, refresh=False):
+    reload = '<meta http-equiv="refresh" content="2;url=/agents">' if refresh else ""
     return f"""<!doctype html><html lang="es"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">{reload}<title>{title}</title>
     <style>
     :root {{ color-scheme: dark; font: 16px system-ui; background: #10141d; color: #eef2ff }}
     main {{ max-width: 62rem; margin: auto; padding: 1.5rem }}
+    nav {{ margin-bottom: 1rem }}
     section {{ border: 1px solid #3a4760; border-radius: .6rem; padding: 1rem; margin-bottom: 1rem }}
     h2 {{ margin-top: 0 }} p {{ overflow-wrap: anywhere }}
     form {{ display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin: .5rem 0 }}
@@ -245,6 +296,12 @@ def handler(catalog, origin, password):
                     return self.proxy(match[1], match[2])
                 if self.command == "GET" and path == "/":
                     return self.reply(200, dashboard(catalog))
+                if path == "/agents" and self.command == "GET":
+                    return self.reply(200, agents_page(catalog.agents), Content_Security_Policy=(
+                        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+                        "base-uri 'none'; frame-ancestors 'none'"))
+                if self.command == "POST" and path.startswith("/agents/"):
+                    return self.agent_action(path)
                 if self.command == "POST":
                     return self.project_action(path)
                 return self.reply(404)
@@ -276,6 +333,21 @@ def handler(catalog, origin, password):
                 else:
                     return self.proxy(name, "/api/close", close=True)
             return self.reply(303, Location="/")
+
+        def agent_action(self, path):
+            match = re.fullmatch(r"/agents/(codex|claude|opencode)/(install|login|submit|cancel)", path)
+            if not match:
+                return self.reply(404)
+            name, action = match.groups()
+            fields = parse_qs(self.body().decode("utf-8"), keep_blank_values=True)
+            agents = catalog.agents
+            if action == "submit":
+                agents.submit(name, fields.get("value", [""])[0])
+            elif action == "cancel":
+                agents.cancel(name)
+            else:
+                agents.start(name, action, fields.get("provider", [""])[0], fields.get("method", [""])[0])
+            return self.reply(303, Location="/agents")
 
         def proxy(self, name, path, close=False):
             if path != "/" and not path.startswith("/api/"):
@@ -348,7 +420,10 @@ def main():
             context.load_cert_chain(args.cert, args.key)
             server.socket = context.wrap_socket(server.socket, server_side=True)
         print(f"Workflow Board: {args.origin}", flush=True)
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        finally:
+            catalog.agents.shutdown()
 
 
 if __name__ == "__main__":

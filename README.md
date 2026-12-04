@@ -287,7 +287,7 @@ Al pulsar **Iniciar**, el tablero abre un worktree en `doc/intro` y ejecuta el r
 
 ## Modo servidor para uso personal
 
-Instala el board en una VM dedicada de Proxmox con Git, Python 3.9 o posterior, los workflows y las CLI de los agentes que uses. Configura Git y autentica las CLI con la cuenta de servicio de la VM. Las etapas pueden ejecutar comandos con los permisos de esa cuenta. Dale acceso a los repositorios de confianza que quieras gestionar y arranca el servicio con una cuenta sin privilegios de administración.
+Instala el board en una VM dedicada de Proxmox con Git, Python 3.9 o posterior y los workflows que uses. Para instalar las CLI desde el panel, añade Node.js 22 o posterior con npm 10 u 11 al `PATH` del servicio. Configura Git con esa misma cuenta. Las etapas pueden ejecutar comandos con los permisos de la cuenta del servicio. Dale acceso a los repositorios de confianza que quieras gestionar y arranca el servicio con una cuenta sin privilegios de administración.
 
 El panel pide el usuario `board` y la contraseña de `WORKFLOW_BOARD_PASSWORD`. Guárdala fuera del repositorio y usa una contraseña aleatoria de al menos 16 caracteres. Elige un nombre que resuelva en tu LAN, como `board.home.arpa`, e instala en tus dispositivos la confianza necesaria para el certificado HTTPS de ese nombre.
 
@@ -306,6 +306,16 @@ Si ya tienes un proxy HTTPS en la misma VM, omite `--bind`, `--cert` y `--key`. 
 Para dejarlo en marcha tras reiniciar la VM, ejecuta el comando con systemd. Una unidad de sistema puede declarar `User=workflow-board`, `StateDirectory=workflow-board`, `UMask=0077`, `EnvironmentFile=/etc/workflow-board.env`, `Restart=on-failure` y el comando anterior en `ExecStart=`. Guarda el archivo de entorno con permisos de lectura solo para root. Usa una única instancia del servicio por directorio de datos.
 
 Limita el puerto HTTPS del panel en el firewall de la VM a tu LAN. Para acceder desde fuera de casa, permite también el acceso desde tus dispositivos autorizados por VPN y deja el puerto del panel sin redirigir en el router.
+
+### Instalar y conectar agentes
+
+En **Agentes**, pulsa **Instalar** para descargar Codex, Claude Code u OpenCode 2 desde sus paquetes oficiales de npm. El panel instala las versiones fijadas en el código bajo `.agent-cli` en el directorio de datos, con la cuenta del servicio y sin `sudo`. También detecta las CLI que ya están en el `PATH` del servicio. La instalación requiere salida HTTPS al registro de npm.
+
+- **Codex**. Pulsa **Conectar** y abre el enlace que muestra el panel. Introduce el código temporal en ChatGPT. El inicio de sesión por código de dispositivo debe estar habilitado en tu cuenta o en tu espacio de trabajo.
+- **Claude Code**. Pulsa **Conectar** y sigue el enlace de Anthropic. Si el proveedor muestra un código, pégalo en el campo del panel. Si aún no aparece el enlace o el resultado, pulsa **Actualizar estado**.
+- **OpenCode**. Introduce el identificador de tu proveedor y el método de autenticación. Por ejemplo, `anthropic` con `key` solicita una clave de API. Para OAuth, usa el identificador de método de la integración y sigue su enlace o código. El proveedor debe corresponder al modelo que usa tu workflow.
+
+Las CLI conservan las credenciales en el entorno de la cuenta del servicio. El panel entrega los códigos y las claves a la sesión interactiva en curso. Puedes cancelar la sesión desde el panel. La página muestra la versión instalada y el estado que comunica cada CLI.
 
 ### Añadir y abrir un proyecto
 
