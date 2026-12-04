@@ -2,9 +2,9 @@
 
 **Feature Board** es un plugin que abre un tablero web local para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Con Project Workflow puedes iniciar features, ver sus dependencias y revisar el resumen, el diff y, cuando corresponda, el prototipo antes de dar cada aprobación.
 
-![Tablero con una propuesta pendiente de aprobación, una feature disponible y otra bloqueada por una dependencia](docs/tablero-demo.png)
+![Tablero con seis agentes en paralelo, sus avatares en distintos pasos y dos features pendientes de aprobación](docs/tablero-demo.png)
 
-La captura muestra el servidor y la interfaz del tablero con tres features de un repositorio de prueba. Un ejecutor simulado llevó la exportación a CSV hasta la aprobación de la propuesta.
+La captura muestra el tablero real con seis agentes simulados trabajando en paralelo en el prototipo, el plan, la implementación, la reparación y las dos validaciones. Los avatares reflejan la actividad de cada rol mientras edita, lee, busca o ejecuta pruebas.
 
 ## Configuración en tus skills
 
