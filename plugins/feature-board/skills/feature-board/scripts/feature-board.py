@@ -59,6 +59,34 @@ CHILD_POLL = 8
 # Diagnoses in a row for one item before the user has to look at the error. A failed stage gets them on its
 # own, without the user asking, unless the board runs with auto_diagnose off.
 MAX_DIAGNOSES = 2
+# A preflight may start Docker or a database and wait for them: it gets longer than an ordinary CLI call.
+PREFLIGHT_TIMEOUT = 900
+# Verify runs whose host failures stop the stage for the user instead of going to a repair.
+GATE_RUNS = {"gate", "gate-static"}
+# Errors whose cause and cure the board knows: it handles them without a diagnostician session.
+# kind: fresh (retry in a new session), lock (remove a stale Git lock and retry), retry (retry once),
+# environment and manifest (the host or ENVIRONMENT.md needs the user: no diagnosis).
+KNOWN_ERRORS = (
+    (re.compile(r"configured to ask a human for approval|failed to record rollout items: thread \S+ not found"),
+     "fresh", "La sesión guardada pedía aprobaciones: el tablero reintenta en una sesión nueva"),
+    (re.compile(r"Unable to create '[^']*index\.lock': File exists"),
+     "lock", "Había un lock de Git residual: el tablero lo retiró y reintenta"),
+    (re.compile(r"--preflight'?\)?'? timed out after \d+ seconds"),
+     "retry", "La comprobación previa agotó su tiempo: el tablero reintenta"),
+    (re.compile(r"Herramientas requeridas ausentes o antiguas: [^;]*(?:\bcd |\bnpx |\bnpm run |powershell|--grep|&&)"
+                r"|entradas no válidas en Required"),
+     "manifest", "ENVIRONMENT.md tiene en ## Required una orden o una herramienta de otra plataforma, no una "
+                 "herramienta con su versión: corrígelo y pulsa Reintentar"),
+    (re.compile(r"Herramientas requeridas ausentes o antiguas|Servicios parados|command not found|"
+                r"exit(?:ed)?(?: with)?(?: code)? 127\b|The host could not run the gate"),
+     "environment", "Falta una herramienta o un servicio en el host: arréglalo según ENVIRONMENT.md y pulsa "
+                    "Reintentar (no hace falta diagnóstico)"),
+)
+KNOWN_RETRY = {"fresh", "lock", "retry"}
+# A Git lock older than this belongs to no running Git command.
+STALE_LOCK = 10 * 60
+# Stage transcripts kept per item besides the current one.
+TRANSCRIPTS_KEPT = 40
 MOVES = ("next", "end", "block", "parallel", "join")
 ROLE_FIELDS = ("outcome", "summary", "subject", "details", "options")
 # Fields a role may leave out of its result; they count as empty.
@@ -404,6 +432,70 @@ def stream_error(events):
     return ""
 
 
+def known_error(text):
+    """The kind and note of a known error in text, or None."""
+    return next(((kind, note) for pattern, kind, note in KNOWN_ERRORS if pattern.search(text or "")), None)
+
+
+def error_signature(text):
+    """An error without its numbers, ids and paths, so the same failure compares equal across runs."""
+    text = re.sub(r"[0-9a-f]{8,}|\d+", "#", text or "")
+    return hashlib.sha256(re.sub(r"\s+", " ", text).strip()[:500].encode("utf-8")).hexdigest()[:16]
+
+
+def remove_stale_lock(text, worktree):
+    """Remove the index.lock an error names when it is old and inside a Git folder; True when it did."""
+    found = re.search(r"Unable to create '([^']*index\.lock)'", text or "")
+    if not found:
+        return False
+    lock = Path(found[1])
+    try:
+        if ".git" not in lock.parts or time.time() - lock.stat().st_mtime < STALE_LOCK:
+            return False
+        lock.unlink()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def keep_transcript(log, folder, ident):
+    """Move the last stage's transcript aside before the next stage starts a new one."""
+    try:
+        if not log.is_file() or not log.stat().st_size:
+            return
+        folder.mkdir(parents=True, exist_ok=True)
+        log.replace(folder / f"{ident}.{time.strftime('%Y%m%d-%H%M%S')}.agent.jsonl")
+        kept = sorted(folder.glob(f"{ident}.*.agent.jsonl"))
+        for old in kept[:-TRANSCRIPTS_KEPT]:
+            old.unlink()
+    except OSError as error:
+        print(f"No se pudo guardar la transcripción de {ident}: {error}", file=sys.stderr, flush=True)
+
+
+def deployed_versions(*folders):
+    """The commit and plugin version each folder runs from: DEPLOYED_COMMIT, else Git, else unknown."""
+    versions = {}
+    for key, folder in folders:
+        folder = Path(folder).resolve()
+        commit, version = None, None
+        for parent in (folder, *folder.parents):
+            marker = parent / "DEPLOYED_COMMIT"
+            if commit is None and marker.is_file():
+                commit = marker.read_text(encoding="utf-8").strip()[:40] or None
+            for manifest in (parent / ".claude-plugin/plugin.json", parent / "plugin.json"):
+                if version is None and manifest.is_file():
+                    version = (read_json(manifest) or {}).get("version")
+        if commit is None:
+            try:
+                commit = command("git", "rev-parse", "HEAD", cwd=folder, timeout=10).strip() or None
+            except (WorkflowError, OSError, subprocess.SubprocessError, ValueError):
+                commit = None
+        versions[f"{key}_commit"], versions[f"{key}_version"] = commit, version
+    return versions
+
+
 def record_metric(log, **record):
     try:
         with log.with_suffix(".metrics.jsonl").open("a", encoding="utf-8") as metrics:
@@ -626,7 +718,9 @@ def execute(executor, prompt, schema, path, timeout, log, title="Feature board",
                                 f"command={json.dumps(handler['command'])}, timeout={handler['timeout']}}}]}}]"]
                 output_args += ["-c", "tools.view_image=false"] if deny_read else []
             sandbox = limits or ["-c", 'sandbox_mode="danger-full-access"']
-            args = ["resume", *output_args, *sandbox, resume, "-"] if resume else [*output_args, *sandbox, "-"]
+            # A resumed thread keeps the approval reviewer it was saved with: override it, or codex exec rejects the turn.
+            never = ["-c", 'approval_policy="never"']
+            args = ["resume", *output_args, *never, *sandbox, resume, "-"] if resume else [*output_args, *sandbox, "-"]
             def recover():
                 try:
                     result = json.loads(answer.read_text(encoding="utf-8"))
@@ -1423,6 +1517,7 @@ class Board:
         self.pool = ThreadPoolExecutor(max_workers=sys.maxsize)
         self.pause_at = getattr(args, "pause_at", PAUSE_AT)
         self.auto_diagnose = getattr(args, "auto_diagnose", True)
+        self.versions = deployed_versions(("skills", args.workflow), ("board", Path(__file__).parent))
         if getattr(args, "models", None):
             self.flow.override_models(args.models)
         self.model_view = {}
@@ -2119,7 +2214,7 @@ class Board:
         if self.closing and self.on_close:
             self.on_close()
 
-    def act(self, feature, action, feedback="", auto=False, operator=False, queued=False):
+    def act(self, feature, action, feedback="", auto=False, operator=False, queued=False, note=""):
         require(not self.closing, "El tablero se está cerrando")
         require(operator or not self.maintenance, "El operador está trabajando en el tablero: espera a que termine")
         with self.guard:
@@ -2150,6 +2245,7 @@ class Board:
             reason = {"approve": "", "start": "", "retry": "Reintento",
                       "diagnose": "Diagnóstico automático del error" if auto else "Diagnóstico del error",
                       "revise": "Cambios pedidos: " + feedback, "answer": "Respuesta: " + feedback}.get(action, "")
+            reason = note or reason
             self.drop_stale_branches(state, self.flow.block_names(job[0]))
             node = self.flow.run_node(job[0])
             if action in {"answer", "retry", "diagnose"}:
@@ -2189,11 +2285,49 @@ class Board:
             return
         try:
             state = self.load(feature)
-            if (state.get("error") and state.get("last") and not state.get("running") and not state.get("needs_user")
-                    and state.get("diagnoses", 0) < MAX_DIAGNOSES):
-                self.act(feature, "diagnose", auto=True)
+            if not (state.get("error") and state.get("last") and not state.get("running")):
+                return
+            if self.handle_known_error(feature, state):
+                return
+            if state.get("needs_user") or state.get("diagnoses", 0) >= MAX_DIAGNOSES:
+                return
+            if error_signature(state["error"]) in state.get("diagnosed", []):
+                # The same error after its own diagnosis: another one would end the same way.
+                state["needs_user"] = True
+                self.save(state)
+                return
+            state["diagnosed"] = (state.get("diagnosed", []) + [error_signature(state["error"])])[-5:]
+            self.save(state)
+            self.act(feature, "diagnose", auto=True)
         except WorkflowError as error:
             print(f"{feature}: {error}", file=sys.stderr, flush=True)
+
+    def handle_known_error(self, feature, state):
+        """Handle an error whose cause and cure the board knows, without a diagnostician; True when it did."""
+        known = known_error(state["error"])
+        if not known:
+            return False
+        kind, note = known
+        signature = error_signature(state["error"])
+        handled = state.get("known_handled", [])
+        record_metric(self.store / f"{feature}.agent.jsonl", known_error=kind, at=time.time(), repeated=signature in handled)
+        if kind in KNOWN_RETRY and signature in handled:
+            # The board's cure did not work once: the user, or the diagnostician, takes it from here.
+            return False
+        state["known_handled"] = (handled + [signature])[-5:]
+        if kind == "environment" or kind == "manifest":
+            state["needs_user"] = True
+            state["diagnosis"] = note
+            self.save(state)
+            return True
+        if kind == "lock" and not remove_stale_lock(state["error"], Path(state["path"])):
+            self.save(state)
+            return False
+        if kind == "fresh":
+            state["fresh_once"] = True
+        self.save(state)
+        self.act(feature, "retry", auto=True, note=note)
+        return True
 
     def next_job(self, state, action, feedback):
         stage = state["stage"]
@@ -2271,6 +2405,8 @@ class Board:
                     "at": time.time(), "event": "finish", "node": node, "kind": self.flow.entry_kind(previous, node),
                     "reason": state.pop("finish_reason", "")})
                 state.pop("diagnoses", None)
+                state.pop("diagnosed", None)
+                state.pop("known_handled", None)
                 state.pop("checkpoint", None)
             except Blocked as question:
                 state["blocked"] = str(question)
@@ -2306,6 +2442,7 @@ class Board:
     def agent(self, state, action, feedback):
         log = self.store / f'{state["id"]}.agent.jsonl'
         log.parent.mkdir(parents=True, exist_ok=True)
+        keep_transcript(log, self.store / "transcripts", state["id"])
         log.write_text("", encoding="utf-8")
         result = self.stage(state, action, feedback)
         require(result["stage"] in self.flow.allowed(action), "Executor returned an unexpected stage")
@@ -2419,7 +2556,7 @@ class Board:
                 state["checkpoint"] = checkpoint
                 self.save(state)
             if role.get("preflight"):
-                self.require_ready(self.cli(path, role["preflight"], values))
+                self.require_ready(self.cli(path, role["preflight"], values, timeout=PREFLIGHT_TIMEOUT))
             values.update(run["counts"])
             template = step["task"] if task is None else task
             for mark, tree in run.get("marks", {}).items():
@@ -2455,9 +2592,10 @@ class Board:
             # with the command's details as the brief.
             verify = move["verify"]
             output = self.cli(path, verify["run"], values, timeout=verify.get("timeout", 120) + 60)
-            if verify["run"] == "gate" and isinstance(output, dict):
-                record_metric(self.store / f'{state["id"]}.agent.jsonl', gate_at=time.time(),
-                              tree=output.get("tree"), cached=output.get("cached"), actor="board",
+            if verify["run"] in GATE_RUNS and isinstance(output, dict):
+                record_metric(self.store / f'{state["id"]}.agent.jsonl', gate_at=time.time(), run=verify["run"],
+                              outcome=output.get("outcome"), tree=output.get("tree"), cached=output.get("cached"),
+                              actor="board",
                               record_error=output.get("record_error"))
                 if output.get("record_error") or output.get("outcome") == "environment":
                     raise ExecutorError(output.get("record_error") or output["details"])
@@ -2837,6 +2975,7 @@ class Board:
         fields = ROLE_FIELDS + tuple(extra)
         with self.saving:
             sessions = state.setdefault("sessions", {})
+        fresh = fresh or bool(state.pop("fresh_once", False))
         previous = sessions.get(session_key) if not (spec.get("fresh") or fresh) else None
         resume = previous["id"] if previous and previous.get("uses", 0) < REUSE_LIMIT and \
             time.time() - previous.get("at", 0) < REUSE_IDLE else None
@@ -2864,7 +3003,8 @@ class Board:
             max_read_lines=spec.get("max_read_lines", 0), autonomy=self.autonomy_environment(state)))
         if self.closing == "now" or state["id"] in self.stopping or self.pausing.get(state["id"]) == "now":
             raise ExecutorError("La sesión se detuvo antes de aplicar su resultado")
-        record_metric(log, result_at=time.time(), role=role, node=node, session=session, resumed=bool(resume))
+        record_metric(log, result_at=time.time(), role=role, node=node, session=session, resumed=bool(resume),
+                      profile=profile, model=(model or {}).get("model"), **self.versions)
         string_fields(result, fields)
         require(all(isinstance(result.get(field), str) for field in fields),
                 f'El {spec["label"].lower()} devolvió un resultado inválido')
@@ -3734,6 +3874,46 @@ def default_base():
     return "main"
 
 
+def board_metrics(store, since=0.0):
+    """Per item: calls, agent minutes, uncached input, output, failures, rounds and the versions that ran them."""
+    report = []
+    for path in sorted(store.glob("*.agent.metrics.jsonl")):
+        ident = path.name[:-len(".agent.metrics.jsonl")]
+        if "--" in ident:
+            continue
+        rows = [row for row in json_lines(path.read_text(encoding="utf-8", errors="replace")) if isinstance(row, dict)]
+        calls = [row for row in rows if "usage" in row and (row.get("started") or 0) >= since]
+        if not calls:
+            continue
+        roles, versions, known = {}, set(), {}
+        current = None
+        for row in rows:
+            if "usage" in row:
+                current = row
+            elif "result_at" in row and current is not None and (current.get("started") or 0) >= since:
+                role = roles.setdefault(row.get("role") or "?", {"calls": 0, "uncached": 0})
+                role["calls"] += 1
+                tokens = current.get("tokens") or {}
+                role["uncached"] += (tokens.get("input") or 0) - (tokens.get("cached") or 0)
+                versions.add(f'{row.get("skills_commit") or "?"}'[:12])
+            elif "known_error" in row and (row.get("at") or 0) >= since:
+                known[row["known_error"]] = known.get(row["known_error"], 0) + 1
+        tokens = [row.get("tokens") or {} for row in calls]
+        state = read_json(store / f"{ident}.json") or {}
+        rounds = [entry for entry in state.get("repair_log", []) if (entry.get("at") or 0) >= since]
+        report.append({
+            "id": ident, "calls": len(calls),
+            "agent_minutes": round(sum((row.get("process_exited") or row["started"]) - row["started"]
+                                       for row in calls) / 60, 1),
+            "uncached_input": sum((item.get("input") or 0) - (item.get("cached") or 0) for item in tokens),
+            "output": sum(item.get("output") or 0 for item in tokens),
+            "failed": sum(1 for row in calls if row.get("exit") not in (0, None) or row.get("timed_out")),
+            "rounds": {outcome: sum(1 for entry in rounds if entry.get("outcome") == outcome)
+                       for outcome in sorted({entry.get("outcome") for entry in rounds})},
+            "roles": roles, "known_errors": known, "skills_commits": sorted(versions)})
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run the feature board for a workflow skill")
     parser.add_argument("--workflow", type=Path, help="Folder of the skill that publishes the board manifest, such as feature-flow (required to open)")
@@ -3757,7 +3937,13 @@ def main():
     activity.add_argument("feature")
     activity.add_argument("node")
     activity.add_argument("text")
+    metrics = actions.add_parser("metrics", help="Summarize the agent metrics of this checkout's board as JSON")
+    metrics.add_argument("--since", type=date.fromisoformat, help="Only calls from this date (YYYY-MM-DD)")
+    metrics.add_argument("--store", type=Path, help="Board store folder (default: this checkout's)")
     args = parser.parse_args()
+    if args.action == "metrics":
+        since = time.mktime(args.since.timetuple()) if args.since else 0.0
+        return print(json.dumps(board_metrics(args.store or git_store(Path.cwd()), since), indent=2))
     if args.action == "activity":
         folder = args.workflow or (read_json(git_store(Path.cwd()) / "board.json") or {}).get("workflow")
         require(folder, "Pass --workflow or open the board first")

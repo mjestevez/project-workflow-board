@@ -59,6 +59,9 @@ def denied(path, patterns):
                  if fnmatch.fnmatch(name, pattern) or fnmatch.fnmatch(path.name, pattern)), None)
 
 
+# How far over the line limit a whole file may be and still be read at once.
+WHOLE_FILE_SLACK = 1.2
+
 class Session:
     """The ranges of each file this session already read, with the file's modification time then."""
 
@@ -114,7 +117,12 @@ class Guard:
             return None
         start = max(1, start)
         end = lines if count is None else min(lines, start + count - 1)
-        if end - start + 1 > self.limit:
+        if end < start:
+            # An empty file or a range past its end reads nothing: there is nothing to repeat or to limit.
+            return None
+        # A whole file a little over the limit reads in one go: two reads of it would cost more than one.
+        whole = count is None and start == 1 and lines <= self.limit * WHOLE_FILE_SLACK
+        if end - start + 1 > self.limit and not whole:
             return (f"{path.name} has {lines} lines and this reads {end - start + 1} of them at once. Search it first "
                     f"(grep -n or rg) and read only the range you need, at most {self.limit} lines per read.")
         seen = self.session.covered(path, start, end)

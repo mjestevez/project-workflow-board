@@ -57,11 +57,15 @@ The permissions selector sets the operator's access for the conversation; a new 
 
 When a fix needs more access, the operator does not try it: it describes the change, and *Permitir esta vez* runs one turn in the same session at that level, then the conversation goes back to its own. Writing another message turns the request down. While a turn above *Solo mirar* runs, the board is in maintenance: it starts nothing, neither for the user nor on its own, defers quota resumes and skips automatic diagnosis; only the operator's API calls go through. *Detener* stops the turn.
 
+Before any diagnostician, the board checks the error against the failures it already knows (`KNOWN_ERRORS`): a resumed Codex thread that asks for approval is retried once in a new session, a Git `index.lock` older than ten minutes is removed and the stage retried, a preflight timeout is retried once, and a missing tool or service, or an `ENVIRONMENT.md` whose Required lists a command, goes straight to the user without a diagnosis. The same error never gets a second diagnosis.
+
 ### Runtime and diagnostics
 
 The board supplies its Python interpreter and the resolved skill path to roles. Reopen the board after updating the installed workflow. For Project Workflow, preflight checks the Required tools and minimum versions listed in the project's `ENVIRONMENT.md` and blocks the stage with what is missing or too old. Without that file it falls back to `PROJECT_WORKFLOW_REQUIRED_TOOLS` in the board's launch environment, a space-separated list of required executables such as `node npm java`. When `init.sh` exists, preflight also checks that Bash can start. On Windows it can fall back to Git Bash beside the resolved Git installation.
 
 Codex has a short grace period to exit once its structured result is available. If the process still hangs, the board stops it and can apply the validated result. A timeout without a usable result leaves the step pending for retry. Beside the executor stream, `<id>.agent.metrics.jsonl` records action starts, process exit, answer timestamps, transition times and gate fingerprints. Codex entries include the CLI-reported usage and completed tool call counts. The activity and quota history provide the context for approvals and pauses.
+
+Each result row of `<id>.agent.metrics.jsonl` records the skills and board commits and versions that ran it, the profile and the model. A stage's transcript is moved to `transcripts/` before the next stage starts (the last 40 per item are kept). `feature-board.py metrics [--since YYYY-MM-DD] [--store FOLDER]` summarizes them per item as JSON: calls, agent minutes, uncached input, output, failed calls, rounds by outcome, uncached input by role and known errors.
 
 ## Role sessions
 

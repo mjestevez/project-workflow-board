@@ -1380,12 +1380,16 @@ class BoardTest(BoardCase):
 class VisualFlowTest(BoardCase):
     """A visual feature: the prototype beside the plan, and two validators whose verdicts route the repairs."""
 
-    def run_visual(self, look, prototype=True, init=None, builds=(), interrupt_visual=False, tamper=False):
+    def run_visual(self, look, prototype=True, init=None, builds=(), interrupt_visual=False, tamper=False,
+                   environment=None):
         self.denied = {}
         self.write_index([entry("example", visual=True), entry("other"), entry("later", depends_on=["example"])])
         if init is not None:
             (self.root / "init.sh").write_text(init, encoding="utf-8")
             self.git("add", "init.sh")
+        if environment is not None:
+            (self.root / "ENVIRONMENT.md").write_text(environment, encoding="utf-8")
+            self.git("add", "ENVIRONMENT.md")
         self.git("commit", "-qam", "docs(features): mark example as visual")
         builds = list(builds)
         self.board.agent = board_module.Board.agent.__get__(self.board)
@@ -1544,7 +1548,7 @@ class VisualFlowTest(BoardCase):
         self.assertEqual(self.denied["implementer"][-2:], ("*/feature_list.json", "*/prototype/prototype.html"))
         self.assertIn("*/feature_list.json", self.denied["validator"])
         prompts = [prompt for _, prompt in calls]
-        self.assertIn("do not run ./init.sh again", prompts[1])
+        self.assertIn("Run the standard gate", prompts[1])
         self.assertIn("Dump the implemented screens", prompts[2])
         self.assertIn("return implemented when you changed only presentation", prompts[3].lower())
         self.assertIn("Review the screens again after a repair", prompts[4])
@@ -1572,16 +1576,19 @@ class VisualFlowTest(BoardCase):
         self.assertIn("Files the repair changed: app.txt.", calls[4][1])
 
     def test_a_failing_gate_sends_the_build_to_repair_before_validation(self):
-        calls = self.run_visual(["accept"], init='grep -q "round 2" app.txt || { echo "test failed"; exit 1; }\n')
+        calls = self.run_visual(["accept"], environment=(
+            "# Environment\n\n## Required\n\n## Static checks\n\n"
+            '- `grep -q "round 2" app.txt || { echo "typecheck failed"; exit 1; }`\n'))
         self.act("start")
         calls.clear()
         state = self.act("approve")
         self.assertEqual((state.get("error"), state["stage"]), (None, "implementation"))
+        # The static gate fails before any validator: the implementer fixes it and only then the validator starts.
         self.assertEqual([role for role, _ in calls], ["implementer", "implementer", "validator", "visual"])
-        self.assertIn("The standard gate", calls[1][1])
-        self.assertIn("test failed", calls[1][1])
+        self.assertIn("The static gate", calls[1][1])
+        self.assertIn("typecheck failed", calls[1][1])
         self.assertIn("Validate the feature against its contract", calls[2][1])
-        self.assertEqual([item["outcome"] for item in self.view()["repair_log"]], ["gate"])
+        self.assertEqual([item["outcome"] for item in self.view()["repair_log"]], ["gate-static"])
 
     def test_review_adjustments_are_revalidated_not_validated_again(self):
         calls = self.run_visual(["accept", "accept"])
@@ -2156,6 +2163,68 @@ class VerdictTest(OtherFlowTest):
 GUARD = SCRIPT.parent / "read_guard.py"
 
 
+class KnownErrorTest(unittest.TestCase):
+    """Errors the board handles without a diagnostician session."""
+
+    def test_known_errors_are_classified(self):
+        known = board_module.known_error
+        approval = ("codex --ask-for-approval: WARNING: This thread is configured to ask a human for approval. "
+                    "`codex exec` runs non-interactively")
+        self.assertEqual(known(approval)[0], "fresh")
+        self.assertEqual(known("git add: fatal: Unable to create '/w/.git/worktrees/x/index.lock': File exists.")[0],
+                         "lock")
+        self.assertEqual(known("Command '('/usr/bin/python3', 'workflow.py', 'gate', 'x', '--preflight')' timed out "
+                               "after 120 seconds")[0], "retry")
+        self.assertEqual(known("Herramientas requeridas ausentes o antiguas: cd web && npx playwright test e2e/a.spec.ts")[0],
+                         "manifest")
+        self.assertEqual(known("Herramientas requeridas ausentes o antiguas: powershell -NoProfile -Command 'x'")[0],
+                         "manifest")
+        self.assertEqual(known("Herramientas requeridas ausentes o antiguas: java, node 22.23.5 (requiere 24.19)")[0],
+                         "environment")
+        self.assertEqual(known("ENVIRONMENT.md: entradas no válidas en Required (una herramienta con su versión, "
+                               "no una orden): cd web")[0], "manifest")
+        self.assertIsNone(known("El validador devolvió «maybe»"))
+        self.assertEqual(board_module.error_signature("lock 1234 at abcdef0123"),
+                         board_module.error_signature("lock 98 at 0123456789ab"))
+
+    def test_only_an_old_lock_inside_git_is_removed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lock = Path(folder) / ".git" / "index.lock"
+            lock.parent.mkdir()
+            lock.write_text("", encoding="utf-8")
+            error = f"fatal: Unable to create '{lock}': File exists."
+            self.assertFalse(board_module.remove_stale_lock(error, Path(folder)))
+            self.assertTrue(lock.exists())
+            old = time.time() - board_module.STALE_LOCK - 5
+            os.utime(lock, (old, old))
+            self.assertTrue(board_module.remove_stale_lock(error, Path(folder)))
+            self.assertFalse(lock.exists())
+            outside = Path(folder) / "index.lock"
+            outside.write_text("", encoding="utf-8")
+            os.utime(outside, (old, old))
+            self.assertFalse(board_module.remove_stale_lock(f"Unable to create '{outside}': File exists", Path(folder)))
+
+    def test_metrics_summarize_each_item(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Path(folder)
+            rows = [{"action": "start", "step_started": 10, "node": "delta", "resumed": False},
+                    {"started": 10, "process_exited": 70, "exit": 0, "timed_out": False, "usage": [],
+                     "tokens": {"input": 100, "cached": 60, "output": 5}},
+                    {"result_at": 70, "role": "validator", "skills_commit": "abc123"},
+                    {"started": 80, "process_exited": 80, "exit": -15, "timed_out": False, "usage": [],
+                     "tokens": {"input": 0, "cached": 0, "output": 0}},
+                    {"known_error": "fresh", "at": 81}]
+            (store / "x.agent.metrics.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+            (store / "x.json").write_text(json.dumps({"repair_log": [{"at": 50, "outcome": "revise"}]}))
+            [item] = board_module.board_metrics(store)
+            self.assertEqual((item["calls"], item["agent_minutes"], item["uncached_input"], item["failed"]),
+                             (2, 1.0, 40, 1))
+            self.assertEqual(item["rounds"], {"revise": 1})
+            self.assertEqual(item["roles"]["validator"], {"calls": 1, "uncached": 40})
+            self.assertEqual((item["known_errors"], item["skills_commits"]), ({"fresh": 1}, ["abc123"]))
+            self.assertEqual(board_module.board_metrics(store, since=75)[0]["calls"], 1)
+
+
 class ReadGuardTest(unittest.TestCase):
     """The read guard every executor calls before a tool runs: exit 2 and a reason block the call."""
 
@@ -2186,6 +2255,16 @@ class ReadGuardTest(unittest.TestCase):
         self.guard("Read", {"file_path": "big.swift"})
         entry = json.loads((self.root / "guard.jsonl").read_text(encoding="utf-8"))
         self.assertEqual((entry["tool"], entry["blocked"]), ("Read", True))
+
+    def test_an_empty_range_and_a_whole_file_just_over_the_limit_are_allowed(self):
+        (self.root / "empty.md").write_text("", encoding="utf-8")
+        for _ in range(2):
+            self.assertEqual(self.guard("Read", {"file_path": "empty.md"})[0], 0)
+        self.assertEqual(self.guard("Read", {"file_path": "small.swift", "offset": 10, "limit": 5})[0], 0)
+        self.assertEqual(self.guard("Read", {"file_path": "small.swift", "offset": 10, "limit": 5})[0], 0)
+        (self.root / "near.md").write_text("x\n" * 290, encoding="utf-8")
+        self.assertEqual(self.guard("Read", {"file_path": "near.md"})[0], 0)
+        self.assertEqual(self.guard("Read", {"file_path": "near.md", "limit": 290})[0], 2)
 
     def test_lines_already_read_are_not_read_again_until_the_file_changes(self):
         self.assertEqual(self.guard("Read", {"file_path": "big.swift", "offset": 1, "limit": 100})[0], 0)
