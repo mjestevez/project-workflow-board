@@ -57,6 +57,11 @@ class BoardCase(unittest.TestCase):
             (folder / "feature.md").write_text("# Draft\n", encoding="utf-8")
             (folder / "progress.md").write_text("# Progress\n", encoding="utf-8")
         self.write_index([entry("example"), entry("other"), entry("later", depends_on=["example"])])
+        # The project is on the installed workflow version, so no migration holds the features back.
+        migrations = FLOW.parent / "workflow-migrate/references/migrations.md"
+        if migrations.is_file():
+            installed = re.search(r"^## (\d+\.\d+\.\d+)", migrations.read_text(encoding="utf-8"), re.M)[1]
+            (root / ".project-workflow.json").write_text(json.dumps({"version": installed}) + "\n", encoding="utf-8")
         self.git("add", ".")
         self.git("commit", "-m", "docs(features): add drafts")
         opts = SimpleNamespace(base="main", worktrees=temporary / "worktrees", executor="codex", workflow=FLOW,
@@ -538,6 +543,25 @@ class BoardTest(BoardCase):
         with self.assertRaises(urllib.error.HTTPError) as denied:
             urllib.request.urlopen(request)
         self.assertEqual(denied.exception.code, 403)
+
+    def test_pending_migrations_block_new_features_until_the_operator_migrates(self):
+        pending = {"installed": "0.19.0", "recorded": "0.18.0", "pending": ["0.19.0"], "entries": ["..."]}
+        self.board.flow.cli.setdefault("commands", {})["migrate"] = ["migrate"]
+        with patch.object(self.board, "workflow", return_value=json.dumps(pending)):
+            status = self.board.migration(fresh=True)
+            self.assertEqual(status, {"installed": "0.19.0", "recorded": "0.18.0", "pending": ["0.19.0"]})
+            self.assertEqual(self.board.snapshot()["migration"], status)
+            with self.assertRaisesRegex(board_module.WorkflowError, "migra el proyecto"):
+                self.board.startable("example")
+            with patch.object(self.board.bot, "send") as send:
+                self.board.migrate()
+            self.assertIn("workflow-migrate/SKILL.md", send.call_args[0][0])
+            self.assertEqual(send.call_args[0][1], "board")
+        done = {"installed": "0.19.0", "recorded": "0.19.0", "pending": []}
+        with patch.object(self.board, "workflow", return_value=json.dumps(done)):
+            self.assertIsNone(self.board.migration(fresh=True))
+            with self.assertRaisesRegex(board_module.WorkflowError, "ya está en la versión"):
+                self.board.migrate()
 
     @unittest.skipUnless(os.name == "nt", "Windows process creation flags")
     def test_state_refresh_runs_git_without_a_console(self):

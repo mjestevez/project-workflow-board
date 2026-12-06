@@ -309,6 +309,7 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
     <button id="queue-toggle" type="button"></button>
     <span id="queue-state" role="status"></span>
   </div>
+  <button class="btn amber" id="migrate" type="button" hidden></button>
   <span class="pill maint" id="maint" hidden title="El operador está cambiando cosas: el tablero no inicia nada hasta que termine">mantenimiento</span>
   <div class="live" id="live"><i></i><span>conectando</span></div>
   <button class="btn bot-open" id="bot-open" title="Pide ayuda al operador con un problema del tablero"><span id="bot-face"></span>Operador</button>
@@ -1285,6 +1286,13 @@ function renderBot() {
   const bot = state.bot;
   if (!bot) return;
   $("maint").hidden = !state.maintenance;
+  // A project behind the installed workflow version starts no feature until the operator migrates it.
+  const migration = state.migration;
+  $("migrate").hidden = !migration || bot.busy;
+  if (migration) {
+    $("migrate").textContent = `Migrar ${migration.recorded || "?"} → ${migration.installed}`;
+    $("migrate").title = `Faltan las migraciones ${migration.pending.join(", ")}: no se pueden empezar features hasta aplicarlas`;
+  }
   $("bot-open").classList.toggle("busy", bot.busy);
   const face = buddy("robot", botActivity(bot));
   if ($("bot-face").dataset.face !== face) { $("bot-face").innerHTML = face; $("bot-face2").innerHTML = face; $("bot-face").dataset.face = face; }
@@ -1331,6 +1339,22 @@ async function botPost(action, payload, button) {
     if (button) button.disabled = false;
   }
 }
+
+$("migrate").onclick = async () => {
+  $("migrate").disabled = true;
+  try {
+    const response = await fetch(api("/api/migrate"), {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Board-Token": TOKEN }, body: "{}" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "No se pudo lanzar la migración");
+    update(data, false);
+    openBot();
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    $("migrate").disabled = false;
+  }
+};
 
 function openBot() {
   botAbout = selected;

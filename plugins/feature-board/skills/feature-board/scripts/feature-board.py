@@ -98,6 +98,8 @@ REUSE_LIMIT = 4
 # A session idle longer than this has lost the executor's prompt cache: resuming it would resend its whole history
 # uncached, which costs more than a new session reading the item again.
 REUSE_IDLE = 10 * 60
+# How long the board trusts its last check of the project's pending workflow migrations.
+MIGRATION_TTL = 60
 BOARD_RULES = (
     "You run noninteractively for the board. The user reviews and approves on the board, which replaces "
     "interactive dialogs and confirmation questions. Work only in this worktree, on its branch: it is where this "
@@ -1536,6 +1538,8 @@ class Board:
         self.url = self.token = None
         self.bot = Bot(self)
         self.timers = {}
+        # The project's pending workflow migrations, from the manifest's `migrate` command: (checked at, status).
+        self.migration_cache = (0.0, None)
 
     def git(self, *args, cwd=None):
         return command("git", *args, cwd=cwd or self.root)
@@ -1716,7 +1720,7 @@ class Board:
                 "settings": {**settings, "active": len(active), "busy": self.busy(),
                              "modes": {key: mode["label"] for key, mode in modes.items()}},
                 "features": features, "closing": self.closing, "quota": self.quota, "pause_at": self.pause_at,
-                "maintenance": self.maintenance, "bot": self.bot.view()}
+                "maintenance": self.maintenance, "bot": self.bot.view(), "migration": self.migration()}
 
     def spent(self, ident):
         """The agent time and tokens an item has used since it started, from its sessions' metrics, its parallel
@@ -2173,7 +2177,7 @@ class Board:
 
     def dispatch(self):
         with self.guard:
-            if self.closing or self.maintenance or self.settings["paused"]:
+            if self.closing or self.maintenance or self.settings["paused"] or self.migration():
                 return
             while self.settings["queue"] and self.has_capacity():
                 feature = self.settings["queue"][0]
@@ -2347,8 +2351,42 @@ class Board:
         require(action == "approve" or feedback.strip(), "Describe los cambios que pides")
         return (f"{stage}:{action}", feedback, False)
 
+    def migration(self, fresh=False):
+        """The project's pending migrations ({installed, recorded, pending}), or None when it is up to date or the
+        manifest declares no `migrate` command. Checked again at most every MIGRATION_TTL seconds."""
+        checked, status = self.migration_cache
+        if "migrate" not in self.flow.cli.get("commands", {}) or (not fresh and time.time() - checked < MIGRATION_TTL):
+            return status
+        try:
+            output = json.loads(self.workflow(self.root, *self.flow.command("migrate", {})))
+            status = {key: output.get(key) for key in ("installed", "recorded", "pending")} if output.get("pending") else None
+        except (WorkflowError, ValueError, OSError, subprocess.SubprocessError):
+            status = None
+        self.migration_cache = (time.time(), status)
+        return status
+
+    def require_migrated(self):
+        pending = self.migration()
+        if pending:
+            raise WorkflowError(f'El proyecto está en la versión {pending["recorded"]} del workflow y la instalada es la '
+                                f'{pending["installed"]}: migra el proyecto antes de empezar features')
+
+    def migrate(self):
+        """Have the operator apply the pending migrations with the workflow-migrate skill while no item works."""
+        pending = self.migration(fresh=True)
+        require(pending, "El proyecto ya está en la versión instalada del workflow")
+        require(not self.busy(), "Hay tareas trabajando: espera a que terminen o páusalas antes de migrar")
+        skill = (self.flow.folder.parent / "workflow-migrate" / "SKILL.md").as_posix()
+        self.bot.send(
+            f'Migra el proyecto de la versión {pending["recorded"]} a la {pending["installed"]} del workflow '
+            f'(pendientes: {", ".join(pending["pending"])}). Lee {skill} y síguelo en {self.root}. El tablero está en '
+            "mantenimiento y ninguna tarea trabaja, así que no hace falta pararlo. Si un paso necesita una decisión "
+            "del usuario (lo que la migración pone en Ask), pregúntala en tu respuesta y para. Al terminar, ejecuta "
+            "`migrate --record`, haz el commit y comprueba con `migrate` que no queda nada pendiente.", "board")
+
     def startable(self, feature):
         require(ID.fullmatch(feature), "Invalid item ID")
+        self.require_migrated()
         require(not self.state_path(feature).exists(), f"{feature} ya está en el tablero")
         raw = {entry.get(self.flow.fields["id"]): entry for entry in self.index()}
         index = {ident: self.item(entry) for ident, entry in raw.items()}
@@ -3584,6 +3622,7 @@ class Bot:
             board.maintenance = False
             with self.lock:
                 self.save(chat)
+            board.migration(fresh=True)
             self.reschedule()
 
     def reschedule(self):
@@ -3694,13 +3733,15 @@ def handler(board, token):
             match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|retry|diagnose|archive|resume|pause|quota|try|untry|enqueue|dequeue)", url.path)
             bot = re.fullmatch(r"/api/bot/(send|answer|new|stop)", url.path)
             operator = self.headers.get("X-Board-Operator") == "1"
-            if url.path not in {"/api/close", "/api/settings"} and not bot and (not match or not ID.fullmatch(match[1])):
+            if url.path not in {"/api/close", "/api/settings", "/api/migrate"} and not bot and (not match or not ID.fullmatch(match[1])):
                 return self.reply(404, {"error": "No encontrado"})
             try:
                 length = int(self.headers.get("Content-Length") or 0)
                 payload = json.loads(self.rfile.read(length) or b"{}") if length else {}
                 if url.path == "/api/close":
                     board.close(str(payload.get("mode", "idle")))
+                elif url.path == "/api/migrate":
+                    board.migrate()
                 elif url.path == "/api/settings":
                     require(isinstance(payload, dict), "Configuración inválida")
                     board.update_settings(payload)
