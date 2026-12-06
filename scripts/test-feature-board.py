@@ -1481,26 +1481,28 @@ class VisualFlowTest(BoardCase):
         self.assertEqual(self.act("retry")["stage"], "implementation")
         self.assertEqual([role for role, _ in calls[-4:]], ["validator", "visual", "validator", "visual"])
 
-    def test_review_mode_skips_visual_roles_and_keeps_final_review(self):
-        calls = self.run_visual([])
+    def test_review_mode_keeps_visual_roles_and_final_review(self):
+        calls = self.run_visual(["accept"])
         self.board.update_settings({"mode": "review"})
         state = self.act("start")
         self.assertEqual(state["stage"], "implementation", state.get("error"))
-        self.assertEqual([role for role, _ in calls], ["planner", "planner", "implementer", "validator"])
+        self.assertEqual([role for role, _ in calls],
+                         ["planner", "prototyper", "planner", "implementer", "validator", "visual"])
         path = Path(state["path"])
         progress = (path / "docs/features/example/progress.md").read_text(encoding="utf-8")
         self.assertIn("Contract confirmed automatically [review]", progress)
         self.assertEqual(self.view()["status"], "approval")
-        self.assertNotIn("prototipo", {node["id"] for node in self.board.snapshot()["nodes"]})
+        self.assertIn("prototipo", {node["id"] for node in self.board.snapshot()["nodes"]})
         self.board.update_settings({"mode": "manual"})
         self.assertEqual(self.board.load("example")["mode"], "review")
 
     def test_automatic_mode_closes_after_independent_acceptance(self):
-        calls = self.run_visual([])
+        calls = self.run_visual(["accept"])
         self.board.update_settings({"mode": "automatic"})
         state = self.act("start")
         self.assertEqual(state["stage"], "done", state.get("error"))
-        self.assertEqual([role for role, _ in calls], ["planner", "planner", "implementer", "validator"])
+        self.assertEqual([role for role, _ in calls],
+                         ["planner", "prototyper", "planner", "implementer", "validator", "visual"])
         archived = self.root / "docs/features/archive/example/progress.md"
         self.assertIn("Implementation accepted for automatic close", archived.read_text(encoding="utf-8"))
 
