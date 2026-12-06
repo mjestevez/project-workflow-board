@@ -40,8 +40,6 @@ RESULT_FIELDS = ("stage", "summary", "subject")
 IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
           ".svg": "image/svg+xml"}
 QUIET_AFTER = 300
-# Stages running at once when --jobs sets no limit: in practice, every item on the board.
-UNLIMITED_JOBS = 64
 # Reasoning effort levels a model profile may ask for; Codex and Claude Code accept the same names.
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Subscription quota: no agent session starts while a window is at or above this percent (--pause-at). The board
@@ -496,8 +494,8 @@ def codex_environment():
     return env
 
 
-def role_environment(env=None):
-    env = dict(os.environ if env is None else env)
+def role_environment(env=None, autonomy=None):
+    env = {**(os.environ if env is None else env), **(autonomy or {})}
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     return env
 
@@ -597,7 +595,7 @@ def bot_access(executor, level, dirs):
 
 
 def execute(executor, prompt, schema, path, timeout, log, title="Feature board", resume=None, fields=RESULT_FIELDS,
-            protect=None, model=None, access=None, deny_read=(), max_read_lines=0):
+            protect=None, model=None, access=None, deny_read=(), max_read_lines=0, autonomy=None):
     """Run one agent session, new or resumed, and return its result object and session ID.
 
     Sessions get the same access as the board's own process: no sandbox and no approval prompts, so they can run
@@ -639,7 +637,7 @@ def execute(executor, prompt, schema, path, timeout, log, title="Feature board",
 
             output = stream(["codex", "--ask-for-approval", "never", "exec", *args],
                             path, timeout, log, stdin=prompt,
-                            env=role_environment(guard_environment(limited_env or codex_environment(), guard, log)),
+                            env=role_environment(guard_environment(limited_env or codex_environment(), guard, log), autonomy),
                             recover=recover)
             if answer.is_file():
                 record_metric(log, answer_written_at=answer.stat().st_mtime)
@@ -661,7 +659,7 @@ def execute(executor, prompt, schema, path, timeout, log, title="Feature board",
         output = stream(["claude", "-p", *(limits or ["--permission-mode", "bypassPermissions"]), *settings, *chosen,
                          "--output-format", "stream-json", "--verbose",
                          "--json-schema", json.dumps(schema), "--resume" if resume else "--session-id", session],
-                        path, timeout, log, stdin=prompt, env=role_environment(guard_environment(None, guard, log)))
+                        path, timeout, log, stdin=prompt, env=role_environment(guard_environment(None, guard, log), autonomy))
         result = [event for event in json_lines(output) if event.get("type") == "result"]
         require(result, "claude -p: no result")
         require(not result[-1].get("is_error"), f'claude -p: {result[-1].get("result", "")}')
@@ -672,7 +670,7 @@ def execute(executor, prompt, schema, path, timeout, log, title="Feature board",
     output = stream(["opencode", "run", "--standalone", "--auto", "--format", "json", "--title", title,
                      *(["--session", resume] if resume else []), prompt], path, timeout, log,
                     env=role_environment(guard_environment(
-                        limited_env if access else opencode_environment(protect, deny_read, bool(guard)), guard, log)))
+                        limited_env if access else opencode_environment(protect, deny_read, bool(guard)), guard, log), autonomy))
     events = list(json_lines(output))
     texts = [event["part"].get("text", "") for event in events
              if event.get("type") == "text" and isinstance(event.get("part"), dict)]
@@ -743,6 +741,14 @@ class Flow:
         self.repair_from = set(source) if isinstance(source, list) else {source} if source else set()
         self.check_manifest(path)
         self.order = tuple(node["id"] for node in self.nodes)
+        autonomy = data.get("autonomy", {"default": "manual", "modes": {"manual": {"label": "Manual"}}})
+        self.default_mode, self.modes = autonomy["default"], autonomy["modes"]
+        require(self.default_mode in self.modes, "Invalid default autonomy mode")
+        for mode in self.modes.values():
+            require(isinstance(mode.get("label"), str) and set(mode.get("skip_nodes", ())) <= set(self.order),
+                    "Invalid autonomy mode label or nodes")
+            require(all(f"{stage}:approve" in self.actions for stage in mode.get("auto_gates", ())),
+                    "Invalid automatic approval stage")
         # Nodes stacked in one lane run side by side: they share the position of the lane's first node.
         self.rank = {}
         for index, node in enumerate(self.nodes):
@@ -1395,7 +1401,8 @@ class Board:
         self.worktrees = (args.worktrees or self.root.parent / f"{self.root.name}-worktrees").resolve()
         self.locks = {}
         self.jobs = {}
-        self.guard = threading.Lock()
+        self.guard = threading.RLock()
+        self.integration = threading.Lock()
         self.status_seen = {}
         self.pulses = {}
         self.feeds = {}
@@ -1410,8 +1417,10 @@ class Board:
         # The app the user is trying by hand, by feature: its target, process and log; and the targets each lists.
         self.trials = {}
         self.targets = {}
-        # Every item is independent: without --jobs each one runs its stage at once, in its own thread.
-        self.pool = ThreadPoolExecutor(max_workers=args.jobs or UNLIMITED_JOBS)
+        self.settings_path = self.store / "board.settings"
+        self.settings = {"mode": self.flow.default_mode, "limit": 1, "paused": False, "queue": [],
+                         **read_json(self.settings_path, {})}
+        self.pool = ThreadPoolExecutor(max_workers=sys.maxsize)
         self.pause_at = getattr(args, "pause_at", PAUSE_AT)
         self.auto_diagnose = getattr(args, "auto_diagnose", True)
         if getattr(args, "models", None):
@@ -1436,14 +1445,26 @@ class Board:
     def git(self, *args, cwd=None):
         return command("git", *args, cwd=cwd or self.root)
 
-    def workflow(self, path, *args, timeout=120):
+    def mode(self, state):
+        return self.flow.modes.get(state.get("mode"), self.flow.modes[self.flow.default_mode])
+
+    def autonomy_environment(self, state):
+        mode = self.mode(state)
+        return {
+            "PROJECT_WORKFLOW_SKIP_VISUAL": "1" if mode.get("skip_visual") else "",
+            "PROJECT_WORKFLOW_AUTO_CONFIRM": state.get("mode", "") if "design" in mode.get("auto_gates", ()) else "",
+        }
+
+    def workflow(self, path, *args, timeout=120, autonomy=None):
         return command(sys.executable, str(self.flow.folder / self.flow.cli["script"]), *args, cwd=path,
                        timeout=timeout,
-                       env=role_environment(codex_environment() if self.args.executor == "codex" else None))
+                       env={**role_environment(codex_environment() if self.args.executor == "codex" else None), **(autonomy or {})})
 
     def cli(self, path, name, values, timeout=120):
         """Run one command the manifest declares and return its JSON output, or its text when it is not JSON."""
-        output = self.workflow(path, *self.flow.command(name, values), timeout=timeout)
+        state = read_json(self.state_path(values["id"]), {})
+        output = self.workflow(path, *self.flow.command(name, values), timeout=timeout,
+                               autonomy=self.autonomy_environment(state))
         try:
             return json.loads(output)
         except ValueError:
@@ -1481,6 +1502,10 @@ class Board:
                 self.drop_stale_branches(state, self.flow.block_names())
             if state.get("paused") and not state.get("running") and state["paused"].get("until"):
                 self.schedule_resume(state["id"], state["paused"]["until"])
+            if state["stage"] == "new" and not state.get("last"):
+                state["last"] = ["plan", ""]
+                state["error"] = "El tablero se detuvo antes de iniciar el plan. Pulsa Reintentar."
+                self.save(state)
             if state.get("running"):
                 state["error"] = "El tablero se detuvo mientras esta etapa estaba en marcha."
                 checkpoint = state.get("checkpoint", {})
@@ -1492,11 +1517,34 @@ class Board:
                     if info["status"] == "running":
                         info.update(status="failed", error=state["error"])
                 self.save(state)
+        for feature in list(self.settings["queue"]):
+            if self.state_path(feature).exists():
+                self.remove_from_queue(feature)
 
     # Snapshot for the page
 
     def snapshot(self):
         states = {state["id"]: state for state in self.states()}
+        settings = self.settings
+        queue = {ident: index for index, ident in enumerate(settings["queue"], 1)}
+        active = [state for state in states.values() if state["stage"] != "done"]
+        modes = self.flow.modes
+        selected = modes.get(settings["mode"], modes[self.flow.default_mode])
+        hidden = set(selected.get("skip_nodes", ()))
+        for state in active:
+            hidden.intersection_update(self.mode(state).get("skip_nodes", ()))
+        hidden.difference_update(self.rest_node(state) for state in active if not state.get("running"))
+        visible = set(self.flow.order) - hidden
+        nodes = []
+        for source in self.flow.nodes:
+            if source["id"] not in visible:
+                continue
+            node = dict(source)
+            if "branch" in node:
+                branch = node["branch"]
+                node["branch"] = {**branch, **{key: [ref for ref in branch.get(key, []) if ref in visible]
+                                              for key in ("from", "to")}}
+            nodes.append(node)
         raw = self.index()
         entries = [self.item(entry) for entry in raw]
         lacking = {entry["id"]: self.lacking(source) for entry, source in zip(entries, raw)}
@@ -1509,7 +1557,8 @@ class Board:
             detail = (lacking[entry["id"]] or ("Depende de " + ", ".join(missing) if missing else ""))
             features.append({"id": entry["id"], "title": entry["title"],
                              "node": self.flow.rest["new"], "status": "waiting" if detail else "ready",
-                             "detail": detail, "lacking": lacking[entry["id"]]})
+                             "detail": detail, "lacking": lacking[entry["id"]],
+                             "queue_position": queue.get(entry["id"])})
         titles = {entry["id"]: entry["title"] for entry in entries}
         for state in states.values():
             running = state.get("running")
@@ -1517,9 +1566,6 @@ class Board:
             if running:
                 node, detail = self.live_node(state)
                 status = "working"
-                job = self.jobs.get(state["id"])
-                if job is not None and not job.running() and not job.done():
-                    status, detail = "queued", f"En cola: el tablero ejecuta {self.args.jobs} etapas a la vez (--jobs)"
                 if state.get("paused"):
                     status, detail = "paused", state["paused"]["reason"]
                 if state["id"] in self.pausing:
@@ -1570,7 +1616,10 @@ class Board:
                 for dep in by_id.get(feature["id"], {}).get("depends_on", [])]
             feature["blocks"] = [entry["id"] for entry in entries
                                  if feature["id"] in entry["depends_on"] and entry["status"] not in self.flow.items["done"]]
-        return {"base": self.base, "executor": self.args.executor, "nodes": self.flow.nodes, "ui": self.flow.ui,
+        return {"base": self.base, "executor": self.args.executor,  "nodes": nodes, "ui": self.flow.ui,
+                "node_labels": {node["id"]: node["label"] for node in self.flow.nodes},
+                "settings": {**settings, "active": len(active), "busy": self.busy(),
+                             "modes": {key: mode["label"] for key, mode in modes.items()}},
                 "features": features, "closing": self.closing, "quota": self.quota, "pause_at": self.pause_at,
                 "maintenance": self.maintenance, "bot": self.bot.view()}
 
@@ -1986,8 +2035,66 @@ class Board:
 
     # Actions
 
+    def update_settings(self, payload):
+        with self.guard:
+            settings = dict(self.settings)
+            if "mode" in payload:
+                require(isinstance(payload["mode"], str) and payload["mode"] in self.flow.modes,
+                        "Modo de autonomía desconocido")
+                require(not self.busy(), "Espera a que terminen las etapas en ejecución")
+                settings["mode"] = payload["mode"]
+            if "limit" in payload:
+                limit = payload["limit"]
+                require(type(limit) is int and 1 <= limit <= 9007199254740991, "Introduce un entero positivo")
+                settings["limit"] = limit
+            if "paused" in payload:
+                require(type(payload["paused"]) is bool, "Estado de cola inválido")
+                settings["paused"] = payload["paused"]
+            self.save_settings(settings)
+        self.dispatch()
+
+    def save_settings(self, settings):
+        write_json(self.settings_path, settings)
+        self.settings = settings
+
+    def queue_item(self, feature, enqueue):
+        with self.guard:
+            queue = list(self.settings["queue"])
+            if enqueue:
+                require(feature not in queue, "La tarea ya está en cola")
+                self.startable(feature)
+                queue.append(feature)
+            elif feature in queue:
+                queue.remove(feature)
+            self.save_settings({**self.settings, "queue": queue, "queue_error": ""})
+        self.dispatch()
+
+    def remove_from_queue(self, feature):
+        queue = [ident for ident in self.settings["queue"] if ident != feature]
+        self.save_settings({**self.settings, "queue": queue, "queue_error": ""})
+
+    def has_capacity(self):
+        return sum(state["stage"] != "done" for state in self.states()) < self.settings["limit"]
+
+    def dispatch(self):
+        with self.guard:
+            if self.closing or self.maintenance or self.settings["paused"]:
+                return
+            while self.settings["queue"] and self.has_capacity():
+                feature = self.settings["queue"][0]
+                try:
+                    if self.state_path(feature).exists():
+                        self.remove_from_queue(feature)
+                    else:
+                        self.act(feature, "start", queued=True)
+                except (WorkflowError, OSError, subprocess.SubprocessError, ValueError) as error:
+                    message = f"{feature}: {error}"
+                    if self.settings.get("queue_error") != message:
+                        self.save_settings({**self.settings, "queue_error": message})
+                    break
+
     def busy(self):
-        return any(not task.done() for task in self.jobs.values())
+        return any(not task.done() for task in self.jobs.copy().values())
 
     def close(self, mode):
         """Close the board after the running stages finish, or now by stopping their agents."""
@@ -2012,7 +2119,7 @@ class Board:
         if self.closing and self.on_close:
             self.on_close()
 
-    def act(self, feature, action, feedback="", auto=False, operator=False):
+    def act(self, feature, action, feedback="", auto=False, operator=False, queued=False):
         require(not self.closing, "El tablero se está cerrando")
         require(operator or not self.maintenance, "El operador está trabajando en el tablero: espera a que termine")
         with self.guard:
@@ -2021,6 +2128,9 @@ class Board:
             # Whatever the user decides, the app they were trying stops: the next stage may change it.
             self.stop_try(feature)
             if action == "start":
+                require(self.has_capacity(), "Se ha alcanzado el límite de tareas simultaneas")
+                require(queued or self.settings["paused"] or not self.settings["queue"],
+                        "Hay tareas en cola. Usa la cola para respetar su orden.")
                 self.register(feature)
                 job = ("plan", "", False)
             elif action == "diagnose":
@@ -2060,9 +2170,15 @@ class Board:
             record_metric(self.store / f"{feature}.agent.jsonl", action=action, step_started=time.time(),
                           node=node, resumed=job[2])
             self.jobs[feature] = self.pool.submit(self.run, feature, *job)
+            if action == "start" and feature in self.settings["queue"]:
+                self.remove_from_queue(feature)
             # A done callback may run in this thread, under the guard, so the diagnosis starts in a thread of its own.
             self.jobs[feature].add_done_callback(
-                lambda _: threading.Thread(target=self.auto_diagnosis, args=(feature,), daemon=True).start())
+                lambda _: threading.Thread(target=self.after_stage, args=(feature,), daemon=True).start())
+
+    def after_stage(self, feature):
+        self.auto_diagnosis(feature)
+        self.dispatch()
 
     def auto_diagnosis(self, feature):
         """Send a failed stage to the diagnostician, which fixes the cause and runs the stage again.
@@ -2097,7 +2213,7 @@ class Board:
         require(action == "approve" or feedback.strip(), "Describe los cambios que pides")
         return (f"{stage}:{action}", feedback, False)
 
-    def register(self, feature):
+    def startable(self, feature):
         require(ID.fullmatch(feature), "Invalid item ID")
         require(not self.state_path(feature).exists(), f"{feature} ya está en el tablero")
         raw = {entry.get(self.flow.fields["id"]): entry for entry in self.index()}
@@ -2109,12 +2225,17 @@ class Board:
                 f"{feature} tiene dependencias sin terminar")
         lacking = self.lacking(raw[feature])
         require(not lacking, lacking)
+        return index[feature]
+
+    def register(self, feature):
+        entry = self.startable(feature)
         branch = fill(self.flow.git["branch"], id=feature)
         path = self.worktrees / feature
         path.parent.mkdir(parents=True, exist_ok=True)
         self.git("worktree", "add", "-b", branch, str(path), self.base)
         head = self.git("rev-parse", "HEAD", cwd=path)
-        self.save({"id": feature, "title": index[feature]["title"], "path": str(path),
+        self.save({"id": feature, "title": entry["title"], "path": str(path),
+                   "mode": self.settings["mode"],
                    "branch": branch, "stage": "new", "base": self.base, "initial_head": head, "head": head})
 
     def run(self, feature, action, feedback, resume, diagnosis=None):
@@ -2125,12 +2246,25 @@ class Board:
             try:
                 if diagnosis:
                     self.diagnose(state, diagnosis)
-                if self.flow.closes(action):
-                    self.avatars[feature] = "archivist"
-                if action == "integrate":
-                    self.integrate(state)
-                else:
-                    self.advance(state, action, feedback, resume)
+                while True:
+                    if action == "integrate" or self.flow.closes(action):
+                        with self.integration:
+                            self.avatars[feature] = "archivist"
+                            if action == "integrate":
+                                self.integrate(state)
+                            else:
+                                self.advance(state, action, feedback, resume)
+                    else:
+                        self.advance(state, action, feedback, resume)
+                    if state["stage"] not in self.mode(state).get("auto_gates", ()) or self.closing == "now":
+                        break
+                    action = f'{state["stage"]}:approve'
+                    feedback, resume = "", False
+                    node = self.flow.run_node(action)
+                    state.pop("checkpoint", None)
+                    state.update(running=action, last=[action, feedback], started=time.time(), start_node=node)
+                    self.record(state, "start", node, "Avance automático", action)
+                    self.save(state)
                 node = self.flow.rest[state["stage"]]
                 previous = self.live_node(state)[0]
                 state.setdefault("history", []).append({
@@ -2213,7 +2347,8 @@ class Board:
         if spec.get("close"):
             record = self.flow.close["record"]
             with (path / fill(record["file"], **values)).open("a", encoding="utf-8") as output:
-                output.write("\n" + fill(record["line"], date=date.today(), head=state["head"], **values) + "\n")
+                line = record.get("automatic", record["line"]) if state["stage"] in self.mode(state).get("auto_gates", ()) else record["line"]
+                output.write("\n" + fill(line, date=date.today(), head=state["head"], **values) + "\n")
             return {"stage": "integration", "summary": state.get("summary", ""), "subject": state.get("subject", "")}
         note = f" User feedback from the board: {feedback}" if feedback else ""
         checkpoint = state.get("checkpoint")
@@ -2379,8 +2514,11 @@ class Board:
             tree = self.tree(path)
             run.setdefault("marks", {}).update(dict.fromkeys(self.flow.names(move["mark"]), tree))
         # A conditional transition goes on only for items whose index field has the value; the rest take else.
-        if "when" in move and self.entry(path, state["id"]).get(move["when"]["field"]) != move["when"]["is"]:
-            return self.apply(state, path, move["else"], result, values, run, store, branch, role)
+        if "when" in move:
+            next_step = self.flow.steps.get(move.get("next"), {})
+            if (next_step.get("node") in self.mode(state).get("skip_nodes", ())
+                    or self.entry(path, state["id"]).get(move["when"]["field"]) != move["when"]["is"]):
+                return self.apply(state, path, move["else"], result, values, run, store, branch, role)
         return move
 
     def tree(self, path, exclude=None):
@@ -2706,6 +2844,10 @@ class Board:
         profile = (previous.get("profile") if resume and "profile" in previous else None) or profile or spec.get("profile")
         model = self.flow.model(profile, self.args.executor)
         self.model_view[name] = f'{model["model"]} · {model.get("effort", "")}'.rstrip(" ·") if model else None
+        if self.mode(state).get("skip_visual"):
+            task += (" The selected autonomy mode skips the prototype and visual review. "
+                     "Apply the functional requirements and checks without those artifacts. "
+                     "The board records any automatic approval after its checks.")
         if spec.get("task_suffix"):
             task += " " + fill(spec["task_suffix"], baseline=state.get("initial_head"))
         self.roles[name] = spec["label"]
@@ -2719,7 +2861,7 @@ class Board:
                                             state["parallel"]["branches"][branch]["branch"] if branch else None),
             schema, path, self.args.timeout, log, f"Feature board · {name} · {role}", resume=resume, fields=fields,
             protect=self.root, model=model, deny_read=tuple(spec.get("deny_read", ())),
-            max_read_lines=spec.get("max_read_lines", 0)))
+            max_read_lines=spec.get("max_read_lines", 0), autonomy=self.autonomy_environment(state)))
         if self.closing == "now" or state["id"] in self.stopping or self.pausing.get(state["id"]) == "now":
             raise ExecutorError("La sesión se detuvo antes de aplicar su resultado")
         record_metric(log, result_at=time.time(), role=role, node=node, session=session, resumed=bool(resume))
@@ -3389,16 +3531,19 @@ def handler(board, token):
             url = urlparse(self.path)
             if not self.authorized(url, header=True):
                 return self.reply(403, {"error": "Token no válido"})
-            match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|retry|diagnose|archive|resume|pause|quota|try|untry)", url.path)
+            match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|retry|diagnose|archive|resume|pause|quota|try|untry|enqueue|dequeue)", url.path)
             bot = re.fullmatch(r"/api/bot/(send|answer|new|stop)", url.path)
             operator = self.headers.get("X-Board-Operator") == "1"
-            if url.path != "/api/close" and not bot and (not match or not ID.fullmatch(match[1])):
+            if url.path not in {"/api/close", "/api/settings"} and not bot and (not match or not ID.fullmatch(match[1])):
                 return self.reply(404, {"error": "No encontrado"})
             try:
                 length = int(self.headers.get("Content-Length") or 0)
                 payload = json.loads(self.rfile.read(length) or b"{}") if length else {}
                 if url.path == "/api/close":
                     board.close(str(payload.get("mode", "idle")))
+                elif url.path == "/api/settings":
+                    require(isinstance(payload, dict), "Configuración inválida")
+                    board.update_settings(payload)
                 elif bot and bot[1] == "send":
                     board.bot.send(str(payload.get("text", "")), str(payload.get("level", "board")),
                                    str(payload.get("feature") or ""))
@@ -3408,6 +3553,8 @@ def handler(board, token):
                     board.bot.new()
                 elif bot:
                     board.bot.stop()
+                elif match[2] in {"enqueue", "dequeue"}:
+                    board.queue_item(match[1], match[2] == "enqueue")
                 elif match[2] == "archive":
                     board.archive(match[1])
                 elif match[2] == "resume":
@@ -3484,6 +3631,7 @@ def serve(args):
     def watch_agents():
         while True:
             time.sleep(2)
+            board.dispatch()
             for state in board.states():
                 try:
                     board.refresh_feed(state)
@@ -3512,7 +3660,7 @@ def open_board(args):
             print(f"Board already running with {changed}; stop it to change settings.", flush=True)
     else:
         log = store / "board.log"
-        options = ["--base", args.base or default_base(), "--executor", args.executor or "codex", "--jobs", str(args.jobs), "--agents", str(args.agents),
+        options = ["--base", args.base or default_base(), "--executor", args.executor or "codex", "--agents", str(args.agents),
                    "--timeout", str(args.timeout), "--pause-at", str(args.pause_at), "--port", str(args.port),
                    "--workflow", str(args.workflow.resolve())]
         if args.worktrees:
@@ -3593,8 +3741,6 @@ def main():
     parser.add_argument("--worktrees", type=Path)
     parser.add_argument("--executor", choices=("codex", "claude", "opencode"), help="Default: codex")
     parser.add_argument("--push", action="store_true", help="Push the principal branch after integrating")
-    parser.add_argument("--jobs", type=int, default=0,
-                        help="Most stages running at once across the board; 0, the default, runs every item at once")
     parser.add_argument("--agents", type=int, default=4, help="Parallel branches running at once on the board")
     parser.add_argument("--timeout", type=int, default=3600)
     parser.add_argument("--models", type=Path,
@@ -3620,7 +3766,7 @@ def main():
         return stop_board()
     if args.base:
         command("git", "check-ref-format", "--branch", args.base, cwd=Path.cwd())
-    require(args.jobs >= 0 and min(args.agents, args.timeout) > 0 and args.port >= 0, "Limits must be positive")
+    require(min(args.agents, args.timeout) > 0 and args.port >= 0, "Limits must be positive")
     require(args.workflow, "Pass --workflow with the folder of the skill that publishes the board manifest")
     Flow(args.workflow)
     if args.action == "open":

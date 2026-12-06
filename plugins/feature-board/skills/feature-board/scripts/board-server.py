@@ -86,11 +86,10 @@ def options(values, selected=""):
 
 
 class Catalog:
-    def __init__(self, root, workflows, jobs):
+    def __init__(self, root, workflows):
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.workflows = workflows
-        self.jobs = jobs
         self.lock = threading.RLock()
         self.agents = agent_tools.Agents(self.root)
 
@@ -176,8 +175,7 @@ class Catalog:
             else:
                 self.git("fetch", "origin", f"refs/heads/{branch}", cwd=checkout)
                 self.git("merge", "--ff-only", "FETCH_HEAD", cwd=checkout)
-            args = ["--base", branch, "--executor", executor, "--workflow", str(self.workflows[workflow]),
-                    "--jobs", str(self.jobs)]
+            args = ["--base", branch, "--executor", executor, "--workflow", str(self.workflows[workflow])]
             if push:
                 args.append("--push")
             engine.command(sys.executable, "-B", str(engine.SCRIPT), *args, "open", cwd=checkout,
@@ -480,7 +478,6 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--cert", type=Path)
     parser.add_argument("--key", type=Path)
-    parser.add_argument("--jobs", type=int, default=2, help="Concurrent stages per board")
     args = parser.parse_args()
     origins = []
     for value in args.origin:
@@ -496,15 +493,13 @@ def main():
         parser.error("--allow-unauthenticated-from requires direct HTTPS with --cert and --key")
     if args.allow_unauthenticated_from is None and len(password) < 16:
         parser.error("Set WORKFLOW_BOARD_PASSWORD to a strong password of at least 16 characters")
-    if args.jobs < 1:
-        parser.error("--jobs must be positive")
     workflows = {}
     for folder in args.workflow:
         if folder.name in workflows:
             parser.error("Workflow folder names must be distinct")
         engine.Flow(folder.resolve())
         workflows[folder.name] = folder.resolve()
-    catalog = Catalog(args.data, workflows, args.jobs)
+    catalog = Catalog(args.data, workflows)
     with ThreadingHTTPServer((args.bind, args.port),
                              handler(catalog, origins, password, args.allow_unauthenticated_from)) as server:
         if args.cert:

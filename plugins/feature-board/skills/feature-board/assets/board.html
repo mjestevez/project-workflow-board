@@ -282,6 +282,12 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
   <button class="btn power" id="close-board" title="Cerrar el tablero">⏻ Cerrar tablero</button>
 </header>
 <main>
+  <div class="answers" id="queue-controls" hidden>
+    <label>Autonomía <select id="autonomy"></select></label>
+    <label>Tareas simultáneas <input id="task-limit" type="number" min="1" step="1" size="4"></label>
+    <button class="btn" id="queue-toggle"></button>
+    <span class="hint" id="queue-state" role="status"></span>
+  </div>
   <section class="feed" id="feed"><h2>Actividad</h2></section>
   <div class="track-wrap"><div class="track" id="track"></div></div>
 </main>
@@ -852,7 +858,7 @@ function buddy(avatar, activity) {
 
 function chip(f) {
   const icon = f.status === "approval" || f.status === "blocked" ? "⚠ " : f.status === "error" ? "✖ " : f.status === "done" ? "✔ " : f.status === "paused" ? "⏸ " : "";
-  const detail = f.status === "working" || f.status === "queued" ? f.detail : f.status === "paused" ? (f.paused_until ? `${f.detail} · hasta ${when(f.paused_until)}` : f.detail) : "";
+  const detail = f.queue_position ? `En cola · ${f.queue_position}` : f.status === "working" || f.status === "queued" ? f.detail : f.status === "paused" ? (f.paused_until ? `${f.detail} · hasta ${when(f.paused_until)}` : f.detail) : "";
   const deps = (f.depends_on || []).length ? `<div class="deps">${f.depends_on.map((d) =>
     `<span class="dep${d.done ? " ok" : ""}" title="${d.done ? "Integrada" : "Sin terminar"}">${d.done ? "✔" : "⛓"} ${esc(d.id)}</span>`).join("")}</div>` : "";
   const pal = f.avatar && !(f.branches || []).length ? buddy(f.avatar, activityOf(f.status, f.agent)) : "";
@@ -973,7 +979,7 @@ async function renderBody(f) {
   } else if (tab === "trail") {
     const time = (at) => new Date(at * 1000).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
     body.innerHTML = notice + '<ol class="trail">' + f.trail.map((item) => `<li class="${item.event === "repair" ? "repair" : item.kind}"><time>${time(item.at)}</time>
-      <b>${item.event === "repair" ? "⟳ " : item.kind === "back" ? "↺ " : ""}${esc(LABELS[item.node])}</b>${item.reason ? `<span class="why">${esc(item.reason)}</span>` : ""}</li>`).join("") + "</ol>";
+      <b>${item.event === "repair" ? "⟳ " : item.kind === "back" ? "↺ " : ""}${esc(LABELS[item.node] || state.node_labels?.[item.node] || item.node)}</b>${item.reason ? `<span class="why">${esc(item.reason)}</span>` : ""}</li>`).join("") + "</ol>";
   } else if (tab.startsWith("art:")) {
     const a = artifactOf(f), base = `/api/features/${f.id}/artifacts/${a.id}`;
     const shots = a.images.length ? '<div class="shots">' + a.images.map((name) =>
@@ -1004,12 +1010,18 @@ async function renderBody(f) {
 }
 
 function renderFoot(f, full) {
-  const key = `${f.id}:${f.status}:${f.stage}:${(f.options || []).join("|")}:${f.quota_notice || ""}:${f.pausing || ""}:${f.paused_by_user}:${JSON.stringify(f.try || null)}`;
+  const key = `${f.id}:${f.status}:${f.stage}:${f.queue_position}:${state.settings?.active}:${state.settings?.limit}:${state.settings?.paused}:${state.settings?.queue.length}:${(f.options || []).join("|")}:${f.quota_notice || ""}:${f.pausing || ""}:${f.paused_by_user}:${JSON.stringify(f.try || null)}`;
   if (!full && $("p-foot").dataset.key === key) return;
   $("p-foot").dataset.key = key;
   const draft = $("feedback")?.value || "";
   let html = "", buttons = "";
-  if (f.status === "ready") buttons = `<button class="btn hot" data-act="start"><span class="action-icon" aria-hidden="true">▷</span>Iniciar</button>`;
+  if (f.queue_position) buttons = `<button class="btn" data-act="dequeue">Quitar de la cola</button>`;
+  else if (f.status === "ready") {
+    const settings = state.settings;
+    const canStart = !settings || (settings.active < settings.limit && (!settings.queue.length || settings.paused));
+    if (settings) buttons = `<button class="btn" data-act="enqueue">Añadir a la cola</button>`;
+    if (canStart) buttons += `<button class="btn hot" data-act="start">Iniciar</button>`;
+  }
   if (f.status === "approval") {
     html = `<textarea id="feedback" placeholder="Qué cambiarías (obligatorio para pedir cambios)"></textarea>`;
     // Try the real app by hand before deciding: one button per way the project lists, a stop for the running one.
@@ -1097,10 +1109,52 @@ function renderTitle() {
   document.title = ui().title || "Tablero";
 }
 
+async function changeSettings(payload) {
+  try {
+    const response = await fetch(api("/api/settings"), {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Board-Token": TOKEN },
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    update(data, true);
+  } catch (error) {
+    toast(error.message);
+    renderSettings(true);
+  }
+}
+
+function renderSettings(resetLimit = false) {
+  const settings = state.settings;
+  if (!settings) return;
+  $("queue-controls").hidden = false;
+  const mode = $("autonomy"), limit = $("task-limit"), toggle = $("queue-toggle");
+  if (!mode.options.length) {
+    Object.entries(settings.modes).forEach(([id, label]) => mode.add(new Option(label, id)));
+  }
+  mode.value = settings.mode;
+  mode.disabled = settings.busy;
+  if (resetLimit || document.activeElement !== limit) limit.value = settings.limit;
+  toggle.textContent = settings.paused ? "Reanudar cola" : "Pausar cola";
+  $("queue-state").textContent = settings.queue_error || `${settings.active}/${settings.limit} abiertas · ${settings.queue.length} en cola`;
+}
+
+$("autonomy").onchange = (event) => changeSettings({ mode: event.target.value });
+$("task-limit").onchange = (event) => {
+  const input = event.target;
+  if (input.reportValidity() && Number.isSafeInteger(input.valueAsNumber)) {
+    changeSettings({ limit: input.valueAsNumber });
+  } else {
+    renderSettings(true);
+  }
+};
+$("queue-toggle").onclick = () => changeSettings({ paused: !state.settings.paused });
+
 function update(data, full) {
   const previous = feature();
   state = data;
   renderTitle();
+  renderSettings(full);
   renderBoard();
   renderClosing();
   renderBot();

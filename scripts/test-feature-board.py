@@ -60,7 +60,7 @@ class BoardCase(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-m", "docs(features): add drafts")
         opts = SimpleNamespace(base="main", worktrees=temporary / "worktrees", executor="codex", workflow=FLOW,
-                               push=False, jobs=1, timeout=60, auto_diagnose=False)
+                               push=False, timeout=60, auto_diagnose=False)
         with patch.object(board_module.Path, "cwd", return_value=root):
             self.board = board_module.Board(opts)
         self.addCleanup(self.board.pool.shutdown)
@@ -470,6 +470,7 @@ class BoardTest(BoardCase):
         self.board.close("idle")
         self.assertEqual(self.board.snapshot()["closing"], "idle")
         with self.assertRaises(board_module.WorkflowError):
+            self.board.update_settings({"limit": 2})
             self.board.act("other", "start")
         self.assertFalse(closed.wait(0.5))
         self.board.close("cancel")
@@ -487,6 +488,7 @@ class BoardTest(BoardCase):
                                 self.board.store / "other.agent.jsonl")
 
         self.board.agent = stuck_agent
+        self.board.update_settings({"limit": 2})
         self.board.act("other", "start")
         for _ in range(50):
             if self.board.threads.get("other") in board_module.PROCESSES:
@@ -690,7 +692,7 @@ class BoardTest(BoardCase):
                 status(path, "implemented")
             return write
 
-        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0):
+        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0, autonomy=None):
             role = title.rsplit(" · ", 1)[1]
             expected, outcome, write, details = script.pop(0)
             self.assertEqual(role, expected)
@@ -798,7 +800,7 @@ class BoardTest(BoardCase):
             + [("implementer", outcome) for outcome in outcomes] \
             + [("validator", "accept")]
 
-        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0):
+        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0, autonomy=None):
             role = title.rsplit(" · ", 1)[1]
             expected, outcome = script.pop(0)
             self.assertEqual(role, expected)
@@ -1013,7 +1015,7 @@ class BoardTest(BoardCase):
         bot, calls, release = self.board.bot, [], threading.Event()
 
         def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None,
-                 model=None, access=None, deny_read=(), max_read_lines=0):
+                 model=None, access=None, deny_read=(), max_read_lines=0, autonomy=None):
             calls.append({"prompt": prompt, "resume": resume, "level": access["level"]})
             if len(calls) == 1:
                 release.wait(10)
@@ -1026,6 +1028,7 @@ class BoardTest(BoardCase):
             self.assertTrue(self.board.maintenance)
             self.assertTrue(self.board.snapshot()["bot"]["busy"])
             with self.assertRaises(board_module.WorkflowError):
+                self.board.update_settings({"limit": 2})
                 self.board.act("other", "start")
             with self.assertRaises(board_module.WorkflowError):
                 bot.send("otra", "board")
@@ -1091,7 +1094,7 @@ class BoardTest(BoardCase):
         state = self.board.load("example")
         models = []
 
-        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0):
+        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0, autonomy=None):
             role = title.rsplit(" · ", 1)[1]
             models.append((role, resume, model))
             outcome = {"planner": "design", "prototyper": "done"}.get(role, "accept")
@@ -1166,36 +1169,37 @@ class BoardTest(BoardCase):
         self.assertFalse((path.parent / "example--code").exists())
         self.assertEqual(self.git("branch", "--list", "feature/example--code"), "")
 
-    def test_features_run_at_once_unless_jobs_caps_them(self):
-        self.assertEqual(self.board.pool._max_workers, 1)
+    def test_queue_respects_task_limit_and_retains_slots_between_stages(self):
         release = threading.Event()
 
         def agent(state, action, feedback):
             release.wait(10)
-            raise board_module.Blocked("¿Seguimos?", [])
+            raise board_module.Blocked("Continue?", [])
 
         self.board.agent = agent
         self.board.act("example", "start")
-        self.board.act("other", "start")
         try:
-            self.assertEqual(self.view("other")["status"], "queued")
-            self.assertIn("--jobs", self.view("other")["detail"])
-        finally:
+            self.board.queue_item("other", True)
+            self.assertEqual(self.view("other")["queue_position"], 1)
+            with self.assertRaises(board_module.WorkflowError):
+                self.board.update_settings({"mode": self.board.flow.default_mode})
             release.set()
             self.board.jobs["example"].result()
+            self.board.dispatch()
+            self.assertNotIn("other", self.board.jobs)
+            self.board.update_settings({"limit": 2})
             self.board.jobs["other"].result()
-        opts = SimpleNamespace(**{**vars(self.board.args), "jobs": 0})
-        with patch.object(board_module.Path, "cwd", return_value=self.root):
-            unlimited = board_module.Board(opts)
-        self.addCleanup(unlimited.pool.shutdown)
-        self.assertEqual(unlimited.pool._max_workers, board_module.UNLIMITED_JOBS)
+            self.assertEqual(self.board.settings["queue"], [])
+            self.assertEqual(self.view("other")["status"], "blocked")
+        finally:
+            release.set()
 
     def test_a_fresh_role_still_corrects_its_rejected_subject(self):
         self.board.register("example")
         state = self.board.load("example")
         calls = []
 
-        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0):
+        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0, autonomy=None):
             calls.append((resume, prompt))
             if fields == ("subject",):
                 return {"subject": "feat(app): add the label"}, resume
@@ -1238,7 +1242,7 @@ class BoardTest(BoardCase):
         (path / "docs/features/example/feature.md").write_text(SPEC_DELTA, encoding="utf-8")
         roles = []
 
-        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0):
+        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0, autonomy=None):
             role = title.rsplit(" · ", 1)[1]
             roles.append((role, prompt))
             outcome = {"validator": "accept", "auditor": "clean"}[role]
@@ -1393,7 +1397,7 @@ class VisualFlowTest(BoardCase):
             entries[0]["areas"] = ["example"]
             self.write_index(entries, path)
 
-        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0):
+        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0, autonomy=None):
             role, path = title.rsplit(" · ", 1)[1], Path(path)
             calls.append((role, prompt))
             self.denied[role] = deny_read
@@ -1472,6 +1476,29 @@ class VisualFlowTest(BoardCase):
         (Path(state["path"]) / "app.txt").write_text("changed", encoding="utf-8")
         self.assertEqual(self.act("retry")["stage"], "implementation")
         self.assertEqual([role for role, _ in calls[-4:]], ["validator", "visual", "validator", "visual"])
+
+    def test_review_mode_skips_visual_roles_and_keeps_final_review(self):
+        calls = self.run_visual([])
+        self.board.update_settings({"mode": "review"})
+        state = self.act("start")
+        self.assertEqual(state["stage"], "implementation", state.get("error"))
+        self.assertEqual([role for role, _ in calls], ["planner", "planner", "implementer", "validator"])
+        path = Path(state["path"])
+        progress = (path / "docs/features/example/progress.md").read_text(encoding="utf-8")
+        self.assertIn("Contract confirmed automatically [review]", progress)
+        self.assertEqual(self.view()["status"], "approval")
+        self.assertNotIn("prototipo", {node["id"] for node in self.board.snapshot()["nodes"]})
+        self.board.update_settings({"mode": "manual"})
+        self.assertEqual(self.board.load("example")["mode"], "review")
+
+    def test_automatic_mode_closes_after_independent_acceptance(self):
+        calls = self.run_visual([])
+        self.board.update_settings({"mode": "automatic"})
+        state = self.act("start")
+        self.assertEqual(state["stage"], "done", state.get("error"))
+        self.assertEqual([role for role, _ in calls], ["planner", "planner", "implementer", "validator"])
+        archived = self.root / "docs/features/archive/example/progress.md"
+        self.assertIn("Implementation accepted for automatic close", archived.read_text(encoding="utf-8"))
 
     def test_a_visual_feature_is_prototyped_and_polished_until_it_is_accepted(self):
         calls = self.run_visual(["polish", "accept"])
@@ -1751,7 +1778,7 @@ class OtherFlowTest(unittest.TestCase):
                      ("commit", "-m", "Add the review queue")):
             board_module.command("git", *args, cwd=root)
         opts = SimpleNamespace(base="main", worktrees=temporary / "worktrees", executor="claude", workflow=flow,
-                               push=False, jobs=1, timeout=60, auto_diagnose=False)
+                               push=False, timeout=60, auto_diagnose=False)
         with patch.object(board_module.Path, "cwd", return_value=root):
             self.board = board_module.Board(opts)
         self.addCleanup(self.board.pool.shutdown)
@@ -1769,7 +1796,7 @@ class OtherFlowTest(unittest.TestCase):
                          [("intro", "Intro", "cola", "ready")])
         prompts = []
 
-        def write(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0):
+        def write(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0, autonomy=None):
             prompts.append(prompt)
             path = Path(path)
             text = "Hello there, reader\n" if len(prompts) == 1 else "Hello, reader\n"
@@ -1800,7 +1827,7 @@ class OtherFlowTest(unittest.TestCase):
         self.assertEqual(board_module.command("git", "branch", "--list", "doc/intro", cwd=self.root), "")
 
     def close_from_another_branch(self, integrate):
-        def write(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0):
+        def write(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0, autonomy=None):
             path = Path(path)
             (path / "reviews/intro/draft.md").write_text("Hello\n", encoding="utf-8")
             entries = json.loads((path / "reviews/index.json").read_text(encoding="utf-8"))
@@ -1835,7 +1862,7 @@ class OtherFlowTest(unittest.TestCase):
         self.assertEqual(branches("doc/intro--*"), "")
 
     def test_only_the_close_may_change_protected_paths(self):
-        def write(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0):
+        def write(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0, autonomy=None):
             path = Path(path)
             (path / "published").mkdir()
             (path / "published/intro.md").write_text("Too soon\n", encoding="utf-8")
@@ -1884,7 +1911,7 @@ class ParallelTest(OtherFlowTest):
         self.board.flow = board_module.Flow(flow)
 
     def fake(self, calls, behave):
-        def run(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0):
+        def run(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0, autonomy=None):
             name, role = title.split(" · ")[1:]
             calls.append((name, role, prompt, Path(path)))
             if role == "lead":
@@ -2052,7 +2079,7 @@ class VerdictTest(OtherFlowTest):
         board_module.command("git", "commit", "-qam", "Describe the intro", cwd=self.root)
 
     def fake(self, calls, verdicts):
-        def run(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0):
+        def run(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0, autonomy=None):
             name, role = title.split(" · ")[1:]
             calls.append((role, prompt))
             path = Path(path)

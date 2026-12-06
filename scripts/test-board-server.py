@@ -68,7 +68,7 @@ class RemoteBoardTest(unittest.TestCase):
                        "GIT_CONFIG_KEY_1": "protocol.file.allow", "GIT_CONFIG_VALUE_1": "always",
                        "GIT_CONFIG_KEY_2": f"url.{repositories.as_uri()}/.insteadOf",
                        "GIT_CONFIG_VALUE_2": "ssh://git@git.test/"}
-            self.catalog = remote.Catalog(root / "state", {"feature-flow": WORKFLOW}, 1)
+            self.catalog = remote.Catalog(root / "state", {"feature-flow": WORKFLOW})
             with patch.dict(os.environ, rewrite), patch.object(self.catalog.agents, "executable", return_value="codex"):
                 with remote.ThreadingHTTPServer(("127.0.0.1", 0),
                                                 remote.handler(self.catalog, [ORIGIN], PASSWORD)) as self.server:
@@ -130,7 +130,7 @@ class RemoteBoardTest(unittest.TestCase):
 
     def test_agent_management_requires_authentication_and_same_origin(self):
         with tempfile.TemporaryDirectory() as directory:
-            catalog = remote.Catalog(Path(directory), {}, 1)
+            catalog = remote.Catalog(Path(directory), {})
             agents = catalog.agents
             with patch.object(agents, "start") as start, patch.object(agents, "submit") as submit:
                 with remote.ThreadingHTTPServer(("127.0.0.1", 0), remote.handler(catalog, [ORIGIN], PASSWORD)) as self.server:
@@ -158,7 +158,7 @@ class RemoteBoardTest(unittest.TestCase):
 
     def test_passwordless_lan_limits_source_and_matches_origin_to_host(self):
         with tempfile.TemporaryDirectory() as directory:
-            catalog = remote.Catalog(Path(directory), {}, 1)
+            catalog = remote.Catalog(Path(directory), {})
             origins = [ORIGIN, "https://board.local"]
             for cidr, allowed in (("127.0.0.0/8", 200), ("192.0.2.0/24", 403)):
                 server_handler = remote.handler(catalog, origins, "", ip_network(cidr))
