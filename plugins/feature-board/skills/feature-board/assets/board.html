@@ -1078,7 +1078,17 @@ function renderFoot(f, full) {
   if (f.quota_notice) buttons = `<button class="btn go" data-choice="continue"><small>Recomendada</small>Dejar terminar</button><button class="btn" data-choice="stop">Detener y reanudar tras el reinicio</button>`;
   $("p-foot").style.display = html || buttons ? "" : "none";
   $("p-foot").innerHTML = html + `<div class="actions"><span class="msg" id="msg"></span>${buttons}</div>`;
-  if ($("feedback")) { $("feedback").value = draft; $("feedback").oninput = () => { $("msg").textContent = ""; }; }
+  if ($("feedback")) {
+    $("feedback").value = draft;
+    $("feedback").oninput = () => { $("msg").textContent = ""; };
+    // Enter sends the reply (an answer, or the requested changes); Shift+Enter adds a line break.
+    const send = f.status === "blocked" ? "answer" : f.status === "approval" ? "revise" : null;
+    if (send) $("feedback").onkeydown = (event) => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      $("p-foot").querySelector(`[data-act="${send}"]`)?.click();
+    };
+  }
   $("p-foot").querySelectorAll("[data-act]").forEach((button) => button.onclick = () => act(f, button.dataset.act, button));
   $("p-foot").querySelectorAll("[data-answer]").forEach((button) => button.onclick = () => act(f, "answer", button, button.dataset.answer));
   $("p-foot").querySelectorAll("[data-pause]").forEach((button) => button.onclick = () => act(f, "pause", button, button.dataset.pause));
@@ -1334,7 +1344,11 @@ $("bot-open").onclick = openBot;
 $("bot-close").onclick = () => $("bot").classList.remove("open");
 $("bot-level").onchange = () => { botLevel = $("bot-level").value; renderBot(); };
 $("bot-text").oninput = () => { $("bot-msg").textContent = ""; };
-$("bot-text").onkeydown = (event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) $("bot-send").click(); };
+$("bot-text").onkeydown = (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  $("bot-send").click();
+};
 $("bot-send").onclick = async () => {
   const text = $("bot-text").value.trim();
   if (!text) { $("bot-msg").textContent = "Escribe qué le pasa al tablero."; return; }
