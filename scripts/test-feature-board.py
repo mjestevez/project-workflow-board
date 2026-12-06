@@ -185,13 +185,9 @@ class BoardTest(BoardCase):
         (self.root / "base.txt").write_text("base moved", encoding="utf-8")
         self.git("add", "base.txt")
         self.git("commit", "-m", "chore(base): move base")
+        # The base moved without touching the item's files: the board closes without revalidating.
         state = self.act("approve")
-        self.assertEqual(self.calls[-1][0], "refresh")
-        self.assertIn("avanzó", self.view()["trail"][-2]["reason"])
-        self.assertEqual(state["stage"], "implementation")
-        self.assertTrue((Path(state["path"]) / "base.txt").is_file())
-
-        state = self.act("approve")
+        self.assertNotIn("refresh", [action for action, *_ in self.calls])
         self.assertEqual(state["stage"], "done", state.get("error"))
         self.assertEqual(self.view()["status"], "done")
         self.assertEqual(self.git("rev-parse", "main"), state["head"])
@@ -303,6 +299,21 @@ class BoardTest(BoardCase):
         self.git("commit", "-m", "feat(base): add app")
         self.act("approve")
         return self.settle(), roles
+
+    def test_closing_revalidates_only_when_the_update_can_affect_the_item(self):
+        state = {"id": "example"}
+        commands = self.board.flow.cli.setdefault("commands", {})
+        commands.pop("gate-static", None)
+        self.assertTrue(self.board.needs_revalidation(state, self.root, True, set()))
+        self.assertTrue(self.board.needs_revalidation(state, self.root, False, {"app.txt"}))
+        self.assertFalse(self.board.needs_revalidation(state, self.root, False, set()))
+        commands["gate-static"] = ["gate", "{id}", "--static"]
+        with patch.object(self.board, "cli", return_value={"passed": True}):
+            self.assertFalse(self.board.needs_revalidation(state, self.root, False, set()))
+        with patch.object(self.board, "cli", return_value={"passed": False}):
+            self.assertTrue(self.board.needs_revalidation(state, self.root, False, set()))
+        with patch.object(self.board, "cli", side_effect=board_module.WorkflowError("timeout")):
+            self.assertTrue(self.board.needs_revalidation(state, self.root, False, set()))
 
     def test_a_conflict_with_the_base_is_resolved_by_the_integrator(self):
         state, roles = self.conflict_at_close("resolved")

@@ -3229,10 +3229,24 @@ class Board:
         state["head"] = head
         self.save(state)
 
+    def needs_revalidation(self, state, path, resolved, shared):
+        """After updating with the principal branch, the validator reviews again only when the integrator resolved a
+        conflict, the update touched the item's own files or the static gate fails on the merged tree."""
+        if resolved or shared:
+            return True
+        if "gate-static" not in self.flow.cli.get("commands", {}):
+            return False
+        try:
+            output = self.cli(path, "gate-static", self.flow.values(state["id"]), timeout=900)
+        except WorkflowError:
+            return True
+        return not (isinstance(output, dict) and output.get("passed"))
+
     def update_base(self, state, path):
+        """Bring the principal branch into the item's branch; True when the integrator had to resolve a conflict."""
         try:
             self.git("rebase", self.base, cwd=path)
-            return
+            return False
         except WorkflowError:
             self.git("rebase", "--abort", cwd=path)
         try:
@@ -3244,12 +3258,14 @@ class Board:
                 self.integrate_conflict(state, path, [name for name in conflicts if name != index])
                 if index not in conflicts:
                     self.git("commit", "--no-edit", cwd=path)
-                    return
+                    return True
             versions = [self.entries(self.git("show", f":{stage}:{index}", cwd=path)) for stage in (1, 2, 3)]
             merged = merge_index(*versions, key=self.flow.fields["id"])
             (path / index).write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             self.git("add", "--", index, cwd=path)
             self.git("commit", "--no-edit", cwd=path)
+            return conflicts != [index]
+        return False
 
     def integrate_conflict(self, state, path, files):
         """Have the integrator resolve a merge with the principal branch left in progress; the caller commits it."""
@@ -3301,8 +3317,12 @@ class Board:
                 "El worktree tiene cambios sin registrar. Revísalos: Reintentar continuará con ellos.")
         spec = self.flow.actions.get(action, {})
         if spec.get("update_base") and not resume and self.behind(path):
-            self.update_base(state, path)
-            if spec.get("revalidate"):
+            fork = self.git("merge-base", "HEAD", self.base, cwd=path)
+            own = set(self.git("diff", "--name-only", fork, "HEAD", cwd=path).splitlines())
+            incoming = set(self.git("diff", "--name-only", fork, self.base, cwd=path).splitlines())
+            resolved = self.update_base(state, path)
+            if spec.get("revalidate") and self.needs_revalidation(
+                    state, path, resolved, (own & incoming) - {self.flow.items["index"]}):
                 action = spec["revalidate"]
                 start = self.flow.run_node(action)
                 state.update(running=action, last=[action, feedback], started=time.time(), start_node=start)
