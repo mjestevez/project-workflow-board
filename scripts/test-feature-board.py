@@ -66,6 +66,10 @@ class BoardCase(unittest.TestCase):
         self.git("commit", "-m", "docs(features): add drafts")
         opts = SimpleNamespace(base="main", worktrees=temporary / "worktrees", executor="codex", workflow=FLOW,
                                push=False, timeout=60, auto_diagnose=False)
+        # Keep the tests away from the host's Docker networks.
+        self.pruner = patch.object(board_module.Board, "prune_networks", return_value=[])
+        self.pruner.start()
+        self.addCleanup(self.pruner.stop)
         with patch.object(board_module.Path, "cwd", return_value=root):
             self.board = board_module.Board(opts)
         self.addCleanup(self.board.pool.shutdown)
@@ -304,6 +308,34 @@ class BoardTest(BoardCase):
         self.git("commit", "-m", "feat(base): add app")
         self.act("approve")
         return self.settle(), roles
+
+    def test_closing_stops_the_integration_backend_before_removing_the_worktree(self):
+        self.board.flow.cli.setdefault("commands", {})["integration-stop"] = ["integration-stop"]
+        with patch.object(self.board, "workflow", return_value='{"stopped": ["backend"], "failed": [], "passed": true}') as run:
+            self.board.stop_environment(self.root)
+        self.assertIn("integration-stop", run.call_args[0])
+        failed = '{"stopped": [], "failed": [{"item": "backend", "details": "compose down failed"}], "passed": false}'
+        with patch.object(self.board, "workflow", return_value=failed):
+            with self.assertRaisesRegex(board_module.WorkflowError, "compose down failed"):
+                self.board.stop_environment(self.root)
+            self.board.stop_environment(self.root, strict=False)
+
+    def test_networks_of_compose_projects_without_containers_are_removed(self):
+        self.board.flow.cli.setdefault("commands", {})["integration-stop"] = ["integration-stop"]
+        calls = []
+
+        def docker(*args, **kwargs):
+            calls.append(args)
+            if args[1:3] == ("network", "ls"):
+                return "old_private\told\nlive_private\tlive"
+            if args[1] == "ps":
+                return "" if args[-1].endswith("=old") else "abc123"
+            return ""
+        with patch.object(board_module.shutil, "which", return_value="/usr/bin/docker"), \
+                patch.object(board_module, "command", side_effect=docker):
+            self.assertEqual(self.pruner.temp_original(self.board), ["old_private"])
+        self.assertIn(("docker", "network", "rm", "old_private"), calls)
+        self.assertNotIn(("docker", "network", "rm", "live_private"), calls)
 
     def test_closing_revalidates_only_when_the_update_can_affect_the_item(self):
         state = {"id": "example"}

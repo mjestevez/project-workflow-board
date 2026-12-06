@@ -9,6 +9,7 @@ import platform
 from pathlib import Path
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -164,7 +165,10 @@ BOT_RULES = (
     "on: stuck or failed items, state files, worktrees, Git, tools, PATH, Docker, authentication. Turn down "
     "anything else in one short sentence. Reply in Spanish, briefly, in Markdown. Investigate before changing "
     "anything, change only what the problem needs and check that it worked. Do not do an item's stage work "
-    "yourself: leave the item ready and retry it through the board.")
+    "yourself: leave the item ready and retry it through the board. Never change the board's or the workflow "
+    "skills' installation (their scripts, skills and manifests), even with root access: they are deployed from "
+    "their repositories and a local edit is lost or breaks the next deployment. When the fix belongs there, "
+    "describe the change in your reply instead.")
 BOT_ACCESS = {
     "read": "Your access this turn is read-only: look, but change nothing.",
     "board": "Your access this turn covers the project, its worktrees, its Git data and the board's state, with "
@@ -1596,6 +1600,8 @@ class Board:
             return []
 
     def recover(self):
+        # Networks of integration backends whose worktrees are gone hold Docker's address pools: free them.
+        threading.Thread(target=self.prune_networks, daemon=True).start()
         for state in self.states():
             if not state.get("running"):
                 self.drop_stale_branches(state, self.flow.block_names())
@@ -2773,6 +2779,7 @@ class Board:
             target, ref = self.worktrees / f"{ident}--{key}", f'{state["branch"]}--{key}'
             if not (info and Path(info["path"]).is_dir()):
                 if target.exists():
+                    self.stop_environment(target, strict=False)
                     self.git("worktree", "remove", "--force", str(target))
                 self.git("worktree", "add", "-B", ref, str(target), checkpoint)
                 info = {"path": str(target), "branch": ref, "base": checkpoint}
@@ -2963,6 +2970,7 @@ class Board:
         known = known or state.get("parallel") or {}
         for info in known.get("branches", {}).values():
             if Path(info["path"]).exists():
+                self.stop_environment(info["path"], strict=False)
                 self.git("worktree", "remove", "--force", info["path"])
             if self.git("branch", "--list", info["branch"]):
                 self.git("branch", "-D", info["branch"])
@@ -3415,11 +3423,48 @@ class Board:
         if stage == "integration":
             self.integrate(state)
 
+    def stop_environment(self, path, strict=True):
+        """Stop the integration backend of a worktree about to be removed (the manifest's `integration-stop`), so it
+        leaves no containers or networks behind. Strict, a failure keeps the worktree and stops the caller."""
+        if "integration-stop" not in self.flow.cli.get("commands", {}) or not Path(path).is_dir():
+            return
+        try:
+            output = json.loads(self.workflow(Path(path), *self.flow.command("integration-stop", {}), timeout=360))
+            failed = output.get("failed") or []
+        except (WorkflowError, ValueError, OSError, subprocess.SubprocessError) as error:
+            failed = [{"item": "integration", "details": str(error)}]
+        if failed and strict:
+            raise WorkflowError("No se pudo parar el entorno de integración del worktree: "
+                                + "; ".join(f'{item.get("item")}: {item.get("details", "")}'[:400] for item in failed)
+                                + ". Páralo y pulsa Reintentar.")
+        self.prune_networks()
+
+    def prune_networks(self):
+        """Remove the networks of Docker Compose projects that have no container left, stopped or running: what a
+        removed worktree's backend leaves behind, which exhausts Docker's default address pools."""
+        if "integration-stop" not in self.flow.cli.get("commands", {}) or not shutil.which("docker"):
+            return []
+        try:
+            listing = command("docker", "network", "ls", "--filter", "label=com.docker.compose.project", "--format",
+                              '{{.Name}}\t{{.Label "com.docker.compose.project"}}', cwd=self.root, timeout=30)
+            removed = []
+            for line in listing.splitlines():
+                name, _, project = line.partition("\t")
+                if not project or command("docker", "ps", "-aq", "--filter",
+                                          f"label=com.docker.compose.project={project}", cwd=self.root, timeout=30):
+                    continue
+                command("docker", "network", "rm", name, cwd=self.root, timeout=30)
+                removed.append(name)
+            return removed
+        except (WorkflowError, OSError, subprocess.SubprocessError):
+            return []
+
     def integrate(self, state):
         path = Path(state["path"])
         require(self.git("rev-parse", "HEAD", cwd=path) == state["head"]
                 and self.git("status", "--porcelain", cwd=path) == "",
                 "El worktree cambió después del cierre")
+        self.stop_environment(path)
         if self.behind(path):
             self.update_base(state, path)
         merged_from = self.git("rev-parse", self.base)
@@ -3465,6 +3510,7 @@ class Board:
         prefix = f"refs/heads/{branch}--"
         for worktree, line in list(self.worktree_branches()):
             if line.split(" ", 1)[1].startswith(prefix):
+                self.stop_environment(worktree, strict=False)
                 self.git("worktree", "remove", "--force", worktree)
         for ref in self.git("for-each-ref", "--format=%(refname:short)", prefix + "*").splitlines():
             self.git("branch", "-D", ref)
@@ -3642,7 +3688,8 @@ class Bot:
             environment = board.root / "ENVIRONMENT.md"
             parts.append(
                 f"Project: {board.root} (principal branch {board.base}); worktrees: {board.worktrees}; executor: "
-                f"{board.args.executor}; machine: {platform.platform()}."
+                f"{board.args.executor}; machine: {platform.platform()}; board installation (never edit): "
+                f"{SKILL.parents[3]}; workflow installation (never edit): {board.flow.folder.parents[3]}."
                 + (f" The project's required tools are in {environment}." if environment.exists() else "")
                 + f" The board keeps each item's state in {board.store}/<id>.json and its agent event stream in "
                 f"{board.store}/<id>.agent.jsonl. Never edit the state file of an item that is working: pause it "

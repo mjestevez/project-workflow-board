@@ -59,6 +59,10 @@ When a fix needs more access, the operator does not try it: it describes the cha
 
 Before any diagnostician, the board checks the error against the failures it already knows (`KNOWN_ERRORS`): a resumed Codex thread that asks for approval is retried once in a new session, a Git `index.lock` older than ten minutes is removed and the stage retried, a preflight timeout is retried once, and a missing tool or service, or an `ENVIRONMENT.md` whose Required lists a command, goes straight to the user without a diagnosis. The same error never gets a second diagnosis.
 
+**Integration backends.** Before it removes a worktree (at close, or a parallel part's), the board runs the manifest's `integration-stop` there, which stops the backend `ENVIRONMENT.md`'s `## Integration` declares with its `stop:` command. A failure at close keeps the worktree and shows the error, so *Reintentar* closes again once it is stopped. At start and after each stop, the board removes the networks of Docker Compose projects that have no container left, which otherwise exhaust Docker's address pools.
+
+The operator never changes the board's or the workflow skills' installation, even with root access: a change there is described in its reply and goes through the repositories.
+
 **Migrations.** When the manifest declares a `migrate` command, the board checks the project against the installed workflow version (on each state refresh, at most once a minute, and after every operator turn). While migrations are pending it starts and dequeues no item, and the header shows *Migrar <recorded> → <installed>*: with no item working, the button sends the operator, at *Tablero y proyectos*, to apply them with the `workflow-migrate` skill, record the version and commit. A question the migration needs from the user comes back in the operator's chat.
 
 ### Runtime and diagnostics
