@@ -10,7 +10,7 @@
 <style>
 :root {
   --bg: #07070d; --panel: #0e0e18; --panel-2: #141424; --line: #23233a; --text: #e8e8f5; --muted: #8a8aa8;
-  --cyan: #2ef2ff; --magenta: #ff3df2; --amber: #ffc53d; --red: #ff4d6d; --green: #3dff9e; --violet: #8b5cff;
+  --cyan: #2ef2ff; --magenta: #ff3df2; --amber: #ffc53d; --red: #ff4d6d; --green: #3dff9e; --violet: #8b5cff; --blue: #4d8dff;
   --font: "Space Grotesk", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, monospace;
 }
 * { box-sizing: border-box; }
@@ -104,6 +104,9 @@ main { padding: 8px 24px 32px; position: relative; }
 .chip.paused { border-color: var(--violet); background: rgba(139,92,255,.08); }
 .chip.ready { border-color: rgba(46,242,255,.45); }
 .chip.waiting { opacity: .7; }
+/* Waiting in the queue, or for a free slot: a dashed blue border tells it apart from a ready item. */
+.chip.queued, .chip.inqueue { border-style: dashed; background: rgba(77,141,255,.07); }
+.chip.queued:not(:hover):not(.sel), .chip.inqueue:not(:hover):not(.sel) { border-color: var(--blue); }
 .quiet { font: 11px var(--mono); color: var(--amber); margin-top: 6px; }
 .chip .model { font: 10px var(--mono); color: var(--muted); margin-top: 4px; }
 .chip .spent { font: 10px var(--mono); color: var(--muted); margin-top: 4px; display: flex; gap: 8px; flex-wrap: wrap; }
@@ -893,7 +896,7 @@ function chip(f) {
   const deps = (f.depends_on || []).length ? `<div class="deps">${f.depends_on.map((d) =>
     `<span class="dep${d.done ? " ok" : ""}" title="${d.done ? "Integrada" : "Sin terminar"}">${d.done ? "✔" : "⛓"} ${esc(d.id)}</span>`).join("")}</div>` : "";
   const pal = f.avatar && !(f.branches || []).length ? buddy(f.avatar, activityOf(f.status, f.agent)) : "";
-  return `<button class="chip ${f.status}${pal ? " buddied" : ""}${selected === f.id ? " sel" : ""}" data-id="${esc(f.id)}">${pal}
+  return `<button class="chip ${f.status}${f.queue_position ? " inqueue" : ""}${pal ? " buddied" : ""}${selected === f.id ? " sel" : ""}" data-id="${esc(f.id)}">${pal}
     <div class="t">${icon}${esc(f.title)}</div><div class="id">${esc(f.id)}</div>
     ${detail ? `<div class="d">${esc(detail)}</div>` : ""}${spent(f.spent)}${f.model ? `<div class="model" title="Modelo y esfuerzo de la etapa">${esc(f.model)}</div>` : ""}${f.agent ? agentLine(f.agent, "agent") : editing(f, "edit")}${f.quiet ? `<div class="quiet">Sin actividad del agente hace ${f.quiet} min</div>` : ""}${f.quota_notice ? `<div class="quiet">⚠ ${esc(f.quota_notice)}: decide qué hacer con esta sesión</div>` : ""}${deps}<span class="badge">${BADGES[f.status] || f.status}</span>${f.returned ? `<span class="back" title="${esc(f.reason)}">↺ cambios</span>` : ""}${f.repairs ? `<span class="back repair" title="El validador pidió cambios ${f.repairs} ${f.repairs === 1 ? "vez" : "veces"}">⟳ reparación ${f.repairs}</span>` : ""}</button>`;
 }
