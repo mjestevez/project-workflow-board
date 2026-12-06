@@ -1614,12 +1614,12 @@ class VisualFlowTest(BoardCase):
         self.assertEqual([role for role, _ in calls], ["planner", "prototyper", "planner"])
         self.assertTrue(all("Usa tarjetas en lugar de filas" in prompt for _, prompt in calls))
 
-    def test_a_visual_feature_reaches_the_review_after_three_polish_rounds(self):
-        self.run_visual(["polish"] * 4)
+    def test_a_visual_feature_reaches_the_review_after_five_polish_rounds(self):
+        self.run_visual(["polish"] * 6)
         self.act("start")
         state = self.act("approve")
         self.assertEqual((state.get("error"), state["stage"]), (None, "implementation"))
-        self.assertEqual(state["history"][-1]["reason"], "La revisión visual sigue con hallazgos bloqueantes tras 3 arreglos")
+        self.assertEqual(state["history"][-1]["reason"], "La revisión visual sigue con hallazgos bloqueantes tras 5 arreglos")
         self.assertIn("Veredicto: polish", state["summary"])
 
     def test_an_implementer_that_edits_the_approved_contract_is_stopped_at_once(self):
