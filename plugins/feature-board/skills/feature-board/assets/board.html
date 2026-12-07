@@ -255,6 +255,9 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
 .buddy { position: absolute; top: 6px; right: 6px; width: 36px; height: 36px; image-rendering: pixelated; pointer-events: none; }
 .buddy svg { width: 100%; height: 100%; display: block; shape-rendering: crispEdges; }
 .buddy .f { opacity: 0; }
+.buddy.asleep svg { filter: saturate(.45) brightness(.75); }
+.buddy.asleep { animation: doze 2.4s ease-in-out infinite; }
+@keyframes doze { 50% { transform: translateY(1px); } }
 .buddy .f:only-child { opacity: 1; }
 @keyframes f2 { 0%, 49.99% { opacity: 1; } 50%, 100% { opacity: 0; } }
 @keyframes f3 { 0%, 33.32% { opacity: 1; } 33.33%, 100% { opacity: 0; } }
@@ -264,6 +267,8 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
 .bot-open { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 6px; font-size: 13px; }
 .bot-open .buddy, .bot h2 .buddy { position: static; display: block; width: 26px; height: 26px; }
 .bot-open.busy { border-color: var(--cyan); color: var(--cyan); }
+.notify { padding: 4px 10px; font-size: 13px; }
+.notify.on { border-color: var(--cyan); color: var(--cyan); }
 .pill.maint { border-color: var(--amber); color: var(--amber); }
 .bot { z-index: 12; width: min(620px, 100vw); border-left-color: var(--cyan); }
 .bot h2 { display: flex; align-items: center; gap: 8px; }
@@ -314,6 +319,7 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
   </div>
   <button class="btn amber" id="migrate" type="button" hidden></button>
   <span class="pill maint" id="maint" hidden title="El operador está cambiando cosas: el tablero no inicia nada hasta que termine">mantenimiento</span>
+  <button class="btn notify" id="notify" type="button" hidden></button>
   <div class="live" id="live"><i></i><span>conectando</span></div>
   <button class="btn bot-open" id="bot-open" title="Pide ayuda al operador con un problema del tablero"><span id="bot-face"></span>Operador</button>
   <a class="btn catalog-link" id="board-catalog" href="/" hidden>
@@ -856,7 +862,12 @@ const STAMP = [[[10, 8, "R"], [11, 8, "R"], [10, 9, "K"], [11, 9, "K"]], [[10, 9
 BUDDIES.archivist.acts = { edit: [1.5, STAMP], read: [2, [LENS(-1), LENS(1)]], run: [1.5, STAMP], search: [1.6, [LENS(-1), LENS(1)]],
   think: [1.5, STAMP], blocked: [1, blink(LENS())] };
 
+// Asleep while paused: the character dims and Zs drift up from its head.
+const ZED = (x, y) => [[x, y], [x + 1, y], [x + 2, y], [x + 1, y + 1], [x, y + 2], [x + 1, y + 2], [x + 2, y + 2]].map(([a, b]) => [a, b, "g"]);
+const SLEEP = [ZED(12, 4), [...ZED(12, 4), ...ZED(13, 0)], ZED(13, 0)];
+
 function activityOf(status, agent) {
+  if (status === "paused") return "sleep";
   if (status === "blocked") return "blocked";
   if (!agent || Date.now() / 1000 - agent.at > 30) return "think";
   const verb = (agent.what || "").split(" ")[0];
@@ -880,14 +891,14 @@ function pixels(rows) {
 function buddy(avatar, activity) {
   const sprite = BUDDIES[avatar] || BUDDIES.robot;
   if (!sprite) return "";
-  const [seconds, frames] = sprite.acts[activity];
+  const [seconds, frames] = activity === "sleep" ? [2.4, SLEEP] : sprite.acts[activity];
   const groups = frames.map((patch, i) => {
     const rows = sprite.rows.map((row) => row.split(""));
     patch.forEach(([x, y, colour]) => { if (rows[y] && x >= 0 && x < 16) rows[y][x] = colour; });
     const style = frames.length > 1 ? ` style="animation: f${frames.length} ${seconds}s step-end infinite; animation-delay: ${-(frames.length - i) % frames.length * seconds / frames.length}s"` : "";
     return `<g class="f"${style}>${pixels(rows.map((row) => row.join("")))}</g>`;
   }).join("");
-  return `<span class="buddy" title="${activity}"><svg viewBox="0 0 16 16" aria-hidden="true">${groups}</svg></span>`;
+  return `<span class="buddy${activity === "sleep" ? " asleep" : ""}" title="${activity}"><svg viewBox="0 0 16 16" aria-hidden="true">${groups}</svg></span>`;
 }
 
 function chip(f) {
@@ -1200,9 +1211,52 @@ $("limit-down").onclick = () => changeSettings({ limit: state.settings.limit - 1
 $("limit-up").onclick = () => changeSettings({ limit: state.settings.limit + 1 });
 $("queue-toggle").onclick = () => changeSettings({ paused: !state.settings.paused });
 
+// Browser notifications when a feature starts, needs the user, fails or ends; off until the user turns them on.
+const NOTIFY_KEY = "feature-board-notify";
+const STARTS = new Set(["idle", "ready", "waiting", "queued"]);
+let seen = null;
+
+function notifyOn() {
+  return "Notification" in window && Notification.permission === "granted" && localStorage.getItem(NOTIFY_KEY) === "on";
+}
+
+function renderNotify() {
+  const button = $("notify");
+  button.hidden = !("Notification" in window);
+  const on = notifyOn(), denied = "Notification" in window && Notification.permission === "denied";
+  button.classList.toggle("on", on);
+  button.textContent = on ? "🔔 Avisos" : "🔕 Avisos";
+  button.title = denied ? "El navegador tiene bloqueadas las notificaciones de esta página: permítelas en sus ajustes"
+    : on ? "Avisa al iniciar, pedir algo, fallar o terminar una tarea. Pulsa para desactivar" : "Activa los avisos del navegador";
+}
+
+$("notify").onclick = async () => {
+  if (notifyOn()) localStorage.setItem(NOTIFY_KEY, "off");
+  else if ((await Notification.requestPermission()) === "granted") localStorage.setItem(NOTIFY_KEY, "on");
+  renderNotify();
+};
+renderNotify();
+
+function notifyChanges() {
+  const now = new Map(state.features.map((f) => [f.id, f.status]));
+  if (seen && notifyOn()) state.features.forEach((f) => {
+    const before = seen.get(f.id);
+    if (!before || before === f.status) return;
+    const text = f.status === "approval" ? "Espera tu aprobación" : f.status === "blocked" ? "Tiene una pregunta para ti"
+      : f.status === "error" ? `Ha fallado${f.detail ? ": " + f.detail : ""}` : f.status === "done" ? "Ha terminado"
+      : f.status === "working" && STARTS.has(before) ? `Ha empezado${f.detail ? ": " + f.detail : ""}` : "";
+    if (!text) return;
+    const note = new Notification(`${f.title} · ${f.id}`, { body: text, tag: `${f.id}:${f.status}`,
+      requireInteraction: ["approval", "blocked", "error"].includes(f.status) });
+    note.onclick = () => { window.focus(); openPanel(f.id); note.close(); };
+  });
+  seen = now;
+}
+
 function update(data, full) {
   const previous = feature();
   state = data;
+  notifyChanges();
   renderTitle();
   renderSettings();
   renderBoard();

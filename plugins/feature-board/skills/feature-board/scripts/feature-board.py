@@ -1238,6 +1238,21 @@ class Flow:
     def block_node(self, block):
         return min((self.node_of(step) for step in self.branch_starts(block)), key=self.position)
 
+    def node_avatar(self, node):
+        """The character of the first step on a node, for a paused feature the board no longer remembers."""
+        step = next((step for step in self.steps.values() if step.get("node") == node), None)
+        return step and (step.get("avatar") or self.roles.get(step.get("role"), {}).get("avatar", "robot"))
+
+    def visible_near(self, node, visible, forward):
+        """The node itself when visible, else the nearest visible main-lane node after it (or before it)."""
+        if node in visible:
+            return node
+        branched = {item["id"] for item in self.nodes if item.get("branch")}
+        main = [ident for ident in self.order if ident in visible and ident not in branched]
+        index = self.order.index(node)
+        side = [ident for ident in main if (self.order.index(ident) > index) == forward and ident != node]
+        return (side[0] if forward else side[-1]) if side else None
+
     def position(self, node):
         return self.rank[node], self.order.index(node)
 
@@ -1661,8 +1676,10 @@ class Board:
             node = dict(source)
             if "branch" in node:
                 branch = node["branch"]
-                node["branch"] = {**branch, **{key: [ref for ref in branch.get(key, []) if ref in visible]
-                                              for key in ("from", "to")}}
+                # A hidden end moves to the nearest visible node on that side, so the wire still reaches the lane.
+                node["branch"] = {**branch, **{key: list(dict.fromkeys(
+                    filter(None, (self.flow.visible_near(ref, visible, key == "to") for ref in branch.get(key, [])))))
+                    for key in ("from", "to")}}
             nodes.append(node)
         raw = self.index()
         entries = [self.item(entry) for entry in raw]
@@ -1720,7 +1737,8 @@ class Board:
                 "trail": self.trail(state), **self.returned(state),
                 "quiet": quiet // 60 if quiet >= QUIET_AFTER else 0, "repairs": self.repairs(state), "editing": editing,
                 "branches": self.branch_view(state), **self.agent_view(state),
-                "avatar": self.avatars.get(state["id"]) if running or status == "blocked" else None,
+                "avatar": (self.avatars.get(state["id"]) or self.flow.node_avatar(node)) if status == "paused"
+                else self.avatars.get(state["id"]) if running or status == "blocked" else None,
                 "options": options, "paused_until": (state.get("paused") or {}).get("until"),
                 "paused_by_user": bool((state.get("paused") or {}).get("manual")),
                 "pausing": self.pausing.get(state["id"]) if running else None,
