@@ -222,3 +222,5 @@ input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: var(-
 @media (prefers-reduced-motion: reduce) {
   .action { transition: none; }
 }
+
+.version { position: fixed; right: 12px; bottom: 8px; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted, #8a8fa8); opacity: .75; pointer-events: none; }

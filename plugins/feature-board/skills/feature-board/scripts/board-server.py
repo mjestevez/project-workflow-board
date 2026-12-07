@@ -78,9 +78,9 @@ def repository_url(value):
     return value
 
 
-def options(values, selected=""):
+def options(values, selected="", labels=None):
     return "".join(
-        f'<option value="{escape(value)}"{" selected" if value == selected else ""}>{escape(value)}</option>'
+        f'<option value="{escape(value)}"{" selected" if value == selected else ""}>{escape((labels or {}).get(value, value))}</option>'
         for value in values
     )
 
@@ -203,7 +203,8 @@ def dashboard(catalog):
                     <label>Rama <select name="branch" required>{options(branches, branch)}</select></label>
                     <label>Agente <select name="executor" required>{options(installed, config.get('executor'))}</select></label>
                     <label>Workflow <select name="workflow" required>
-                    {options(catalog.workflows, config.get('workflow'))}</select></label>
+                    {options(catalog.workflows, config.get('workflow'), {name: f"{name} · {version}" if (version := engine.plugin_version(folder)) else name
+                                                         for name, folder in catalog.workflows.items()})}</select></label>
                 </div>
                 <div class="actions">
                     {button("Levantar tablero", "play", "launch", disabled=not installed or not branches)}
@@ -309,7 +310,8 @@ def page(title, content, current=None, summary="", refresh=False):
         <a class="brand" href="/"><span class="brand-mark">{icon("grid")}</span><span>Workflow <strong>Board</strong></span></a>
         <nav class="navigation" aria-label="Navegación principal">{links}</nav>
     </div></header>
-    <main class="shell"><div class="page-title"><h1>{escape(title)}</h1>{subtitle}</div>{content}</main></body></html>"""
+    <main class="shell"><div class="page-title"><h1>{escape(title)}</h1>{subtitle}</div>{content}</main>
+    <footer class="version">Workflow Board {escape(engine.BOARD_VERSION)}</footer></body></html>"""
 
 
 def message_page(title, message=""):

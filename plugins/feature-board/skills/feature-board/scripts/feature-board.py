@@ -1503,6 +1503,21 @@ def activity_dir(cwd):
     return folder
 
 
+def plugin_version(folder):
+    """The version in the plugin.json of the plugin that holds a folder, or an empty string."""
+    for parent in Path(folder).resolve().parents:
+        for manifest in (parent / "plugin.json", parent / ".claude-plugin" / "plugin.json"):
+            if manifest.is_file():
+                try:
+                    return str(json.loads(manifest.read_text(encoding="utf-8")).get("version", ""))
+                except (OSError, ValueError):
+                    return ""
+    return ""
+
+
+BOARD_VERSION = plugin_version(__file__)
+
+
 def read_json(path, default=None):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -1754,6 +1769,8 @@ class Board:
             feature["blocks"] = [entry["id"] for entry in entries
                                  if feature["id"] in entry["depends_on"] and entry["status"] not in self.flow.items["done"]]
         return {"base": self.base, "executor": self.args.executor,  "nodes": nodes, "ui": self.flow.ui,
+                "versions": {"board": BOARD_VERSION, "workflow": plugin_version(self.flow.folder),
+                             "workflow_name": self.flow.folder.name},
                 "node_labels": {node["id"]: node["label"] for node in self.flow.nodes},
                 "settings": {**settings, "active": len(active), "busy": self.busy(),
                              "modes": {key: mode["label"] for key, mode in modes.items()}},

@@ -267,6 +267,7 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
 .bot-open { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 6px; font-size: 13px; }
 .bot-open .buddy, .bot h2 .buddy { position: static; display: block; width: 26px; height: 26px; }
 .bot-open.busy { border-color: var(--cyan); color: var(--cyan); }
+.version { position: fixed; right: 10px; bottom: 6px; z-index: 5; font: 11px var(--mono); color: var(--muted); opacity: .7; pointer-events: none; }
 .notify { padding: 4px 10px; font-size: 13px; }
 .notify.on { border-color: var(--cyan); color: var(--cyan); }
 .pill.maint { border-color: var(--amber); color: var(--amber); }
@@ -361,6 +362,7 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
     <div class="actions"><span class="msg" id="bot-msg"></span><button class="btn danger" id="bot-stop" hidden><span class="action-icon" aria-hidden="true">■</span>Detener</button><button class="btn go" id="bot-send"><span class="action-icon" aria-hidden="true">↗</span>Enviar</button></div>
   </div>
 </aside>
+<div class="version" id="version"></div>
 <div class="toast" id="toast"></div>
 <div class="banner" id="banner"></div>
 <div class="modal" id="modal" role="dialog" aria-modal="true"><div class="dialog" id="dialog"></div></div>
@@ -1257,6 +1259,9 @@ function update(data, full) {
   const previous = feature();
   state = data;
   notifyChanges();
+  const versions = state.versions || {};
+  $("version").textContent = [versions.board && `board ${versions.board}`,
+    versions.workflow && `${versions.workflow_name || "workflow"} ${versions.workflow}`].filter(Boolean).join(" · ");
   renderTitle();
   renderSettings();
   renderBoard();
