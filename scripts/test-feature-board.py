@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -42,6 +43,8 @@ def entry(ident, status="draft", depends_on=(), visual=False):
 class BoardCase(unittest.TestCase):
     """A repository with three drafts and the feature-flow manifest on the board."""
 
+    strict_handoffs = False
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -72,6 +75,10 @@ class BoardCase(unittest.TestCase):
         self.addCleanup(self.pruner.stop)
         with patch.object(board_module.Path, "cwd", return_value=root):
             self.board = board_module.Board(opts)
+        if not self.strict_handoffs:
+            self.board.flow.handoffs = {}
+            self.board.flow.checks["implementation"] = [
+                item for item in self.board.flow.checks["implementation"] if item.get("run") != "check-evidence"]
         self.addCleanup(self.board.pool.shutdown)
         # Keep the tests away from the real Codex rollouts.
         self.board.codex_home = temporary / "codex"
@@ -132,9 +139,11 @@ class BoardTest(BoardCase):
         self.act("start")
         state = self.act("approve")
         path = Path(state["path"])
-        server = f'{sys.executable} -c "import time; time.sleep(60)"'
+        format_command = subprocess.list2cmdline if os.name == "nt" else shlex.join
+        server = format_command([sys.executable, "-c", "import time; time.sleep(60)"])
+        failing = format_command([sys.executable, "-c", "exit(3)"])
         (path / "ENVIRONMENT.md").write_text(
-            f"# Environment\n\n## Try\n\n- `web` — run: `{server}`\n- `roto` — run: `{sys.executable} -c \"exit(3)\"`\n",
+            f"# Environment\n\n## Try\n\n- `web` — run: `{server}`\n- `roto` — run: `{failing}`\n",
             encoding="utf-8")
         self.board.targets.clear()
         self.assertEqual(self.view()["try"], {"targets": [{"name": "web", "open": None}, {"name": "roto", "open": None}],
@@ -473,6 +482,9 @@ class BoardTest(BoardCase):
             entries = json.loads((path / INDEX).read_text(encoding="utf-8"))
             entries[0]["status"] = value
             self.write_index(entries, path)
+            # A filesystem timestamp can precede the stage event, even after its executor started.
+            mtime = state["started"] + 0.1
+            os.utime(path / INDEX, (mtime, mtime))
             return self.view()
 
         self.assertEqual(status("in_progress")["node"], "implementacion")
@@ -1286,6 +1298,9 @@ class BoardTest(BoardCase):
         (flow / "assets").mkdir()
         (flow / "scripts/workflow.py").write_bytes((FLOW / "scripts/workflow.py").read_bytes())
         manifest = json.loads((FLOW / "assets/workflow.json").read_text(encoding="utf-8"))
+        manifest.pop("handoffs", None)
+        manifest["checks"]["implementation"] = [
+            item for item in manifest["checks"]["implementation"] if item.get("run") != "check-evidence"]
         position = [node["id"] for node in manifest["nodes"]].index("revision")
         manifest["nodes"].insert(position, {"id": "seguridad", "label": "Seguridad", "kind": "work", "icon": "<path/>"})
         manifest["roles"]["auditor"] = {"skill": "security-audit", "label": "Auditor", "fresh": True,
@@ -1447,18 +1462,33 @@ class BoardTest(BoardCase):
 class VisualFlowTest(BoardCase):
     """A visual feature: the prototype beside the plan, and two validators whose verdicts route the repairs."""
 
+    strict_handoffs = True
+
     def run_visual(self, look, prototype=True, init=None, builds=(), interrupt_visual=False, tamper=False,
-                   environment=None):
+                   environment=None, visual=True, omit_delivery=False, functional=(), interrupt_repair=False):
         self.denied = {}
-        self.write_index([entry("example", visual=True), entry("other"), entry("later", depends_on=["example"])])
-        if init is not None:
-            (self.root / "init.sh").write_text(init, encoding="utf-8")
-            self.git("add", "init.sh")
+        self.write_index([entry("example", visual=visual), entry("other"), entry("later", depends_on=["example"])])
+        (self.root / "init.sh").write_bytes((init or "#!/usr/bin/env bash\nexit 0\n").encode())
+        (self.root / ".gitattributes").write_text("*.sh text eol=lf\n", encoding="utf-8")
+        self.git("add", "init.sh", ".gitattributes")
+        dump_script = self.root / "dump.py"
+        dump_script.write_text("""import json
+from pathlib import Path
+target = Path("docs/features/example/screenshots")
+target.mkdir(exist_ok=True)
+for size in ("default", "stress"):
+    item = {"screen": "lista", "state": "lista", "size": size,
+            "viewport": {"width": 390, "height": 844},
+            "elements": [{"id": "lista.portada", "frame": [10, 10, 20, 20]}]}
+    (target / f"{size}.json").write_text(json.dumps(item))
+""", encoding="utf-8")
+        self.git("add", "dump.py")
         if environment is not None:
             (self.root / "ENVIRONMENT.md").write_text(environment, encoding="utf-8")
             self.git("add", "ENVIRONMENT.md")
         self.git("commit", "-qam", "docs(features): mark example as visual")
         builds = list(builds)
+        functional = list(functional)
         self.board.agent = board_module.Board.agent.__get__(self.board)
         calls, rounds = [], {"implementer": 0, "planner": 0}
 
@@ -1469,6 +1499,7 @@ class VisualFlowTest(BoardCase):
             self.write_index(entries, path)
 
         def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None, model=None, deny_read=(), max_read_lines=0, autonomy=None):
+            nonlocal interrupt_repair
             role, path = title.rsplit(" · ", 1)[1], Path(path)
             calls.append((role, prompt))
             self.denied[role] = deny_read
@@ -1480,21 +1511,32 @@ class VisualFlowTest(BoardCase):
                 (folder / "progress.md").write_text(f"# Progress\n\nPlanner round {rounds['planner']}\n", encoding="utf-8")
                 if rounds["planner"] % 2:
                     # The delta first; the plan comes in its own session after the prototype.
-                    (folder / "feature.md").write_text(SPEC_DELTA, encoding="utf-8")
+                    (folder / "feature.md").write_text(
+                        SPEC_DELTA + "\n## Client Summary\n\n- La lista se ve.\n"
+                        + ("\n## Visual states\n\n- `lista/lista`\n" if visual else ""), encoding="utf-8")
                     outcome, summary = "drafted", "### Criterios de aceptación\n\n- La lista se ve"
                 else:
                     status(path, "specified")
+                    (folder / "plan.md").write_text("# Plan", encoding="utf-8")
+                    dump = f"{shlex.quote(Path(sys.executable).as_posix())} dump.py"
+                    (folder / "verification-plan.json").write_text(json.dumps({
+                        "scenarios": [{"id": "run", "entry": "app.txt", "data": "round marker",
+                                       "expected": "nonempty app output", "command": "test -s app.txt",
+                                       "environment": "Bash"}], "dump": dump}), encoding="utf-8")
                     summary = "### Decisiones del plan\n\n- Reusar la lista"
             elif role == "prototyper" and prototype:
                 (folder / "prototype").mkdir(exist_ok=True)
                 (folder / "prototype/assets").mkdir(exist_ok=True)
                 (folder / "prototype/prototype.html").write_text(
-                    '<section data-screen="lista"><img data-id="lista.portada" src="assets/portada.png"></section>',
+                    '<section data-screen="lista" data-state="lista"><img data-id="lista.portada" src="assets/portada.png"></section>',
                     encoding="utf-8")
                 (folder / "prototype/assets/portada.png").write_bytes(b"\x89PNG\r\n")
                 summary = "### Prototipo\n\n- Lista en móvil"
             elif role == "implementer":
                 rounds["implementer"] += 1
+                if rounds["implementer"] > 1 and interrupt_repair:
+                    interrupt_repair = False
+                    raise board_module.ExecutorError("Interrupción durante la reparación")
                 (path / "app.txt").write_text(f"round {rounds['implementer']}", encoding="utf-8")
                 if tamper:
                     # Ticking an acceptance criterion changes the approved contract.
@@ -1502,8 +1544,12 @@ class VisualFlowTest(BoardCase):
                         contract.write("\n- [x] Done\n")
                 status(path, "implemented")
                 outcome = builds.pop(0) if builds else outcome
+                with (folder / "progress.md").open("a", encoding="utf-8") as progress:
+                    progress.write(f"\nRound {rounds['implementer']}\n")
             elif role == "validator":
-                details = "# Validation\n\n- Verdict: accept"
+                details = "# Validation\n\n- Verdict: accept\n- Criterion: run | app.txt contains output"
+                if functional:
+                    outcome, details = functional.pop(0)
             elif role == "visual":
                 nonlocal interrupt_visual
                 (folder / "screenshots").mkdir(exist_ok=True)
@@ -1514,6 +1560,11 @@ class VisualFlowTest(BoardCase):
                 outcome = look.pop(0)
                 summary = f"### Revisión visual\n\n- Veredicto: {outcome}"
                 details = f"# Visual review\n\n- Verdict: {outcome}\n\n- Texto cortado en la lista"
+                details += ("\n- Finding: label | Texto cortado en la lista" if outcome == "polish"
+                            else "\n- Verified: label | La lista ya se ve")
+            if role in ("implementer", "validator", "visual") and outcome in ("accept", "implemented", "logic"):
+                if not (role == "implementer" and (omit_delivery or tamper)):
+                    self.board.workflow(path, "verify-handoff", "example", "--actor", role)
             return {"outcome": outcome, "summary": summary, "subject": "feat(list): show the list",
                     "details": details}, None
 
@@ -1600,15 +1651,15 @@ class VisualFlowTest(BoardCase):
         self.assertEqual((state.get("error"), state.get("blocked"), state["stage"]), (None, None, "implementation"))
         roles = [role for role, _ in calls]
         self.assertEqual({role: roles.count(role) for role in set(roles)},
-                         {"implementer": 2, "validator": 1, "visual": 2})
+                         {"implementer": 2, "validator": 2, "visual": 2})
         repair = [prompt for role, prompt in calls if role == "implementer"][1]
         self.assertIn("# Visual review", repair)
         log = self.view()["repair_log"]
         self.assertEqual([(item["round"], item["outcome"]) for item in log], [(1, "polish")])
         self.assertIn("Texto cortado en la lista", log[0]["brief"])
         self.assertIn("Veredicto: polish", log[0]["summary"])
-        # A presentation-only polish goes straight back to the visual validator, after the standard gate.
-        self.assertEqual(roles, ["implementer", "validator", "visual", "implementer", "visual"])
+        # The candidate changes after presentation repairs and both validators inspect it.
+        self.assertEqual(roles, ["implementer", "validator", "visual", "implementer", "validator", "visual"])
         # Only the visual validator reads images, its captures for contrast; every other role is kept from them.
         for role in ("validator", "implementer"):
             self.assertIn("*.png", self.denied[role], role)
@@ -1620,9 +1671,9 @@ class VisualFlowTest(BoardCase):
         self.assertIn("Run the standard gate", prompts[1])
         self.assertIn("Dump the implemented screens", prompts[2])
         self.assertIn("return implemented when you changed only presentation", prompts[3].lower())
-        self.assertIn("Review the screens again after a repair", prompts[4])
-        self.assertIn("- Texto cortado en la lista", prompts[4])
-        self.assertIn("Files the repair changed: app.txt.", prompts[4])
+        self.assertIn("Review the screens again after a repair", prompts[5])
+        self.assertIn("- Texto cortado en la lista", prompts[5])
+        self.assertIn("Files the repair changed: app.txt.", prompts[5])
         self.assertIn("Texto cortado en la lista", repair)
         self.assertIn("- Verdict: accept", (path / "docs/features/example/visual-review.md").read_text())
         self.assertIn("### Revisión visual\n\n- Veredicto: accept", state["summary"])
@@ -1644,20 +1695,17 @@ class VisualFlowTest(BoardCase):
         self.assertIn("Findings of the last validation: none.", calls[4][1])
         self.assertIn("Files the repair changed: app.txt.", calls[4][1])
 
-    def test_a_failing_gate_sends_the_build_to_repair_before_validation(self):
+    def test_a_failing_typecheck_prevents_validation(self):
         calls = self.run_visual(["accept"], environment=(
             "# Environment\n\n## Required\n\n## Static checks\n\n"
             '- `grep -q "round 2" app.txt || { echo "typecheck failed"; exit 1; }`\n'))
         self.act("start")
         calls.clear()
         state = self.act("approve")
-        self.assertEqual((state.get("error"), state["stage"]), (None, "implementation"))
-        # The static gate fails before any validator: the implementer fixes it and only then the validator starts.
-        self.assertEqual([role for role, _ in calls], ["implementer", "implementer", "validator", "visual"])
-        self.assertIn("The static gate", calls[1][1])
-        self.assertIn("typecheck failed", calls[1][1])
-        self.assertIn("Validate the feature against its contract", calls[2][1])
-        self.assertEqual([item["outcome"] for item in self.view()["repair_log"]], ["gate-static"])
+        self.assertEqual(state["stage"], "design")
+        self.assertIn("typecheck failed", state["error"])
+        self.assertEqual([role for role, _ in calls], ["implementer"])
+        self.assertEqual(self.view()["repair_log"], [])
 
     def test_review_adjustments_are_revalidated_not_validated_again(self):
         calls = self.run_visual(["accept", "accept"])
@@ -1681,13 +1729,140 @@ class VisualFlowTest(BoardCase):
         self.assertEqual([role for role, _ in calls], ["planner", "prototyper", "planner"])
         self.assertTrue(all("Usa tarjetas en lugar de filas" in prompt for _, prompt in calls))
 
-    def test_a_visual_feature_reaches_the_review_after_five_polish_rounds(self):
-        self.run_visual(["polish"] * 6)
+    def test_a_visual_feature_cannot_close_at_the_round_limit(self):
+        self.run_visual(["polish"] * 4)
         self.act("start")
         state = self.act("approve")
-        self.assertEqual((state.get("error"), state["stage"]), (None, "implementation"))
-        self.assertEqual(state["history"][-1]["reason"], "La revisión visual sigue con hallazgos bloqueantes tras 5 arreglos")
-        self.assertIn("Veredicto: polish", state["summary"])
+        self.assertEqual((state.get("error"), state["stage"]), (None, "design"))
+        self.assertIn("Se agotaron", state["escalated"])
+        self.assertEqual(state["repair_counts"], {"visual": 4})
+        self.assertEqual(state["findings"]["visual:label"]["state"], "open")
+        self.assertTrue(state["handoffs"][-1]["escalated"])
+
+    def test_missing_delivery_never_launches_the_validator(self):
+        calls = self.run_visual([], omit_delivery=True)
+        self.act("start")
+        state = self.act("approve")
+        self.assertIn("Run verify-handoff", state["error"])
+        self.assertNotIn("validator", [role for role, _ in calls])
+
+    def advance_shared_base(self):
+        (self.root / "shared.css").write_text("body { color: black; }", encoding="utf-8")
+        self.git("add", "shared.css")
+        self.git("commit", "-m", "fix(style): update shared presentation")
+
+    def test_base_changes_before_approval_renew_both_verdicts(self):
+        calls = self.run_visual(["accept", "accept"])
+        self.act("start")
+        initial = self.act("approve")
+        self.advance_shared_base()
+        calls.clear()
+        updated = self.act("approve")
+        self.assertEqual(updated["stage"], "implementation", updated.get("error"))
+        self.assertNotEqual(updated["candidate"]["base"], initial["candidate"]["base"])
+        self.assertEqual([role for role, _ in calls], ["validator", "visual"])
+        self.assertEqual(self.act("approve")["stage"], "done")
+
+    def test_base_changes_after_close_recover_before_integrating(self):
+        calls = self.run_visual(["accept", "accept"])
+        self.act("start")
+        initial = self.act("approve")
+        with patch.object(self.board, "stop_environment", side_effect=lambda *args: self.advance_shared_base()):
+            interrupted = self.act("approve")
+        self.assertEqual(interrupted["stage"], "integration")
+        self.assertIn("rama principal avanzó", interrupted["error"])
+        self.assertFalse((self.root / "docs/features/archive/example").exists())
+        calls.clear()
+        renewed = self.act("retry")
+        self.assertEqual(renewed["stage"], "implementation", renewed.get("error"))
+        self.assertNotEqual(renewed["candidate"]["base"], initial["candidate"]["base"])
+        self.assertEqual([role for role, _ in calls], ["validator", "visual"])
+        done = self.act("approve")
+        self.assertEqual(done["integrated_tree"], self.git("rev-parse", "HEAD^{tree}"))
+
+    def test_interrupted_close_replays_the_journal_and_preserves_checked_code(self):
+        self.run_visual(["accept"])
+        self.act("start")
+        ready = self.act("approve")
+        close = self.board.apply_close
+
+        def interrupt(state, path):
+            close(state, path)
+            raise board_module.ExecutorError("Interrupción después de archivar")
+
+        with patch.object(self.board, "apply_close", side_effect=interrupt):
+            interrupted = self.act("approve")
+        self.assertIn("Interrupción", interrupted["error"])
+        self.assertEqual(interrupted["head"], ready["head"])
+        done = self.act("retry")
+        self.assertEqual(done["stage"], "done", done.get("error"))
+        self.assertEqual(self.git("show", "HEAD:app.txt"), "round 1")
+        self.assertTrue((self.root / "docs/features/archive/example/verification-validator.json").is_file())
+
+    def test_metrics_keep_open_tasks_and_archived_candidates_in_the_denominator(self):
+        self.run_visual(["accept"])
+        self.board.update_settings({"mode": "automatic"})
+        self.assertEqual(self.act("start")["stage"], "done")
+        self.board.archive("example")
+        self.board.register("other")
+        sample = {row["id"]: row for row in board_module.board_metrics(self.board.store)}
+        self.assertEqual(set(sample), {"example", "other"})
+        self.assertTrue(sample["example"]["first_pass"])
+        self.assertFalse(sample["other"]["first_pass"])
+
+    def test_functional_rounds_survive_block_answer_and_repair_restart(self):
+        returned = ("revise", "- Finding: activities | A saved activity does not appear")
+        blocker = ("block", "Impediment: test endpoint returned 503\nOwner: service operator\nResume when: health responds 200")
+        self.run_visual([], visual=False, interrupt_repair=True,
+                        functional=[returned, blocker, returned, returned, returned])
+        self.act("start")
+        state = self.act("approve")
+        self.assertIn("Interrupción", state["error"])
+        self.assertEqual(state["repair_counts"], {"functional": 1})
+        with patch.object(board_module.Path, "cwd", return_value=self.root):
+            self.board = board_module.Board(self.board.args)
+        self.addCleanup(self.board.pool.shutdown)
+        self.board.codex_home = Path(self.temporary.name) / "codex"
+        self.board.recover()
+        state = self.act("retry")
+        self.assertIn("503", state["blocked"])
+        self.assertEqual(state["repair_counts"], {"functional": 1})
+        state = self.act("answer", "Health now returns 200")
+        self.assertEqual(state["repair_counts"], {"functional": 4})
+        self.assertIn("Se agotaron", state["escalated"])
+        self.assertEqual(state["findings"]["functional:activities"]["state"], "open")
+        self.assertEqual([item["outcome"] for item in state["handoffs"] if item["role"] == "validator"],
+                         ["revise", "block", "revise", "revise", "revise"])
+
+    def test_an_unsubstantiated_block_is_a_rejected_handoff(self):
+        self.run_visual([], visual=False, functional=[("block", "I cannot continue")])
+        self.act("start")
+        state = self.act("approve")
+        self.assertIn("impedimento verificable", state["error"])
+        self.assertNotIn("blocked", state)
+        self.assertFalse(state["handoffs"][-1]["passed"])
+
+    def check_nonvisual_mode(self, mode):
+        calls = self.run_visual([], visual=False)
+        self.board.update_settings({"mode": mode})
+        state = self.act("start")
+        if mode == "manual":
+            self.assertEqual(state["stage"], "design", state.get("error"))
+            state = self.act("approve")
+        if mode != "automatic":
+            self.assertEqual(state["stage"], "implementation", state.get("error"))
+            state = self.act("approve")
+        self.assertEqual(state["stage"], "done", state.get("error"))
+        self.assertEqual([role for role, _ in calls], ["planner", "planner", "implementer", "validator"])
+
+    def test_nonvisual_manual_uses_the_same_gates(self):
+        self.check_nonvisual_mode("manual")
+
+    def test_nonvisual_review_uses_the_same_gates(self):
+        self.check_nonvisual_mode("review")
+
+    def test_nonvisual_automatic_uses_the_same_gates(self):
+        self.check_nonvisual_mode("automatic")
 
     def test_an_implementer_that_edits_the_approved_contract_is_stopped_at_once(self):
         calls = self.run_visual(["accept"], tamper=True)
@@ -2412,7 +2587,7 @@ class ReadGuardTest(unittest.TestCase):
         args = seen["codex"][0]
         self.assertIn("--dangerously-bypass-hook-trust", args)
         hooks = next(arg for arg in args if arg.startswith("hooks.PreToolUse="))
-        self.assertIn(str(GUARD), hooks)
+        self.assertIn(str(GUARD).replace("\\", "\\\\"), hooks)
         self.assertIn("tools.view_image=false", args)
         config = json.loads(seen["opencode"][1]["OPENCODE_CONFIG_CONTENT"])
         self.assertEqual(config["plugins"], [str(board_module.OPENCODE_GUARD)])

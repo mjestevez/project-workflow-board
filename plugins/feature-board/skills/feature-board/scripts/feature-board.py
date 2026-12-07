@@ -26,7 +26,7 @@ SKILL = SCRIPT.parents[1]
 PAGE = SKILL / "assets/board.html"
 # The board runs the flow that a workflow skill, such as Project Workflow's feature-flow, publishes in this manifest.
 MANIFEST = "assets/workflow.json"
-CONTRACT = 6
+CONTRACT = 7
 # Parallel branches of one item, and the most a dynamic split may ask for.
 MAX_BRANCHES = 8
 NODE_KINDS = {"rest", "work", "gate"}
@@ -195,6 +195,10 @@ class WorkflowError(Exception):
 
 
 class ExecutorError(WorkflowError):
+    pass
+
+
+class Escalated(WorkflowError):
     pass
 
 
@@ -821,8 +825,16 @@ class Flow:
         path = self.folder / MANIFEST
         require(path.is_file(), f"{self.folder} publishes no board manifest: missing {MANIFEST}")
         data = json.loads(path.read_text(encoding="utf-8"))
-        require(data.get("contract") == CONTRACT,
+        require(data.get("contract") in (6, CONTRACT),
                 f'{path} uses contract {data.get("contract")} and this board supports {CONTRACT}: update both plugins')
+        self.contract = data["contract"]
+        self.handoffs = data.get("handoffs", {})
+        if self.handoffs:
+            require(self.contract == CONTRACT
+                    and all(self.handoffs.get(key) in data.get("cli", {}).get("commands", {})
+                            for key in ("role", "admission", "evidence"))
+                    and all(type(self.handoffs.get(key)) is int and self.handoffs[key] > 0
+                            for key in ("functional_limit", "visual_limit")), "Invalid handoff policy")
         self.nodes, self.roles, self.steps = data.get("nodes"), data.get("roles"), data.get("steps")
         self.actions, self.checks = data.get("actions"), data.get("checks", {})
         self.review, self.repair, self.artifacts = data.get("review", []), data.get("repair"), data.get("artifacts", [])
@@ -842,6 +854,7 @@ class Flow:
         self.check_manifest(path)
         self.order = tuple(node["id"] for node in self.nodes)
         autonomy = data.get("autonomy", {"default": "manual", "modes": {"manual": {"label": "Manual"}}})
+        self.policy_version = autonomy.get("version", 0)
         self.default_mode, self.modes = autonomy["default"], autonomy["modes"]
         require(self.default_mode in self.modes, "Invalid default autonomy mode")
         for mode in self.modes.values():
@@ -1549,12 +1562,13 @@ class Board:
         return command("git", *args, cwd=cwd or self.root)
 
     def mode(self, state):
-        return self.flow.modes.get(state.get("mode"), self.flow.modes[self.flow.default_mode])
+        return state.get("policy") or self.flow.modes.get(state.get("mode"), self.flow.modes[self.flow.default_mode])
 
     def autonomy_environment(self, state):
         mode = self.mode(state)
         return {
-            "PROJECT_WORKFLOW_SKIP_VISUAL": "1" if mode.get("skip_visual") else "",
+            "PROJECT_WORKFLOW_SKIP_VISUAL": "",
+            "PROJECT_WORKFLOW_BASE": self.base,
             "PROJECT_WORKFLOW_AUTO_CONFIRM": state.get("mode", "") if "design" in mode.get("auto_gates", ()) else "",
         }
 
@@ -1687,8 +1701,8 @@ class Board:
                     status, detail = "error", state["error"]
                 elif state.get("paused"):
                     status, detail = "paused", state["paused"]["reason"]
-                elif state.get("blocked"):
-                    status, detail = "blocked", state["blocked"]
+                elif state.get("blocked") or state.get("escalated"):
+                    status, detail = "blocked", state.get("blocked") or state["escalated"]
                     options = state.get("options", [])
                 elif state["stage"] == "done":
                     status, detail = "done", ""
@@ -1806,7 +1820,7 @@ class Board:
             return
         seen = self.status_seen.setdefault(state["id"], [])
         if not seen or seen[-1]["status"] != status[0]:
-            seen.append({"at": status[1], "status": status[0]})
+            seen.append({"at": time.time(), "status": status[0]})
 
     def job_events(self, state, start, end):
         statuses = state.get("status_log", []) + self.status_seen.get(state["id"], [])
@@ -2183,7 +2197,7 @@ class Board:
 
     def dispatch(self):
         with self.guard:
-            if self.closing or self.maintenance or self.settings["paused"] or self.migration():
+            if not self.settings["queue"] or self.closing or self.maintenance or self.settings["paused"] or self.migration():
                 return
             while self.settings["queue"] and self.has_capacity():
                 feature = self.settings["queue"][0]
@@ -2256,6 +2270,9 @@ class Board:
                       "diagnose": "Diagnóstico automático del error" if auto else "Diagnóstico del error",
                       "revise": "Cambios pedidos: " + feedback, "answer": "Respuesta: " + feedback}.get(action, "")
             reason = note or reason
+            if action != "start":
+                path = Path(state["path"])
+                self.admission(state, path if state["stage"] == "integration" and path.is_dir() else self.root)
             self.drop_stale_branches(state, self.flow.block_names(job[0]))
             node = self.flow.run_node(job[0])
             if action in {"answer", "retry", "diagnose"}:
@@ -2267,6 +2284,7 @@ class Board:
             else:
                 state.pop("checkpoint", None)
             self.record(state, "start", node, reason, job[0])
+            state.setdefault("actions", []).append({"at": time.time(), "action": action, "node": node})
             state.update(running=job[0], started=time.time(), last=[job[0], job[1]], start_node=node)
             for key in ("error", "blocked", "options", "halt_node", "conflict", "finish_reason", "paused", "needs_user"):
                 state.pop(key, None)
@@ -2351,7 +2369,7 @@ class Board:
             require(state.get("blocked") and state.get("last") and feedback.strip(), "Escribe una respuesta")
             last, previous = state["last"]
             return (last, f'{previous}\nPregunta: {state["blocked"]}\nRespuesta: {feedback}'.strip(), True)
-        require(stage in self.flow.gates and not state.get("error") and not state.get("blocked"),
+        require(stage in self.flow.gates and not state.get("error") and not state.get("blocked") and not state.get("escalated"),
                 f'{state["id"]} no está esperando una revisión')
         require(action in {"approve", "revise"}, "Acción desconocida")
         require(action == "approve" or feedback.strip(), "Describe los cambios que pides")
@@ -2390,6 +2408,14 @@ class Board:
             "del usuario (lo que la migración pone en Ask), pregúntala en tu respuesta y para. Al terminar, ejecuta "
             "`migrate --record`, haz el commit y comprueba con `migrate` que no queda nada pendiente.", "board")
 
+    def admission(self, state, path):
+        if not self.flow.handoffs:
+            return
+        result = self.cli(path, self.flow.handoffs["admission"], self.flow.values(state["id"]))
+        require(not result.get("migration"), "Migra el proyecto antes de iniciar o reanudar la tarea")
+        pending = result.get("resume_close")
+        require(not pending or state.get("stage") == "integration", f"Hay un cierre pendiente: {pending}")
+
     def startable(self, feature):
         require(ID.fullmatch(feature), "Invalid item ID")
         self.require_migrated()
@@ -2403,6 +2429,7 @@ class Board:
                 f"{feature} tiene dependencias sin terminar")
         lacking = self.lacking(raw[feature])
         require(not lacking, lacking)
+        self.admission({"id": feature}, self.root)
         return index[feature]
 
     def register(self, feature):
@@ -2413,7 +2440,10 @@ class Board:
         self.git("worktree", "add", "-b", branch, str(path), self.base)
         head = self.git("rev-parse", "HEAD", cwd=path)
         self.save({"id": feature, "title": entry["title"], "path": str(path),
-                   "mode": self.settings["mode"],
+                   "mode": self.settings["mode"], "policy": self.mode({"mode": self.settings["mode"]}),
+                   "policy_version": self.flow.policy_version, "contract": self.flow.contract,
+                   "versions": self.versions, "visual": bool(self.entry(path, feature).get("visual")),
+                   "started_at": time.time(), "handoffs": [], "findings": {}, "repair_counts": {},
                    "branch": branch, "stage": "new", "base": self.base, "initial_head": head, "head": head})
 
     def run(self, feature, action, feedback, resume, diagnosis=None):
@@ -2422,6 +2452,13 @@ class Board:
         with lock:
             state = self.load(feature)
             try:
+                if self.flow.handoffs and "policy" not in state:
+                    prior = state.get("repair_log", [])
+                    state.update(policy=self.mode(state), policy_version=0, contract=6,
+                                 visual=bool(self.entry(self.root, feature).get("visual")),
+                                 repair_counts={category: sum(item.get("outcome") == outcome for item in prior)
+                                                for category, outcome in (("functional", "revise"), ("visual", "polish"))})
+                    self.save(state)
                 if diagnosis:
                     self.diagnose(state, diagnosis)
                 while True:
@@ -2452,6 +2489,9 @@ class Board:
                 state.pop("diagnosed", None)
                 state.pop("known_handled", None)
                 state.pop("checkpoint", None)
+            except Escalated as error:
+                state["escalated"] = str(error)
+                state["halt_node"] = self.live_node(state)[0]
             except Blocked as question:
                 state["blocked"] = str(question)
                 state["options"] = question.options
@@ -2527,9 +2567,12 @@ class Board:
                                   **{f"changed_{name}": "none" for name in self.flow.marks})
         if spec.get("close"):
             record = self.flow.close["record"]
-            with (path / fill(record["file"], **values)).open("a", encoding="utf-8") as output:
-                line = record.get("automatic", record["line"]) if state["stage"] in self.mode(state).get("auto_gates", ()) else record["line"]
-                output.write("\n" + fill(line, date=date.today(), head=state["head"], **values) + "\n")
+            file = path / fill(record["file"], **values)
+            line = record.get("automatic", record["line"]) if state["stage"] in self.mode(state).get("auto_gates", ()) else record["line"]
+            stamp = fill(line, date=date.today(), head=state["head"], **values)
+            if not file.is_file() or stamp not in file.read_text(encoding="utf-8").splitlines():
+                with file.open("a", encoding="utf-8") as output:
+                    output.write("\n" + stamp + "\n")
             return {"stage": "integration", "summary": state.get("summary", ""), "subject": state.get("subject", "")}
         note = f" User feedback from the board: {feedback}" if feedback else ""
         checkpoint = state.get("checkpoint")
@@ -2603,11 +2646,19 @@ class Board:
                 self.require_ready(self.cli(path, role["preflight"], values, timeout=PREFLIGHT_TIMEOUT))
             values.update(run["counts"])
             template = step["task"] if task is None else task
+            ignored = {fill(item, **values) for item in self.flow.writes}
+            if self.flow.handoffs:
+                ignored.update(f'{values["folder"]}/{name}' for name in
+                               ("progress.md", "verification-implementer.json", "verification-validator.json",
+                                "verification-visual.json", "verification-attempts.json"))
             for mark, tree in run.get("marks", {}).items():
                 if f"{{changed_{mark}}}" in template:
-                    values[f"changed_{mark}"] = self.changed_since(path, tree, {fill(item, **values) for item in self.flow.writes})
+                    values[f"changed_{mark}"] = self.changed_since(path, tree, ignored)
             prompt = fill(template, **values) + note
             note = run.get("shared_note", "")
+            began = time.time()
+            role_name = step["role"]
+            before = self.tree(path) if self.flow.handoffs and role_name != "implementer" else None
             result = self.role(state, step["role"], prompt, step["node"], fill(step["text"], **values),
                                branch=branch, cwd=path, extra=self.flow.extra_fields.get(name, []),
                                fresh=step.get("fresh", False), avatar=step.get("avatar"), profile=step.get("profile"))
@@ -2615,6 +2666,8 @@ class Board:
             require(move, f'El {self.flow.label(step["role"]).lower()} terminó en «{result["outcome"]}», '
                           f"que el paso {name} no admite")
             values.update(details=result["details"], summary=result["summary"])
+            if self.flow.handoffs:
+                self.record_handoff(state, path, name, role_name, result, move, values, began, before)
             move = self.apply(state, path, move, result, values, run, store, branch, step["role"])
             log_name = f'{state["id"]}--{branch}' if branch else state["id"]
             record_metric(self.store / f"{log_name}.agent.jsonl", transition_at=time.time(),
@@ -2623,6 +2676,65 @@ class Board:
             if {"end", "parallel", "join"} & set(move):
                 return move, result
             name, task = move["next"], None
+
+    def record_handoff(self, state, path, step, role, result, move, values, began, before):
+        outcome, details = result["outcome"], result["details"]
+        candidate = self.tree(path)
+        findings = state.setdefault("findings", {})
+        category = {"validator": "functional", "visual": "visual"}.get(role)
+        event = {"step": step, "role": role, "outcome": outcome, "at": time.time(), "candidate": candidate,
+                 "base": self.git("merge-base", "HEAD", self.base, cwd=path), "contract": self.flow.contract}
+        try:
+            if before:
+                files = self.git("diff", "--name-only", before, candidate, cwd=path).splitlines()
+                require(self.within(files, ["{folder}/", "{index}"] if role == "planner" else ["{folder}/"], values),
+                        "El rol ha cambiado archivos fuera de sus artefactos")
+            if outcome in ("block", "blocked"):
+                fields = dict(re.findall(r"^(Impediment|Owner|Resume when):\s*(\S.*)$", details, re.M))
+                require(len(fields) == 3, "Un bloqueo requiere impedimento verificable, responsable y condición de reanudación")
+                event["blocker"] = fields
+            if category and outcome in ("revise", "polish"):
+                entries = re.findall(r"^- Finding: ([\w.-]+) \| (\S.*)$", details, re.M)
+                require(entries and len({ident for ident, _ in entries}) == len(entries), "Cada hallazgo necesita ID y evidencia")
+                event["findings"] = [f"{category}:{ident}" for ident, _ in entries]
+            if "write" in move:
+                file = path / fill(move["write"], **values)
+                file.write_text(details.strip() + "\n", encoding="utf-8")
+            check = self.cli(path, self.flow.handoffs["role"], {**values, "role": role, "outcome": outcome})
+            event["check"] = check
+            if outcome in ("implemented", "logic", "phase", "accept"):
+                evidence = path / values["folder"] / f"verification-{role}.json"
+                record = read_json(evidence, {})
+                require(record.get("at", 0) >= began, "La evidencia debe generarse de nuevo en el turno del rol")
+                event["evidence"] = record
+                attempts = read_json(evidence.with_name("verification-attempts.json"), [])
+                if role == "implementer":
+                    event["self_corrections"] = [attempt for attempt in attempts if attempt["actor"] == role
+                                                 and attempt["started"] >= began and not attempt["passed"]]
+            if category and outcome == "accept":
+                open_findings = [item for item in findings.values()
+                                 if item["category"] == category and item["state"] == "open"]
+                for finding in open_findings:
+                    require(re.search(rf"^- Verified: {re.escape(finding['id'])} \| \S", details, re.M),
+                            f"Falta comprobar el cierre del hallazgo {finding['id']}")
+                for finding in open_findings:
+                    finding.update(state="closed", verified_candidate=candidate)
+            if category and outcome in ("revise", "polish"):
+                for (ident, evidence), key in zip(entries, event["findings"]):
+                    findings[key] = {"id": ident, "category": category, "candidate": candidate,
+                                     "evidence": evidence, "state": "open"}
+                counts = state.setdefault("repair_counts", {})
+                count = counts[category] = counts.get(category, 0) + 1
+                if count > self.flow.handoffs[f"{category}_limit"]:
+                    event["escalated"] = True
+                    raise Escalated(f"Se agotaron las rondas de {category}. Hallazgos pendientes:\n{details}")
+            event["passed"] = True
+        except (WorkflowError, OSError, ValueError) as error:
+            event.update(passed=False, error=str(error))
+            raise
+        finally:
+            state.setdefault("handoffs", []).append(event)
+            self.save(state)
 
     @staticmethod
     def require_ready(result):
@@ -2668,13 +2780,14 @@ class Board:
         repair = self.flow.repair
         if repair and move.get("next") and self.flow.steps[move["next"]]["node"] == repair["node"]:
             # A validator sent the item back: keep where it failed and the brief the repair gets, for the panel.
-            run["rounds"] = run.get("rounds", 0) + 1
             with self.saving:
-                state["repair_log"] = (state.get("repair_log", []) + [{
-                    "at": time.time(), "round": run["rounds"],
+                repairs = state.setdefault("repair_log", [])
+                run["rounds"] = max(run.get("rounds", 0), repairs[-1]["round"] if repairs else 0) + 1
+                repairs.append({"at": time.time(), "round": run["rounds"],
                     "who": self.flow.label(role) if role else "", "outcome": result.get("outcome", ""),
                     "summary": result.get("summary", "").strip(), "brief": result.get("details", "").strip(),
-                    "stage": state.get("running", "")}])[-20:]
+                    "stage": state.get("running", "")})
+                self.save(state)
         if "require" in move:
             self.check(state, path, move["require"])
         if move.get("subject") and result["subject"]:
@@ -3357,30 +3470,58 @@ class Board:
 
     def advance(self, state, action, feedback, resume=False):
         path = Path(state["path"])
-        previous = self.git("rev-parse", "HEAD", cwd=path)
-        require(previous == state["head"], "El HEAD del worktree no coincide con el último candidato")
+        previous = state["head"]
+        head = self.git("rev-parse", "HEAD", cwd=path)
+        recovering = False
+        if resume and self.flow.handoffs and state.get("closing_candidate") and self.flow.closes(action):
+            values = self.flow.values(state["id"])
+            admission = self.cli(path, self.flow.handoffs["admission"], values)
+            recovering = admission.get("resume_close") == state["id"]
+            if recovering:
+                require(head == previous or self.git("rev-parse", "HEAD^", cwd=path) == previous,
+                        "El cierre interrumpido ya no corresponde al candidato aprobado")
+                self.cli(path, self.flow.close["resume"], values)
+        require(recovering or head == previous, "El HEAD del worktree no coincide con el último candidato")
         require(resume or self.git("status", "--porcelain", cwd=path) == "",
                 "El worktree tiene cambios sin registrar. Revísalos: Reintentar continuará con ellos.")
         spec = self.flow.actions.get(action, {})
+        if self.flow.handoffs and spec.get("revalidate") and not state.get("candidate"):
+            action = spec["revalidate"]
+            state.update(running=action, last=[action, feedback], start_node=self.flow.run_node(action))
+            self.save(state)
+            spec = self.flow.actions[action]
         if spec.get("update_base") and not resume and self.behind(path):
             fork = self.git("merge-base", "HEAD", self.base, cwd=path)
             own = set(self.git("diff", "--name-only", fork, "HEAD", cwd=path).splitlines())
             incoming = set(self.git("diff", "--name-only", fork, self.base, cwd=path).splitlines())
             resolved = self.update_base(state, path)
-            if spec.get("revalidate") and self.needs_revalidation(
-                    state, path, resolved, (own & incoming) - {self.flow.items["index"]}):
+            if spec.get("revalidate") and (self.flow.handoffs or self.needs_revalidation(
+                    state, path, resolved, (own & incoming) - {self.flow.items["index"]})):
                 action = spec["revalidate"]
                 start = self.flow.run_node(action)
                 state.update(running=action, last=[action, feedback], started=time.time(), start_node=start)
                 self.record(state, "start", start, f"{self.base} avanzó: se revalida antes de cerrar", action)
                 self.save(state)
         agent_head = self.git("rev-parse", "HEAD", cwd=path)
-        result = self.agent(state, action, feedback)
+        if self.flow.handoffs and self.flow.closes(action) and not recovering:
+            approval = state.get("candidate") or {}
+            require(approval.get("head") == agent_head and approval.get("base") == self.git("rev-parse", self.base)
+                    and approval.get("tree") == self.git("rev-parse", "HEAD^{tree}", cwd=path),
+                    "La aprobación requiere volver a validar el candidato y su base")
+            require(not any(item["state"] == "open" for item in state.get("findings", {}).values()),
+                    "Quedan hallazgos abiertos")
+            current = self.cli(path, self.flow.handoffs["evidence"], self.flow.values(state["id"]))
+            require(current["tree"] == approval["code_tree"] and current["evidence"] == approval["references"]
+                    and current["revision"] == approval["revision"], "Cambió la evidencia del candidato aprobado")
+            state["closing_candidate"] = approval
+            self.save(state)
+        result = ({"stage": "integration", "summary": state.get("summary", ""), "subject": state["subject"]}
+                  if recovering else self.agent(state, action, feedback))
         require(self.git("branch", "--show-current", cwd=path) == state["branch"]
                 and self.git("rev-parse", "HEAD", cwd=path) == agent_head,
                 "Executor changed the branch or committed directly")
         stage = result["stage"]
-        if stage == "integration":
+        if stage == "integration" and not recovering:
             self.apply_close(state, path)
         values = self.flow.values(state["id"])
         key = self.flow.fields["id"]
@@ -3402,6 +3543,9 @@ class Board:
                 records.update(self.check(state, path, item, files))
         close = self.flow.close
         if stage == "integration":
+            if recovering and head != previous:
+                require(not files, "El cierre registrado contiene cambios sin confirmar")
+                files = self.git("diff", "--name-only", previous, head, cwd=path).splitlines()
             require(not close.get("paths") or self.within(files, close["paths"], values),
                     "Closing changed files outside its allowed paths")
             require(self.item_status(path, state["id"]) == close["status"] and files
@@ -3409,13 +3553,20 @@ class Board:
                     "Closing did not leave the item closed")
 
         subject = state.get("subject", result["subject"]) if stage == "integration" else result["subject"]
-        if files:
+        if files and not (recovering and head != previous):
             self.git("commit", "-m", subject, cwd=path)
-        if stage == "integration":
-            for name in close.get("finish", []):
-                self.cli(path, name, values)
         head = self.git("rev-parse", "HEAD", cwd=path)
         require(head != previous, "Executor did not produce a new candidate")
+        if stage == "implementation" and self.flow.handoffs:
+            accepted = {item["role"]: item for item in state.get("handoffs", ())
+                        if item.get("passed") and item["outcome"] == "accept"}
+            require(set(("validator", "visual") if state.get("visual") else ("validator",)) <= accepted.keys(),
+                    "Faltan aceptaciones independientes de este candidato")
+            state["candidate"] = {"head": head, "tree": self.git("rev-parse", "HEAD^{tree}", cwd=path),
+                                  "base": self.git("merge-base", "HEAD", self.base, cwd=path),
+                                  "revision": records["validation"], "contract": self.flow.contract,
+                                  "evidence": accepted, "code_tree": records["candidate_tree"],
+                                  "references": records["evidence"]}
         state.pop("validation", None)
         state.update(head=head, stage=stage, subject=subject, records=records,
                      summary=result["summary"] if stage != "integration" else state.get("summary", ""))
@@ -3461,41 +3612,76 @@ class Board:
 
     def integrate(self, state):
         path = Path(state["path"])
+        if state.get("integration_applied"):
+            self.finish_integration(state, path)
+            return
         require(self.git("rev-parse", "HEAD", cwd=path) == state["head"]
                 and self.git("status", "--porcelain", cwd=path) == "",
                 "El worktree cambió después del cierre")
-        self.stop_environment(path)
-        if self.behind(path):
-            self.update_base(state, path)
+        for name in self.flow.close.get("finish", []):
+            self.cli(path, name, self.flow.values(state["id"]))
         merged_from = self.git("rev-parse", self.base)
+        closing = state.get("closing_candidate", {})
+        if self.flow.handoffs and closing.get("base") != merged_from:
+            require(closing.get("head"), "Falta el candidato del cierre interrumpido")
+            if not self.merged(state["branch"]):
+                self.git("reset", "--keep", closing["head"], cwd=path)
+                state.update(stage="implementation", head=closing["head"], last=["refresh", ""])
+                state.pop("closing_candidate", None)
+                self.save(state)
+                self.advance(state, "refresh", "", resume=False)
+                return
+        self.stop_environment(path)
+        if not self.flow.handoffs and self.behind(path):
+            self.update_base(state, path)
+            merged_from = self.git("rev-parse", self.base)
+        closed_tree = self.git("rev-parse", "HEAD^{tree}", cwd=path)
         git = self.flow.git
-        if git.get("squash", True):
+        already_integrated = self.merged(state["branch"]) if self.flow.handoffs else False
+        if git.get("squash", True) and not already_integrated:
             # One commit per item: squash the stage commits onto the updated base.
             self.git("reset", "--soft", merged_from, cwd=path)
             self.git("commit", "-m", state["subject"], cwd=path)
             state["head"] = self.git("rev-parse", "HEAD", cwd=path)
             self.save(state)
-        if git.get("integrate", True):
+        require(self.git("rev-parse", "HEAD^{tree}", cwd=path) == closed_tree,
+                "El squash cambió el árbol comprobado")
+        if git.get("integrate", True) and not already_integrated:
+            require(not self.flow.handoffs or self.git("rev-parse", self.base) == merged_from,
+                    "La rama principal avanzó antes de integrar")
             checked_out = {line.split(" ", 1)[1]: Path(worktree)
                            for worktree, line in self.worktree_branches()}
             target = checked_out.get(f"refs/heads/{self.base}")
             if target is None:
-                self.git("fetch", ".", f'refs/heads/{state["branch"]}:refs/heads/{self.base}')
+                if self.flow.handoffs:
+                    self.git("update-ref", f"refs/heads/{self.base}", state["head"], merged_from)
+                else:
+                    self.git("fetch", ".", f'refs/heads/{state["branch"]}:refs/heads/{self.base}')
             else:
                 require(self.git("status", "--porcelain", "--untracked-files=no", cwd=target) == "",
                         f"El checkout de {self.base} tiene cambios sin commit")
                 self.git("merge", "--ff-only", state["branch"], cwd=target)
-            if self.args.push:
-                self.git("push", "origin", self.base)
-        self.git("worktree", "remove", str(path))
+        if git.get("integrate", True) and self.args.push:
+            self.git("push", "origin", self.base)
+        state["integration_applied"] = {"base": merged_from, "tree": closed_tree, "head": state["head"]}
+        self.save(state)
+        self.finish_integration(state, path)
+
+    def finish_integration(self, state, path):
+        applied = state["integration_applied"]
+        integrated = self.flow.git.get("integrate", True)
+        if integrated:
+            self.git("merge-base", "--is-ancestor", applied["head"], f"refs/heads/{self.base}")
+        if path.is_dir():
+            self.git("worktree", "remove", str(path))
         self.drop_part_branches(state["branch"])
-        if git.get("integrate", True):
-            # `branch -d` checks against the main checkout's HEAD, which need not be the base: check the base itself.
-            require(self.merged(state["branch"]), f'{state["branch"]} no está integrada en {self.base}')
+        if integrated and self.git("branch", "--list", state["branch"]):
             self.git("branch", "-D", state["branch"])
         # Without integration the closed branch stays for the user to publish or merge.
-        state.update(stage="done", merged_from=merged_from, path=str(self.root))
+        state.update(stage="done", merged_from=applied["base"], path=str(self.root), integrated_tree=applied["tree"],
+                     integrated_head=applied["head"] if integrated else None, ended_at=time.time())
         state.pop("last", None)
+        state.pop("integration_applied")
         self.save(state)
 
     def merged(self, branch):
@@ -3526,6 +3712,9 @@ class Board:
     def archive(self, feature):
         state = self.load(feature)
         require(state["stage"] == "done", "Solo se puede quitar del tablero lo que ya está cerrado")
+        destination = self.store / "archived" / f"{feature}.json"
+        destination.parent.mkdir(exist_ok=True)
+        write_json(destination, state)
         self.state_path(feature).unlink()
         (self.activity / f"{feature}.json").unlink(missing_ok=True)
 
@@ -3985,13 +4174,17 @@ def default_base():
 def board_metrics(store, since=0.0):
     """Per item: calls, agent minutes, uncached input, output, failures, rounds and the versions that ran them."""
     report = []
-    for path in sorted(store.glob("*.agent.metrics.jsonl")):
-        ident = path.name[:-len(".agent.metrics.jsonl")]
-        if "--" in ident:
-            continue
-        rows = [row for row in json_lines(path.read_text(encoding="utf-8", errors="replace")) if isinstance(row, dict)]
+    states = {path.stem: read_json(path) for directory in (store / "archived", store)
+              for path in directory.glob("*.json") if path.name != "board.json"}
+    logs = {path.name[:-len(".agent.metrics.jsonl")]: path for path in store.glob("*.agent.metrics.jsonl")
+            if "--" not in path.name}
+    for ident in sorted(states.keys() | logs.keys()):
+        state = states.get(ident) or {}
+        path = logs.get(ident)
+        rows = [row for row in json_lines(path.read_text(encoding="utf-8", errors="replace")) if isinstance(row, dict)] if path else []
         calls = [row for row in rows if "usage" in row and (row.get("started") or 0) >= since]
-        if not calls:
+        started = state.get("started_at") or state.get("started") or 0
+        if not calls and (not state or started < since):
             continue
         roles, versions, known = {}, set(), {}
         current = None
@@ -4007,10 +4200,26 @@ def board_metrics(store, since=0.0):
             elif "known_error" in row and (row.get("at") or 0) >= since:
                 known[row["known_error"]] = known.get(row["known_error"], 0) + 1
         tokens = [row.get("tokens") or {} for row in calls]
-        state = read_json(store / f"{ident}.json") or {}
         rounds = [entry for entry in state.get("repair_log", []) if (entry.get("at") or 0) >= since]
+        handoffs = state.get("handoffs") or []
+        defects = [item for item in handoffs if item["outcome"] in ("revise", "polish")]
+        opens = [item for item in (state.get("findings") or {}).values() if item["state"] == "open"]
+        expected = {"planner", "implementer", "validator"} | ({"prototyper", "visual"} if state.get("visual") else set())
+        first_pass = bool(state.get("integrated_head") and expected <= {event["role"] for event in handoffs}
+                          and not opens and not defects and all(event.get("passed") for event in handoffs)
+                          and not any(action["action"] in ("revise", "answer", "retry", "diagnose")
+                                      for action in state.get("actions", ())))
         report.append({
             "id": ident, "calls": len(calls),
+            "started_at": started, "mode": state.get("mode"), "visual": state.get("visual"),
+            "policy_version": state.get("policy_version"), "contract": state.get("contract"),
+            "versions": state.get("versions"), "status": ("cancelled" if state.get("cancelled") else
+                "escalated" if state.get("escalated") else "blocked" if state.get("blocked") else
+                "exception" if state.get("error") else state.get("stage", "incomplete")),
+            "integrated_head": state.get("integrated_head"), "integrated_tree": state.get("integrated_tree"),
+            "first_pass": first_pass, "defect_returns": len(defects), "open_findings": opens,
+            "self_corrections": sum(len(event.get("self_corrections", ())) for event in handoffs),
+            "handoffs": handoffs, "actions": state.get("actions", []),
             "agent_minutes": round(sum((row.get("process_exited") or row["started"]) - row["started"]
                                        for row in calls) / 60, 1),
             "uncached_input": sum((item.get("input") or 0) - (item.get("cached") or 0) for item in tokens),
