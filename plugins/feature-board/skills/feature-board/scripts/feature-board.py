@@ -67,12 +67,11 @@ MAX_DIAGNOSES = 2
 PREFLIGHT_TIMEOUT = 900
 # Verify runs whose host failures stop the stage for the user instead of going to a repair.
 GATE_RUNS = {"gate", "gate-static"}
-# Errors whose cause and cure the board knows: it handles them without a diagnostician session.
-# kind: fresh (retry in a new session), lock (remove a stale Git lock and retry), retry (retry once),
+# Workflow stage errors whose cause and cure the board knows: it handles them without a diagnostician session.
+# Executor failures are not here: the CLI adapter (execute) classifies them from structured evidence.
+# kind: lock (remove a stale Git lock and retry), retry (retry once),
 # environment and manifest (the host or ENVIRONMENT.md needs the user: no diagnosis).
 KNOWN_ERRORS = (
-    (re.compile(r"configured to ask a human for approval|failed to record rollout items: thread \S+ not found"),
-     "fresh", "La sesión guardada pedía aprobaciones: el tablero reintenta en una sesión nueva"),
     (re.compile(r"Unable to create '[^']*index\.lock': File exists"),
      "lock", "Había un lock de Git residual: el tablero lo retiró y reintenta"),
     (re.compile(r"--preflight'?\)?'? timed out after \d+ seconds"),
@@ -86,7 +85,21 @@ KNOWN_ERRORS = (
      "environment", "Falta una herramienta o un servicio en el host: arréglalo según ENVIRONMENT.md y pulsa "
                     "Reintentar (no hace falta diagnóstico)"),
 )
-KNOWN_RETRY = {"fresh", "lock", "retry"}
+KNOWN_RETRY = {"lock", "retry"}
+# Executor failure kinds and their policy: (retryable, resume_same_session, retries inside execute).
+# quota pauses the stage until the reset and resumes the same session; approval_required and session_lost start
+# a new session once; network resumes the same session with backoff; bad_result asks the same session once more
+# with the schema error; timeout and crash end the stage in a recoverable error.
+FAILURES = {"quota": (True, True, 0), "approval_required": (True, False, 1), "network": (True, True, 3),
+            "session_lost": (True, False, 1), "timeout": (True, False, 0), "bad_result": (True, True, 1),
+            "crash": (True, False, 0)}
+NETWORK_BACKOFF = float(os.environ.get("FEATURE_BOARD_NETWORK_BACKOFF", "5"))
+# stderr lines that executors print as warnings: diagnostic noise, never the reason of a failure.
+STDERR_NOISE = re.compile(r"^.*(?:configured to ask a human for approval|codex exec` runs non-interactively).*$\n?",
+                          re.IGNORECASE | re.MULTILINE)
+SESSION_LOST = re.compile(r"thread \S+ not found|no conversation found|session not found", re.IGNORECASE)
+NETWORK_ERROR = re.compile(r"stream disconnected|connection (?:reset|refused|closed|error)|websocket|network|"
+                           r"error sending request|reconnecting|ECONNRESET|ETIMEDOUT|EAI_AGAIN", re.IGNORECASE)
 # A Git lock older than this belongs to no running Git command.
 STALE_LOCK = 10 * 60
 # Stage transcripts kept per item besides the current one.
@@ -405,11 +418,83 @@ def stream(args, cwd, timeout, log, stdin=None, env=None, recover=None):
                   tools=sum(event.get("type") == "item.completed" and
                             event.get("item", {}).get("type") in {"command_execution", "mcp_tool_call", "web_search"}
                             for event in parsed))
-    if timed_out and not recovered:
-        raise ExecutorError(f"{args[0]}: la etapa superó {timeout} s sin un resultado válido")
-    require(recovered or process.returncode == 0,
-            f"{args[0]} {args[1]}: {error or stream_error(parsed) or f'terminó con el código {process.returncode}'}")
-    return events
+    return StreamRun(events, exit=process.returncode, timed_out=timed_out, recovered=recovered, stderr=error)
+
+
+class StreamRun(str):
+    """An executor's event stream, with how its process ended: the raw evidence the CLI adapter classifies."""
+
+    def __new__(cls, events, exit=0, timed_out=False, recovered=False, stderr=""):
+        value = super().__new__(cls, events)
+        value.exit, value.timed_out, value.recovered, value.stderr = exit, timed_out, recovered, stderr
+        return value
+
+
+class SessionPrompt(str):
+    """A prompt for a resumed session that also carries, as fresh, the prompt for a new one."""
+
+    def __new__(cls, text, fresh):
+        value = super().__new__(cls, text)
+        value.fresh = fresh
+        return value
+
+
+class AgentFailure(WorkflowError):
+    """An agent session that ended without a valid result; run is its AgentRun."""
+
+    def __init__(self, run):
+        super().__init__(run["failure"]["message"])
+        self.run = run
+        self.kind = run["failure"]["kind"]
+
+
+def agent_failure(kind, executor, message):
+    retryable, same, _ = FAILURES[kind]
+    return {"kind": kind, "retryable": retryable, "resume_same_session": same, "message": f"{executor}: {message}"}
+
+
+def stderr_text(stderr):
+    """stderr without the executor's known warnings: diagnostic text only."""
+    return STDERR_NOISE.sub("", stderr or "").strip()
+
+
+def classify_failure(executor, events, output, timeout, invalid=None):
+    """The failure of a session without a valid result, from its structured events first, then its exit code.
+
+    stderr never decides the kind: it only completes the message of a crash. invalid: why a result that arrived
+    does not meet the schema."""
+    message = stream_error(events)
+    completed = any(event.get("type") in {"turn.completed", "result"} and not event.get("is_error") for event in events)
+    limited = any(event.get("type") == "rate_limit_event"
+                  and (event.get("rate_limit_info") or {}).get("status") == "rejected" for event in events)
+    if limited or (message and LIMIT_ERROR.search(message)):
+        return agent_failure("quota", executor, message or "Cuota agotada")
+    if message and SESSION_LOST.search(message):
+        return agent_failure("session_lost", executor, message)
+    approval = next((event for event in events if "approval" in str(event.get("type", "")).casefold()
+                     or "approval" in str((event.get("item") or {}).get("type", "")).casefold()), None)
+    if approval is not None:
+        return agent_failure("approval_required", executor,
+                             message or "La sesión pidió una aprobación que nadie puede dar")
+    if message and NETWORK_ERROR.search(message) and not completed:
+        return agent_failure("network", executor, message)
+    if getattr(output, "timed_out", False):
+        return agent_failure("timeout", executor, f"la etapa superó {timeout} s sin un resultado válido")
+    if invalid:
+        return agent_failure("bad_result", executor, invalid)
+    code = getattr(output, "exit", 0)
+    if message or code:
+        detail = message or stderr_text(getattr(output, "stderr", "")) or f"terminó con el código {code}"
+        return agent_failure("crash", executor, detail)
+    return agent_failure("bad_result", executor, "la sesión terminó sin un resultado")
+
+
+def result_problem(value, fields):
+    """Why value is not a result with fields, or None when it is one."""
+    if not isinstance(value, dict):
+        return "el resultado no es un objeto JSON"
+    missing = [field for field in fields if field not in value and field not in OPTIONAL_FIELDS]
+    return f'al resultado le faltan los campos {", ".join(missing)}' if missing else None
 
 
 def stream_tokens(events):
@@ -714,6 +799,45 @@ def execute(executor, prompt, schema, path, timeout, log, title="Feature board",
             protect=None, model=None, access=None, deny_read=(), max_read_lines=0, autonomy=None):
     """Run one agent session, new or resumed, and return its result object and session ID.
 
+    The CLI adapter: each attempt returns an AgentRun, and the failures whose policy the adapter owns are retried
+    here (FAILURES): a new session once after a real approval request or a lost session, the same session up to
+    three times with backoff after a network error, and once with the schema error after a bad result. Any other
+    failure, or one past its retries, raises AgentFailure with the run. prompt: a string; a SessionPrompt
+    also carries the prompt for a new session, used when the adapter restarts a resumed one."""
+    used = {}
+    text = prompt
+    while True:
+        run = attempt(executor, text, schema, path, timeout, log, title, resume, fields, protect, model,
+                      access, deny_read, max_read_lines, autonomy)
+        failure = run["failure"]
+        if failure is None:
+            return run["result"], run["session"]
+        kind = failure["kind"]
+        record_metric(log, failure=kind, failure_message=failure["message"][:500], at=time.time())
+        retries = FAILURES[kind][2]
+        if used.get(kind, 0) >= retries or (failure["resume_same_session"] and not run["session"]):
+            raise AgentFailure(run)
+        used[kind] = used.get(kind, 0) + 1
+        if kind == "network":
+            time.sleep(NETWORK_BACKOFF * 2 ** (used[kind] - 1))
+        if failure["resume_same_session"]:
+            resume = run["session"]
+        else:
+            resume = None
+            text = getattr(text, "fresh", text)
+        if kind == "bad_result":
+            text = (f"The board rejected your result: {failure['message']}. Do not redo the work. Return only the "
+                    f"result object with the string fields {', '.join(fields)}.")
+
+
+def attempt(executor, prompt, schema, path, timeout, log, title="Feature board", resume=None, fields=RESULT_FIELDS,
+            protect=None, model=None, access=None, deny_read=(), max_read_lines=0, autonomy=None):
+    """One executor run as an AgentRun {session, result, exit, failure}.
+
+    Evidence order: a valid result in the structured channel (--output-last-message, structured_output) wins even
+    when the exit code is not zero or the result came late (recorded as exit_anomaly); then the stream's error
+    events; then the exit code; stderr is only diagnostic text.
+
     Sessions get the same access as the board's own process: no sandbox and no approval prompts, so they can run
     Docker, reach the network and install tools such as browsers. protect: the main checkout; Claude and OpenCode get
     permission rules that deny it, and every role is told to work only in its worktree. access: the operator's
@@ -730,6 +854,9 @@ def execute(executor, prompt, schema, path, timeout, log, title="Feature board",
             answer = Path(temporary) / "answer.json"
             schema_file.write_text(json.dumps(schema), encoding="utf-8")
             output_args = ["--json", "--output-schema", str(schema_file), "--output-last-message", str(answer)]
+            # A resumed thread keeps the approval reviewer it was saved with: override it, or codex exec rejects the
+            # turn. A new one gets it too, so a session restarted after an approval request never asks again.
+            output_args += ["-c", 'approval_policy="never"']
             # The step's model profile: a model and a reasoning effort, as config overrides valid when resuming too.
             if model:
                 output_args += ["-c", f'model="{model["model"]}"']
@@ -742,9 +869,7 @@ def execute(executor, prompt, schema, path, timeout, log, title="Feature board",
                                 f"command={json.dumps(handler['command'])}, timeout={handler['timeout']}}}]}}]"]
                 output_args += ["-c", "tools.view_image=false"] if deny_read else []
             sandbox = limits or ["-c", 'sandbox_mode="danger-full-access"']
-            # A resumed thread keeps the approval reviewer it was saved with: override it, or codex exec rejects the turn.
-            never = ["-c", 'approval_policy="never"']
-            args = ["resume", *output_args, *never, *sandbox, resume, "-"] if resume else [*output_args, *sandbox, "-"]
+            args = ["resume", *output_args, *sandbox, resume, "-"] if resume else [*output_args, *sandbox, "-"]
             def recover():
                 try:
                     result = json.loads(answer.read_text(encoding="utf-8"))
@@ -757,11 +882,18 @@ def execute(executor, prompt, schema, path, timeout, log, title="Feature board",
                             path, timeout, log, stdin=prompt,
                             env=role_environment(guard_environment(limited_env or codex_environment(), guard, log), autonomy),
                             recover=recover)
+            events = list(json_lines(output))
+            session = next((event["thread_id"] for event in events
+                            if event.get("type") == "thread.started" and event.get("thread_id")), resume)
+            value, invalid = None, None
             if answer.is_file():
                 record_metric(log, answer_written_at=answer.stat().st_mtime)
-            session = next((event["thread_id"] for event in json_lines(output)
-                            if event.get("type") == "thread.started" and event.get("thread_id")), resume)
-            return json.loads(answer.read_text(encoding="utf-8")), session
+                try:
+                    value = json.loads(answer.read_text(encoding="utf-8"))
+                    invalid = result_problem(value, fields)
+                except (OSError, ValueError):
+                    invalid = "el resultado no es JSON válido"
+            return agent_run(executor, session, None if invalid else value, events, output, timeout, log, invalid)
     prompt += "\nEnd your reply with only the result as a JSON object with the string fields " \
               + ", ".join(fields) + ". " + STRING_RULE
     if executor == "claude":
@@ -778,12 +910,20 @@ def execute(executor, prompt, schema, path, timeout, log, title="Feature board",
                          "--output-format", "stream-json", "--verbose",
                          "--json-schema", json.dumps(schema), "--resume" if resume else "--session-id", session],
                         path, timeout, log, stdin=prompt, env=role_environment(guard_environment(None, guard, log), autonomy))
-        result = [event for event in json_lines(output) if event.get("type") == "result"]
-        require(result, "claude -p: no result")
-        require(not result[-1].get("is_error"), f'claude -p: {result[-1].get("result", "")}')
-        structured = result[-1].get("structured_output")
-        value = structured if isinstance(structured, dict) else parse_result(result[-1].get("result", ""), fields)
-        return value, result[-1].get("session_id") or session
+        events = list(json_lines(output))
+        result = [event for event in events if event.get("type") == "result"]
+        value, invalid = None, None
+        if result and not result[-1].get("is_error"):
+            structured = result[-1].get("structured_output")
+            if isinstance(structured, dict):
+                value, invalid = structured, result_problem(structured, fields)
+            else:
+                try:
+                    value = parse_result(result[-1].get("result", ""), fields)
+                except WorkflowError:
+                    invalid = "la respuesta no termina con el objeto JSON del resultado"
+        session = (result[-1].get("session_id") if result else None) or session
+        return agent_run(executor, session, None if invalid else value, events, output, timeout, log, invalid)
     # A standalone server, because the shared background service ignores this process's configuration.
     output = stream(["opencode", "run", "--standalone", "--auto", "--format", "json", "--title", title,
                      *(["--session", resume] if resume else []), prompt], path, timeout, log,
@@ -793,7 +933,27 @@ def execute(executor, prompt, schema, path, timeout, log, title="Feature board",
     texts = [event["part"].get("text", "") for event in events
              if event.get("type") == "text" and isinstance(event.get("part"), dict)]
     session = next((event["sessionID"] for event in events if event.get("sessionID")), resume)
-    return parse_result("\n".join(texts) or output, fields), session
+    value, invalid = None, None
+    if texts:
+        try:
+            value = parse_result("\n".join(texts), fields)
+        except WorkflowError:
+            invalid = "la respuesta no termina con el objeto JSON del resultado"
+    return agent_run(executor, session, value, events, output, timeout, log, invalid)
+
+
+def agent_run(executor, session, value, events, output, timeout, log, invalid=None):
+    """The AgentRun of one attempt: a valid result wins over the exit code; otherwise the classified failure."""
+    exit_code = getattr(output, "exit", 0)
+    if value is not None:
+        if exit_code or getattr(output, "timed_out", False):
+            record_metric(log, exit_anomaly={"exit": exit_code, "late": bool(getattr(output, "timed_out", False))})
+        return {"session": session, "result": value, "exit": exit_code, "failure": None}
+    failure = classify_failure(executor, events, output, timeout, invalid)
+    noise = STDERR_NOISE.findall(getattr(output, "stderr", "") or "")
+    if noise:
+        record_metric(log, stderr_noise=[line.strip()[:200] for line in noise])
+    return {"session": session, "result": None, "exit": exit_code, "failure": failure}
 
 
 def review_summary(sections, *parts):
@@ -2766,8 +2926,6 @@ class Board:
         if kind == "lock" and not remove_stale_lock(state["error"], Path(state["path"])):
             self.save(state)
             return False
-        if kind == "fresh":
-            state["fresh_once"] = True
         self.save(state)
         self.act(feature, "retry", auto=True, note=note)
         return True
@@ -2974,7 +3132,7 @@ class Board:
             state["halt_node"] = self.live_node(state)[0]
         except (WorkflowError, OSError, subprocess.SubprocessError, ValueError) as error:
             pause = (None if self.closing == "now" else MANUAL_PAUSE.copy() if feature in self.pausing
-                     else self.quota_pause(feature, str(error)))
+                     else self.quota_pause(feature, error))
             cause = str(error)
             outcome = "cancelled" if pause or self.closing == "now" else "failed"
             if pause:
@@ -2983,7 +3141,7 @@ class Board:
                     self.schedule_resume(feature, pause["until"])
             else:
                 state["error"] = str(error)
-                if isinstance(error, ExecutorError):
+                if isinstance(error, ExecutorError) or getattr(error, "kind", None) == "timeout":
                     state["needs_user"] = True
                 state["conflict"] = isinstance(error, Conflict)
                 if self.closing == "now":
@@ -3609,10 +3767,15 @@ class Board:
         fields = ROLE_FIELDS + tuple(extra)
         with self.saving:
             sessions = state.setdefault("sessions", {})
-        fresh = fresh or bool(state.pop("fresh_once", False))
+        # A session that failed with a policy of resuming it (quota, network) continues, even in a fresh role.
+        pending = (state.get("resume_once") or {}).get(session_key)
+        if pending:
+            with self.saving:
+                state["resume_once"].pop(session_key, None)
+                self.save(state)
         previous = sessions.get(session_key) if not (spec.get("fresh") or fresh) else None
-        resume = previous["id"] if previous and previous.get("uses", 0) < REUSE_LIMIT and \
-            time.time() - previous.get("at", 0) < REUSE_IDLE else None
+        resume = pending or (previous["id"] if previous and previous.get("uses", 0) < REUSE_LIMIT and
+                             time.time() - previous.get("at", 0) < REUSE_IDLE else None)
         # A resumed session keeps the model it started with: changing it would resend the whole context uncached.
         profile = (previous.get("profile") if resume and "profile" in previous else None) or profile or spec.get("profile")
         model = self.flow.model(profile, self.args.executor)
@@ -3629,12 +3792,22 @@ class Board:
         schema = {"type": "object", "additionalProperties": False,
                   "properties": {field: {"type": "string"} for field in fields}, "required": list(fields)}
         log = self.store / f"{name}.agent.jsonl"
-        result, session = self.agent_session(state, log, lambda: execute(
-            self.args.executor, role_prompt(state, role, task, bool(resume), self.flow, path,
-                                            state["parallel"]["branches"][branch]["branch"] if branch else None),
-            schema, path, self.args.timeout, log, f"Feature board · {name} · {role}", resume=resume, fields=fields,
-            protect=self.root, model=model, deny_read=tuple(spec.get("deny_read", ())),
-            max_read_lines=spec.get("max_read_lines", 0), autonomy=self.autonomy_environment(state)))
+        ref = state["parallel"]["branches"][branch]["branch"] if branch else None
+        try:
+            result, session = self.agent_session(state, log, lambda: execute(
+                self.args.executor,
+                SessionPrompt(role_prompt(state, role, task, True, self.flow, path, ref),
+                              role_prompt(state, role, task, False, self.flow, path, ref))
+                if resume else role_prompt(state, role, task, False, self.flow, path, ref),
+                schema, path, self.args.timeout, log, f"Feature board · {name} · {role}", resume=resume, fields=fields,
+                protect=self.root, model=model, deny_read=tuple(spec.get("deny_read", ())),
+                max_read_lines=spec.get("max_read_lines", 0), autonomy=self.autonomy_environment(state)))
+        except AgentFailure as failure:
+            if failure.run["failure"]["resume_same_session"] and failure.run["session"]:
+                with self.saving:
+                    state.setdefault("resume_once", {})[session_key] = failure.run["session"]
+                    self.save(state)
+            raise
         if self.closing == "now" or state["id"] in self.stopping or self.pausing.get(state["id"]) == "now":
             raise ExecutorError("La sesión se detuvo antes de aplicar su resultado")
         record_metric(log, result_at=time.time(), role=role, node=node, session=session, resumed=bool(resume),
@@ -3746,7 +3919,9 @@ class Board:
     def quota_pause(self, feature, error):
         """The pause for a stage the user stopped for the quota or that failed because it ran out, else None."""
         stopped = feature in self.stopping
-        if not stopped and not LIMIT_ERROR.search(error):
+        kind = getattr(error, "kind", None)
+        # An executor failure counts by its kind; another error (a workflow command) by its text.
+        if not stopped and kind != "quota" and (kind is not None or not LIMIT_ERROR.search(str(error))):
             return None
         self.read_quota()
         until, reason = self.over_quota() or (time.time() + PAUSE_FALLBACK, "Cuota agotada")

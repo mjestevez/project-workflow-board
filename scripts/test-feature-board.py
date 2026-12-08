@@ -544,8 +544,11 @@ class BoardTest(BoardCase):
         self.board.closing = None
 
         def stuck_agent(state, action, feedback):
-            board_module.stream([sys.executable, "-c", "import time; time.sleep(30)"], Path(state["path"]), 60,
-                                self.board.store / "other.agent.jsonl")
+            output = board_module.stream([sys.executable, "-c", "import time; time.sleep(30)"], Path(state["path"]),
+                                         60, self.board.store / "other.agent.jsonl")
+            # The stream only reports how the process ended; the adapter turns it into a failure.
+            raise board_module.AgentFailure({"session": None, "result": None, "exit": output.exit, "failure":
+                                             board_module.classify_failure("codex", [], output, 60)})
 
         self.board.agent = stuck_agent
         self.board.update_settings({"limit": 2})
@@ -717,10 +720,12 @@ class BoardTest(BoardCase):
         log = self.board.store / "failed.agent.jsonl"
         script = ("import json; print(json.dumps({'type': 'result', 'is_error': True, "
                   "'result': 'Failed to authenticate: OAuth session expired'})); raise SystemExit(1)")
-        with self.assertRaisesRegex(board_module.WorkflowError, "Failed to authenticate: OAuth session expired"):
-            board_module.stream([sys.executable, "-c", script], self.board.root, 30, log)
-        with self.assertRaisesRegex(board_module.WorkflowError, "terminó con el código 3"):
-            board_module.stream([sys.executable, "-c", "raise SystemExit(3)"], self.board.root, 30, log)
+        output = board_module.stream([sys.executable, "-c", script], self.board.root, 30, log)
+        failure = board_module.classify_failure("claude", list(board_module.json_lines(output)), output, 30)
+        self.assertEqual((output.exit, failure["kind"]), (1, "crash"))
+        self.assertEqual(failure["message"], "claude: Failed to authenticate: OAuth session expired")
+        output = board_module.stream([sys.executable, "-c", "raise SystemExit(3)"], self.board.root, 30, log)
+        self.assertIn("terminó con el código 3", board_module.classify_failure("codex", [], output, 30)["message"])
         self.assertEqual(board_module.stream_error([{"type": "turn.failed", "error": {"message": "stream error"}}]),
                          "stream error")
         self.assertEqual(board_module.stream_error([{"type": "error", "message": "Reconnecting"}]), "Reconnecting")
@@ -735,9 +740,9 @@ class BoardTest(BoardCase):
                   "pathlib.Path(sys.argv[1]).write_text(json.dumps({'outcome': 'implemented'})); "
                   "time.sleep(30)")
         args = [sys.executable, "-c", script, str(answer)]
-        board_module.stream(args, self.root, 1, log, stdin="prompt", recover=lambda: answer.is_file())
-        with self.assertRaisesRegex(board_module.ExecutorError, "sin un resultado válido"):
-            board_module.stream(args, self.root, 1, log, recover=lambda: False)
+        self.assertTrue(board_module.stream(args, self.root, 1, log, stdin="prompt", recover=lambda: answer.is_file()).recovered)
+        output = board_module.stream(args, self.root, 1, log, recover=lambda: False)
+        self.assertIn("sin un resultado válido", board_module.classify_failure("codex", [], output, 1)["message"])
         records = list(board_module.json_lines(log.with_suffix(".metrics.jsonl").read_text()))
         self.assertEqual([(item["timed_out"], item["recovered"]) for item in records],
                          [(True, True), (True, False)])
@@ -989,8 +994,11 @@ class BoardTest(BoardCase):
 
     def test_the_user_pauses_a_stage_now_and_resumes_it(self):
         def stuck_agent(state, action, feedback):
-            board_module.stream([sys.executable, "-c", "import time; time.sleep(30)"], Path(state["path"]), 60,
-                                self.board.store / "example.agent.jsonl")
+            output = board_module.stream([sys.executable, "-c", "import time; time.sleep(30)"], Path(state["path"]),
+                                         60, self.board.store / "example.agent.jsonl")
+            # The stream only reports how the process ended; the adapter turns it into a failure.
+            raise board_module.AgentFailure({"session": None, "result": None, "exit": output.exit, "failure":
+                                             board_module.classify_failure("codex", [], output, 60)})
 
         self.board.agent = stuck_agent
         self.board.act("example", "start")
@@ -2590,7 +2598,8 @@ class KnownErrorTest(unittest.TestCase):
         known = board_module.known_error
         approval = ("codex --ask-for-approval: WARNING: This thread is configured to ask a human for approval. "
                     "`codex exec` runs non-interactively")
-        self.assertEqual(known(approval)[0], "fresh")
+        # Executor warnings and failures belong to the CLI adapter, not to the stage's known errors.
+        self.assertIsNone(known(approval))
         self.assertEqual(known("git add: fatal: Unable to create '/w/.git/worktrees/x/index.lock': File exists.")[0],
                          "lock")
         self.assertEqual(known("Command '('/usr/bin/python3', 'workflow.py', 'gate', 'x', '--preflight')' timed out "
@@ -2780,6 +2789,191 @@ class ReadGuardTest(unittest.TestCase):
         self.assertEqual(self.guard("Read", {"file_path": "big.swift"})[0], 0)
         result = subprocess.run([sys.executable, str(GUARD)], input="not json", capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0)
+
+
+# Fake executors: each reproduces the traces of a real CLI (Bebuna transcripts) for the scenario in FAKE_SCENARIO.
+# A scenario is a list of runs separated by "|": run N of the session uses its N-th entry (the last one repeats).
+FAKE_EXECUTOR = r"""
+import json, os, sys, time
+from pathlib import Path
+name = Path(sys.argv[0]).name.replace("fake-", "")
+state = Path(os.environ["FAKE_STATE"])
+calls = state / "calls.jsonl"
+count = len(calls.read_text().splitlines()) if calls.exists() else 0
+with calls.open("a") as out:
+    out.write(json.dumps(sys.argv[1:]) + "\n")
+runs = os.environ["FAKE_SCENARIO"].split("|")
+case = runs[min(count, len(runs) - 1)]
+result = {"outcome": "done", "summary": "ok", "subject": "", "details": ""}
+if case == "bad":
+    result = {"outcome": "done"}
+args = sys.argv[1:]
+resumed = "resume" in args or "--resume" in args or "--session" in args
+session = {"codex": "thread-1", "claude": "claude-1", "opencode": "ses_1"}[name]
+if resumed:
+    session = args[args.index("-") - 1] if name == "codex" else args[args.index("--resume" if name == "claude" else "--session") + 1]
+elif count:
+    session += f"-{count}"
+def emit(event):
+    print(json.dumps(event), flush=True)
+def answer():
+    if name == "codex":
+        Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(result))
+        emit({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}})
+    elif name == "claude":
+        emit({"type": "result", "is_error": False, "structured_output": result, "session_id": session})
+    else:
+        emit({"type": "text", "sessionID": session, "part": {"text": json.dumps(result)}})
+def fail(message):
+    if name == "codex":
+        emit({"type": "turn.failed", "error": {"message": message}})
+    elif name == "claude":
+        emit({"type": "result", "is_error": True, "result": message, "session_id": session})
+    else:
+        emit({"type": "session.error", "sessionID": session, "error": {"name": "APIError", "data": {"message": message}}})
+sys.stdin.read() if not sys.stdin.isatty() else None
+if name == "codex":
+    emit({"type": "thread.started", "thread_id": session})
+    print("WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively",
+          file=sys.stderr, flush=True)
+if case in ("ok", "bad"):
+    answer()
+elif case == "exit1":
+    answer()
+    sys.exit(1)
+elif case == "late":
+    answer()
+    time.sleep(60)
+elif case == "quota":
+    emit({"type": "error", "message": "You've hit your usage limit. Upgrade to Pro or try again at 17:32."})
+    fail("You've hit your usage limit. Upgrade to Pro or try again at 17:32.")
+    sys.exit(1)
+elif case == "network":
+    emit({"type": "error", "message": "Reconnecting... 1/5"})
+    fail("stream disconnected before completion: error sending request for url")
+    sys.exit(1)
+elif case == "lost":
+    fail(f"failed to record rollout items: thread {session} not found")
+    sys.exit(1)
+elif case == "approval":
+    emit({"type": "item.started", "item": {"id": "a1", "type": "exec_approval_request", "command": "rm -rf build"}})
+    fail("the turn needs an approval")
+    sys.exit(1)
+elif case == "crash":
+    print("panic: something broke", file=sys.stderr)
+    sys.exit(101)
+"""
+
+
+class CliAdapterTest(unittest.TestCase):
+    """The CLI adapter against fake executors that replay real traces (proposal phase 3, scenario E9)."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        for name in ("codex", "claude", "opencode"):
+            fake = bin_dir / f"fake-{name}"
+            fake.write_text(f"#!{sys.executable}\n" + FAKE_EXECUTOR, encoding="utf-8")
+            fake.chmod(0o755)
+            (bin_dir / name).symlink_to(fake)
+        self.log = self.root / "store" / "x.agent.jsonl"
+        environment = patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                                              "FAKE_STATE": str(self.root)})
+        environment.start()
+        self.addCleanup(environment.stop)
+        backoff = patch.object(board_module, "NETWORK_BACKOFF", 0)
+        backoff.start()
+        self.addCleanup(backoff.stop)
+        self.fields = ("outcome", "summary", "subject", "details")
+
+    def run_fake(self, executor, scenario, resume=None, timeout=60):
+        os.environ["FAKE_SCENARIO"] = scenario
+        (self.root / "calls.jsonl").unlink(missing_ok=True)
+        return board_module.execute(executor, "Go.", {}, self.root, timeout, self.log, resume=resume, fields=self.fields)
+
+    def calls(self):
+        return [json.loads(line) for line in (self.root / "calls.jsonl").read_text().splitlines()]
+
+    def metrics(self):
+        return list(board_module.json_lines(self.log.with_suffix(".metrics.jsonl").read_text()))
+
+    def failure(self, executor, scenario, resume=None):
+        with self.assertRaises(board_module.AgentFailure) as raised:
+            self.run_fake(executor, scenario, resume)
+        return raised.exception
+
+    def test_quota_after_an_approval_warning_pauses_in_the_same_session(self):
+        for executor in ("codex", "claude", "opencode"):
+            failure = self.failure(executor, "quota", resume="saved-1")
+            self.assertEqual(failure.kind, "quota", executor)
+            self.assertTrue(failure.run["failure"]["resume_same_session"])
+            self.assertEqual(failure.run["session"], "saved-1")
+            self.assertEqual(len(self.calls()), 1)
+            self.assertTrue(str(failure).startswith(f"{executor}: You've hit your usage limit"), str(failure))
+        self.assertTrue(any("stderr_noise" in row for row in self.metrics()))
+
+    def test_a_valid_result_wins_over_exit_1(self):
+        for executor in ("codex", "claude", "opencode"):
+            result, _ = self.run_fake(executor, "exit1")
+            self.assertEqual(result["outcome"], "done", executor)
+        self.assertEqual(sum("exit_anomaly" in row for row in self.metrics()), 3)
+
+    def test_a_late_result_is_accepted(self):
+        result, session = self.run_fake("codex", "late", timeout=2)
+        self.assertEqual((result["outcome"], session), ("done", "thread-1"))
+        self.assertTrue(any((row.get("exit_anomaly") or {}).get("late") for row in self.metrics()))
+
+    def test_network_errors_resume_the_same_session_up_to_three_times(self):
+        for executor in ("codex", "claude", "opencode"):
+            result, session = self.run_fake(executor, "network|network|ok", resume="s-7")
+            self.assertEqual((result["outcome"], session), ("done", "s-7"), executor)
+            self.assertTrue(all("s-7" in call for call in self.calls()))
+        self.assertEqual(self.failure("codex", "network", resume="s-7").kind, "network")
+        self.assertEqual(len(self.calls()), 4)
+
+    def test_a_lost_session_restarts_in_a_new_one(self):
+        for executor in ("codex", "claude", "opencode"):
+            result, session = self.run_fake(executor, "lost|ok", resume="gone")
+            self.assertEqual(result["outcome"], "done", executor)
+            self.assertNotEqual(session, "gone")
+            self.assertNotIn("gone", self.calls()[1])
+
+    def test_an_approval_request_restarts_once_without_approvals(self):
+        result, session = self.run_fake("codex", "approval|ok", resume="t-1")
+        self.assertEqual(result["outcome"], "done")
+        retry = self.calls()[1]
+        self.assertNotIn("resume", retry)
+        self.assertIn('approval_policy="never"', retry)
+        self.assertEqual(self.failure("codex", "approval").kind, "approval_required")
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_the_stderr_approval_warning_alone_is_noise(self):
+        self.assertEqual(self.failure("codex", "crash").kind, "crash")
+        failure = self.failure("codex", "crash")
+        self.assertNotIn("approval", str(failure))
+        self.assertIn("panic: something broke", str(failure))
+
+    def test_a_result_off_the_schema_is_asked_again_in_the_same_session(self):
+        for executor in ("codex", "claude"):
+            result, session = self.run_fake(executor, "bad|ok")
+            self.assertEqual(result["outcome"], "done", executor)
+            first, retry = self.calls()
+            self.assertIn(session, retry)
+        self.assertEqual(self.failure("claude", "bad").kind, "bad_result")
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_a_board_stage_that_runs_out_of_quota_keeps_its_session(self):
+        failure = board_module.AgentFailure({"session": "t-9", "result": None, "exit": 1, "failure":
+                                             board_module.agent_failure("quota", "codex", "You've hit your usage limit")})
+        board = SimpleNamespace(stopping=set(), read_quota=lambda: None, over_quota=lambda: None)
+        pause = board_module.Board.quota_pause(board, "x", failure)
+        self.assertEqual(pause["reason"], "Cuota agotada")
+        network = board_module.AgentFailure({"session": "t-9", "result": None, "exit": 1, "failure":
+                                             board_module.agent_failure("network", "codex", "rate limit websocket")})
+        self.assertIsNone(board_module.Board.quota_pause(board, "x", network))
 
 
 if __name__ == "__main__":
