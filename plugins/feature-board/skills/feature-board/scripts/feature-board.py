@@ -203,7 +203,10 @@ BOT_RULES = (
     "yourself: leave the item ready and retry it through the board. Never change the board's or the workflow "
     "skills' installation (their scripts, skills and manifests), even with root access: they are deployed from "
     "their repositories and a local edit is lost or breaks the next deployment. When the fix belongs there, "
-    "describe the change in your reply instead.")
+    "describe the change in your reply instead. Never edit the board's state files (<id>.json, its journal) and never "
+    "restart the board's service: the board's recovery API covers stuck items. When the cause is outside your reach "
+    "(a credential, a service, a tool outside Debian), do not retry in a loop: report a blocker with impediment, "
+    "owner and resume_when, the exact command or condition included.")
 BOT_ACCESS = {
     "read": "Your access this turn is read-only: look, but change nothing.",
     "board": "Your access this turn covers the project, its worktrees, its Git data and the board's state, with "
@@ -1750,7 +1753,7 @@ def verification_attempts(folder):
         if item.get("event") == "finished":
             row["outcome"] = item.get("outcome") if item.get("outcome") in ATTEMPT_OUTCOMES else "interrupted"
             row["error"] = item.get("error")
-    return list(rows.values())
+    return [{"attempt": ident, **row} for ident, row in rows.items()]
 
 
 def write_json(path, value):
@@ -1886,8 +1889,8 @@ class StateStore:
                         handle.seek(0)
                         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
-    def replay(self, ident):
-        """The state the journal ends in; lines cut short by a crash are skipped."""
+    def replay(self, ident, upto=None):
+        """The state the journal ends in (or was in at rev upto); lines cut short by a crash are skipped."""
         state = None
         try:
             lines = self.journal(ident).read_text(encoding="utf-8").splitlines()
@@ -1900,6 +1903,8 @@ class StateStore:
                 continue
             if not isinstance(event, dict):
                 continue
+            if upto is not None and isinstance(event.get("rev"), int) and event["rev"] > upto:
+                break
             if event.get("replace") or state is None:
                 state = dict(event.get("set") or {})
             else:
@@ -2216,7 +2221,7 @@ class Board:
                     print(f"{feature}: no se pudo reconciliar: {error}", file=sys.stderr, flush=True)
         return [state for state in released if state]
 
-    def release(self, feature, outcome, cause, reason=None, paused=False):
+    def release(self, feature, outcome, cause, reason=None, paused=False, expect_rev=None):
         """End the item's running stage in its state, whatever happened to the thread that ran it."""
         def change(state):
             if not state or not state.get("running"):
@@ -2243,7 +2248,178 @@ class Board:
             state.pop("lease", None)
             state["updated"] = time.time()
             return state
-        return self.ledger.transition(feature, change, {"type": "run.released", "outcome": outcome, "reason": reason})
+        return self.ledger.transition(feature, change, {"type": "run.released", "outcome": outcome, "reason": reason},
+                                      expect_rev=expect_rev)
+
+    # Recovery: the operator's compare-and-swap operations on an item (GET recovery, POST recover/release/rollback)
+
+    def liveness(self, feature, state):
+        """live: a stage of this board or a live lease of another process runs it; stale: running without either;
+        none: not running."""
+        if not state.get("running"):
+            return "none"
+        job = self.jobs.get(feature)
+        if job is not None and not job.done():
+            return "live"
+        lease = state.get("lease")
+        return "live" if lease_alive(lease) and lease.get("pid") != os.getpid() else "stale"
+
+    @staticmethod
+    def phase(state):
+        for key in ("running", "paused", "escalated", "blocked", "error"):
+            if state.get(key):
+                return key
+        return "idle"
+
+    def candidate(self, state):
+        """The worktree's HEAD, the candidate the next role works on; the recorded head when it is gone."""
+        try:
+            return self.git("rev-parse", "HEAD", cwd=Path(state["path"]))
+        except (WorkflowError, OSError, KeyError):
+            return state.get("head")
+
+    def attempts_folder(self, state):
+        return Path(state["path"]) / self.flow.values(state["id"])["folder"]
+
+    def quarantine_folder(self, feature):
+        return self.store / "quarantine" / feature
+
+    def recovery(self, feature):
+        state = self.ledger.read(feature)
+        require(state is not None, f"{feature} is not on the board")
+        checkpoint = state.get("checkpoint") or {}
+        try:
+            attempts = verification_attempts(self.attempts_folder(state))
+        except (OSError, KeyError, WorkflowError):
+            attempts = []
+        quarantine = sorted(path.name for path in self.quarantine_folder(feature).glob("*.json"))
+        body = {key: value for key, value in state.items() if key != "rev"}
+        return {"id": feature, "phase": self.phase(state), "liveness": self.liveness(feature, state),
+                "lease": state.get("lease"), "stage": state.get("stage"), "reason": state.get("reason"),
+                "checkpoint": {"step": checkpoint.get("step"), "at": checkpoint.get("at")} if checkpoint else None,
+                "candidate": self.candidate(state), "last_attempts": (state.get("attempts") or [])[-5:],
+                "workflow_attempts": attempts[-10:], "quarantine": quarantine, "blocker": state.get("blocker"),
+                "error": state.get("error"), "rev": state["rev"],
+                "digest": hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()}
+
+    def require_expected(self, feature, view, expect):
+        for key in ("rev", "stage", "candidate"):
+            if key in expect and expect[key] != view[key]:
+                raise StaleState(f"{feature}: {key} es {view[key]!r}, se esperaba {expect[key]!r}")
+        if view["liveness"] == "live":
+            raise StaleState(f"{feature}: la etapa sigue viva (lease o proceso del tablero): no se toca")
+
+    def quarantine(self, feature, state, ids):
+        """Move the workflow's incomplete verification records named by ids to quarantine/, never deleting them."""
+        ids = [str(ident) for ident in ids or ()]
+        if not ids:
+            return []
+        folder = self.attempts_folder(state)
+        rows = {row.get("attempt") or "": row for row in verification_attempts(folder)}
+        legacy = read_json(folder / "verification-attempts.json", []) or []
+        for ident in ids:
+            index = int(ident[7:]) if re.fullmatch(r"legacy-\d+", ident) else None
+            found = (index is not None and index < len(legacy)) or ident in rows
+            require(found, f"No existe el intento {ident}")
+            incomplete = (legacy[index].get("passed") is None if index is not None
+                          else rows[ident].get("outcome") == "interrupted")
+            require(incomplete, f"El intento {ident} no está incompleto: solo se apartan registros sin resultado")
+        target = self.quarantine_folder(feature)
+        target.mkdir(parents=True, exist_ok=True)
+        journal = folder / "verification-attempts.jsonl"
+        try:
+            lines = journal.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        moved, kept = [], []
+        for line in lines:
+            try:
+                item = json.loads(line)
+            except ValueError:
+                kept.append(line)
+                continue
+            (moved if isinstance(item, dict) and item.get("attempt") in ids else kept).append(line)
+        stamp = time.strftime("%Y%m%dT%H%M%S")
+        for ident in ids:
+            records = [json.loads(line) for line in moved if json.loads(line).get("attempt") == ident]
+            if ident.startswith("legacy-"):
+                records = [legacy[int(ident[7:])]]
+            write_json(target / f"{stamp}-{ident}.json", {"attempt": ident, "source": str(folder),
+                                                          "at": time.time(), "records": records})
+        if moved:
+            temporary = journal.with_name(f".{journal.name}.{uuid.uuid4().hex[:8]}.tmp")
+            temporary.write_text("".join(line + "\n" for line in kept), encoding="utf-8")
+            os.replace(temporary, journal)
+        legacy_ids = sorted((int(ident[7:]) for ident in ids if ident.startswith("legacy-")), reverse=True)
+        if legacy_ids:
+            for index in legacy_ids:
+                legacy.pop(index)
+            write_json(folder / "verification-attempts.json", legacy)
+        return ids
+
+    def recover_item(self, feature, payload, author="operator"):
+        """Resume an item from its checkpoint with an instruction, when nothing runs it and it is still what the
+        caller saw (rev, stage, candidate). Approvals and independent validations are never skipped: the stage runs
+        again through the same flow."""
+        require(isinstance(payload, dict) and isinstance(payload.get("expect_rev"), int), "Falta expect_rev")
+        with self.guard:
+            view = self.recovery(feature)
+            expect = {"rev": payload["expect_rev"]}
+            for key in ("stage", "candidate"):
+                if f"expect_{key}" in payload:
+                    expect[key] = payload[f"expect_{key}"]
+            self.require_expected(feature, view, expect)
+            if view["liveness"] == "stale":
+                self.release(feature, "interrupted", "Liberada por el operador antes de recuperarla.",
+                             reason="orphaned", expect_rev=view["rev"])
+            state = self.load(feature)
+            require(state.get("last"), f"{feature} no tiene ninguna etapa que reanudar")
+            snapshot = state["rev"]
+            moved = self.quarantine(feature, state, payload.get("quarantine"))
+            instruction = str(payload.get("instruction") or "").strip()
+            if moved:
+                state.setdefault("quarantined", []).extend({"at": time.time(), "attempt": ident} for ident in moved)
+            state.setdefault("recoveries", []).append({"at": time.time(), "from_rev": snapshot, "author": author,
+                                                       "quarantine": moved, "instruction": instruction})
+            blocked = bool(state.get("blocked"))
+            require(instruction or not blocked, f"{feature} está bloqueada: la recuperación necesita una instrucción")
+            if not (blocked or state.get("error") or state.get("paused")):
+                state["error"] = "Recuperación pedida por el operador"
+            self.save(state, "recover")
+            action = "answer" if blocked else "retry"
+            self.act(feature, action, instruction, operator=True, note="Recuperación del operador", author=author)
+            current = self.ledger.read(feature)
+            return {"transition_rev": current["rev"], "snapshot_rev": snapshot,
+                    "run_id": f'{feature}@{current["rev"]}', "quarantine": moved}
+
+    def release_orphan(self, feature, payload):
+        require(isinstance(payload, dict) and isinstance(payload.get("expect_rev"), int), "Falta expect_rev")
+        with self.guard:
+            view = self.recovery(feature)
+            self.require_expected(feature, view, {"rev": payload["expect_rev"]})
+            require(view["phase"] == "running", f"{feature} no está en marcha: no hay nada que liberar")
+            state = self.release(feature, "interrupted", "Liberada por el operador: la etapa no tenía proceso vivo. "
+                                 "Recupérala desde su último paso.", reason="orphaned", expect_rev=view["rev"])
+            return {"transition_rev": state["rev"], "phase": self.phase(state)}
+
+    def rollback(self, feature, payload):
+        """Restore the item's state as it was at rev to_rev, as a new transition; Git and worktrees stay as they are."""
+        require(isinstance(payload, dict) and isinstance(payload.get("to_rev"), int), "Falta to_rev")
+        with self.guard:
+            view = self.recovery(feature)
+            require(view["phase"] in {"idle", "error", "blocked"} and view["liveness"] == "none",
+                    f"{feature} está en {view['phase']}: el rollback solo se aplica en idle, error o blocked")
+            if "expect_rev" in payload:
+                self.require_expected(feature, view, {"rev": payload["expect_rev"]})
+            target = payload["to_rev"]
+            require(0 < target < view["rev"], f"to_rev debe ser anterior a {view['rev']}")
+            restored = self.ledger.replay(feature, upto=target)
+            require(restored and restored.get("rev") == target, f"El diario no tiene el rev {target}")
+            restored = {key: value for key, value in restored.items() if key != "rev"}
+            require(not restored.get("running"), f"El rev {target} tenía una etapa en marcha: elige otro")
+            state = self.ledger.transition(feature, lambda _: dict(restored),
+                                           {"type": "rollback", "to_rev": target}, expect_rev=view["rev"])
+            return {"transition_rev": state["rev"], "to_rev": target}
 
     def watch(self, every=None):
         """Reconcile orphaned running items every few seconds, without restarting the board."""
@@ -2862,7 +3038,7 @@ class Board:
         if self.closing and self.on_close:
             self.on_close()
 
-    def act(self, feature, action, feedback="", auto=False, operator=False, queued=False, note=""):
+    def act(self, feature, action, feedback="", auto=False, operator=False, queued=False, note="", author="user"):
         require(not self.closing, "El tablero se está cerrando")
         require(operator or not self.maintenance, "El operador está trabajando en el tablero: espera a que termine")
         with self.guard:
@@ -2888,7 +3064,7 @@ class Board:
                 self.save(state)
             else:
                 state = self.load(feature)
-                job = self.next_job(state, action, feedback)
+                job = self.next_job(state, action, feedback, author)
             state = self.load(feature)
             reason = {"approve": "", "start": "", "retry": "Reintento",
                       "diagnose": "Diagnóstico automático del error" if auto else "Diagnóstico del error",
@@ -2984,7 +3160,7 @@ class Board:
         self.act(feature, "retry", auto=True, note=note)
         return True
 
-    def next_job(self, state, action, feedback):
+    def next_job(self, state, action, feedback, author="user"):
         stage = state["stage"]
         if action == "retry":
             require((state.get("error") or state.get("paused")) and state.get("last"), "No hay nada que reintentar")
@@ -2993,27 +3169,28 @@ class Board:
             last, previous = state["last"]
             if not feedback.strip():
                 return (last, previous, True)
-            return (last, self.keep_instruction(state, previous, feedback.strip(), "retry"), True)
+            return (last, self.keep_instruction(state, previous, feedback.strip(), "retry", author), True)
         if action == "answer":
             require(state.get("blocked") and state.get("last") and feedback.strip(), "Escribe una respuesta")
             last, previous = state["last"]
             return (last, self.keep_instruction(state, previous, f'Pregunta: {state["blocked"]}\nRespuesta: {feedback}',
-                                                "answer"), True)
+                                                "answer", author), True)
         require(stage in self.flow.gates and not state.get("error") and not state.get("blocked") and not state.get("escalated"),
                 f'{state["id"]} no está esperando una revisión')
         require(action in {"approve", "revise"}, "Acción desconocida")
         require(action == "approve" or feedback.strip(), "Describe los cambios que pides")
         return (f"{stage}:{action}", feedback, False)
 
-    def keep_instruction(self, state, previous, text, action):
+    def keep_instruction(self, state, previous, text, action, author="user"):
         """Feedback of a retry or an answer: in checkpoint.note, so the resumed step's prompt carries it, and in
         the journal with its author. Returns the stage's feedback with it."""
         feedback = f"{previous}\n{text}".strip()
         checkpoint = state.get("checkpoint")
         if checkpoint:
-            checkpoint["note"] = checkpoint.get("note", "") + f" User feedback from the board: {text}"
+            who = "User" if author == "user" else "Operator"
+            checkpoint["note"] = checkpoint.get("note", "") + f" {who} feedback from the board: {text}"
             checkpoint["feedback"] = feedback
-        state.setdefault("instructions", []).append({"at": time.time(), "action": action, "author": "user",
+        state.setdefault("instructions", []).append({"at": time.time(), "action": action, "author": author,
                                                      "text": text})
         self.save(state, "run.instruction")
         return feedback
@@ -4818,13 +4995,25 @@ class Bot:
                 f"{SKILL.parents[3]}; workflow installation (never edit): {board.flow.folder.parents[3]}."
                 + (f" The project's required tools are in {environment}." if environment.exists() else "")
                 + f" The board keeps each item's state in {board.store}/<id>.json and its agent event stream in "
-                f"{board.store}/<id>.agent.jsonl. Never edit the state file of an item that is working: pause it "
-                "first.")
+                f"{board.store}/<id>.agent.jsonl. Read them, never edit them: change an item through the API.")
             if board.url:
                 parts.append(
                     f"The board's API is at {board.url}, with the headers X-Board-Token: {board.token} and "
                     "X-Board-Operator: 1: GET /api/state; POST /api/features/<id>/retry, /diagnose, /resume and "
-                    '/pause with the JSON body {"feedback": "now"} or {"feedback": "step"}.')
+                    '/pause with the JSON body {"feedback": "now"} or {"feedback": "step"}. '
+                    "To recover a stuck or failed item use only the recovery operations, never the state files: "
+                    "GET /api/features/<id>/recovery returns {phase, liveness (live|stale|none), lease, stage, "
+                    "checkpoint, candidate, last_attempts, workflow_attempts, quarantine, blocker, rev}. "
+                    'POST /api/features/<id>/recover {"expect_rev", "expect_stage", "expect_candidate", '
+                    '"instruction", "quarantine": [incomplete workflow attempt ids]} resumes it from its checkpoint '
+                    "with the instruction for the next role and returns {transition_rev, run_id}; it answers 409 "
+                    "when the item changed or its stage is still alive, and never skips validations or approvals. "
+                    'POST /api/features/<id>/release {"expect_rev"} moves a running item with no live lease to '
+                    'error/orphaned. POST /api/features/<id>/rollback {"to_rev"} restores an earlier state of an '
+                    "idle, error or blocked item (Git and worktrees untouched). After recover, call recovery again "
+                    "and report it recovered only when rev > transition_rev and the phase is running with a live "
+                    "lease or a final phase different from the one before; otherwise report it as pending. A 409 "
+                    "means read recovery again, never force it.")
         parts.append(BOT_ACCESS[level] + " " + BOT_ESCALATE)
         if BOARD_PACKAGE_INSTALLER.is_file():
             parts.append(
@@ -4903,6 +5092,9 @@ def handler(board, token):
                     require(file is not None, "No existe ese documento")
                     kind = "text/html" if file.suffix == ".html" else "text/plain"
                     return self.reply(200, file.read_bytes(), kind)
+                match = re.fullmatch(r"/api/features/([a-z0-9-]+)/recovery", url.path)
+                if match and ID.fullmatch(match[1]):
+                    return self.reply(200, board.recovery(match[1]))
                 if re.fullmatch(r"/api/features/[a-z0-9-]+/diff", url.path):
                     ident = url.path.split("/")[3]
                     return self.reply(200, board.diff(ident), "text/plain")
@@ -4914,7 +5106,7 @@ def handler(board, token):
             url = urlparse(self.path)
             if not self.authorized(url, header=True):
                 return self.reply(403, {"error": "Token no válido"})
-            match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|retry|diagnose|archive|resume|pause|quota|try|untry|enqueue|dequeue)", url.path)
+            match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|retry|diagnose|archive|resume|pause|quota|try|untry|enqueue|dequeue|recover|release|rollback)", url.path)
             bot = re.fullmatch(r"/api/bot/(send|answer|new|stop)", url.path)
             operator = self.headers.get("X-Board-Operator") == "1"
             if url.path not in {"/api/close", "/api/settings", "/api/migrate"} and not bot and (not match or not ID.fullmatch(match[1])):
@@ -4938,6 +5130,10 @@ def handler(board, token):
                     board.bot.new()
                 elif bot:
                     board.bot.stop()
+                elif match[2] in {"recover", "release", "rollback"}:
+                    operation = {"recover": board.recover_item, "release": board.release_orphan,
+                                 "rollback": board.rollback}[match[2]]
+                    return self.reply(200, operation(match[1], payload))
                 elif match[2] in {"enqueue", "dequeue"}:
                     board.queue_item(match[1], match[2] == "enqueue")
                 elif match[2] == "archive":

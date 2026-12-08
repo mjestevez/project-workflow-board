@@ -40,6 +40,58 @@ def entry(ident, status="draft", depends_on=(), visual=False):
                 path=f"docs/features/{ident}", created="2026-01-01", closed=None)
 
 
+class HttpBoard:
+    """Phase 6: a real board server on an ephemeral port, driven only through its HTTP API."""
+
+    def serve(self):
+        server = board_module.ThreadingHTTPServer(("127.0.0.1", 0), board_module.handler(self.board, "t"))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def http(self, method, path, body=None):
+        request = urllib.request.Request(self.base + path, method=method, headers={
+            "X-Board-Token": "t", "X-Board-Operator": "1", "Content-Type": "application/json"},
+            data=None if body is None else json.dumps(body).encode())
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, json.load(error)
+
+    def recovery(self, feature="example"):
+        status, body = self.http("GET", f"/api/features/{feature}/recovery")
+        self.assertEqual(status, 200, body)
+        return body
+
+    def expected(self, view, **extra):
+        return {"expect_rev": view["rev"], "expect_stage": view["stage"], "expect_candidate": view["candidate"],
+                **extra}
+
+    def probe(self, feature="example"):
+        """Poll /recovery every 100 ms until stopped; returns (stop event, seen views)."""
+        stop, seen = threading.Event(), []
+
+        def loop():
+            while not stop.is_set():
+                seen.append(self.recovery(feature))
+                stop.wait(0.1)
+        worker = threading.Thread(target=loop, daemon=True)
+        worker.start()
+        self.addCleanup(stop.set)
+        return stop, seen, worker
+
+    def settle(self, feature="example"):
+        job = self.board.jobs.get(feature)
+        if job:
+            job.result()
+        deadline = time.time() + 30
+        while self.board.load(feature).get("running") and time.time() < deadline:
+            time.sleep(0.05)
+
+
 class BoardCase(unittest.TestCase):
     """A repository with three drafts and the feature-flow manifest on the board."""
 
@@ -1581,7 +1633,7 @@ class BoardTest(BoardCase):
                          ["Lanza al implementador: Implementer phase 1", "Lanza al validador: Independent validation"])
 
 
-class VisualFlowTest(BoardCase):
+class VisualFlowTest(HttpBoard, BoardCase):
     """A visual feature: the prototype beside the plan, and two validators whose verdicts route the repairs."""
 
     strict_handoffs = True
@@ -2029,6 +2081,109 @@ for size in ("default", "stress"):
         self.assertIn("User feedback from the board: Comprueba también la exportación CSV", calls[-1][1])
         self.assertEqual(state["instructions"][-1]["author"], "user")
 
+    def legacy_attempt(self):
+        """An old verification-attempts.json whose attempt never recorded passed, on the principal branch."""
+        (self.root / "docs/features/example/verification-attempts.json").write_text(json.dumps([
+            {"actor": "validator", "started": 1, "tree": "t"}]), encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "test: an interrupted verification attempt")
+
+    def test_e1_a_handoff_never_leaves_the_item_running_without_owner(self):
+        self.run_visual([], visual=False)
+        self.serve()
+        self.legacy_attempt()
+        state = self.act("start")
+        folder = Path(state["path"]) / "docs/features/example"
+        head = self.git("rev-parse", "HEAD", cwd=Path(state["path"]))
+        stop, seen, worker = self.probe()
+        status, _ = self.http("POST", "/api/features/example/approve", {})
+        self.assertEqual(status, 200)
+        self.settle()
+        stop.set()
+        worker.join()
+        view = self.recovery()
+        self.assertEqual((view["phase"], view["stage"], view["liveness"]), ("idle", "implementation", "none"))
+        self.assertTrue(any(item["phase"] == "running" and item["liveness"] == "live" for item in seen))
+        self.assertFalse([item for item in seen if item["phase"] == "running" and item["liveness"] != "live"])
+        self.assertIn("interrupted", [row["outcome"] for row in view["workflow_attempts"]])
+        self.assertTrue(folder.is_dir())
+        self.assertEqual(self.git("merge-base", "--is-ancestor", head, "HEAD", cwd=Path(state["path"])), "")
+
+    def test_e2_an_unexpected_failure_is_recovered_by_the_operator(self):
+        calls = self.run_visual([], visual=False)
+        self.serve()
+        self.legacy_attempt()
+        state = self.act("start")
+        folder = Path(state["path"]) / "docs/features/example"
+        check = board_module.Board.check_handoff
+        broken = {"left": 1}
+
+        def failing(board, state, path, name, *args, **kwargs):
+            if broken["left"]:
+                broken["left"] -= 1
+                raise TypeError("unsupported operand type(s) for +: 'NoneType' and 'int'")
+            return check(board, state, path, name, *args, **kwargs)
+        with patch.object(board_module.Board, "check_handoff", failing):
+            calls.clear()
+            self.http("POST", "/api/features/example/approve", {})
+            self.settle()
+            view = self.recovery()
+            self.assertEqual((view["phase"], view["liveness"]), ("error", "none"), view)
+            self.assertIn("TypeError", view["error"])
+            self.assertTrue(view["checkpoint"]["step"])
+            incomplete = [row["attempt"] for row in view["workflow_attempts"] if row["outcome"] == "interrupted"]
+            self.assertEqual(len(incomplete), 1)
+            # Only incomplete records can be set aside.
+            done = next(row["attempt"] for row in view["workflow_attempts"] if row["outcome"] == "passed")
+            self.assertEqual(self.http("POST", "/api/features/example/recover", self.expected(
+                view, instruction="x", quarantine=[done]))[0], 409)
+            self.assertEqual(self.recovery()["rev"], view["rev"])
+            stop, seen, worker = self.probe()
+            status, body = self.http("POST", "/api/features/example/recover", self.expected(
+                view, instruction="revalida tras la implementación", quarantine=incomplete))
+            self.assertEqual(status, 200, body)
+            self.settle()
+            stop.set()
+            worker.join()
+        after = self.recovery()
+        self.assertGreater(after["rev"], body["transition_rev"])
+        self.assertNotEqual(after["phase"], view["phase"])
+        self.assertTrue(any(item["rev"] > view["rev"] and item["phase"] == "running" and item["liveness"] == "live"
+                            for item in seen))
+        # An independent revalidation: a new validator session, with the instruction in its prompt.
+        validators = [(index, prompt) for index, (role, prompt) in enumerate(calls) if role == "validator"]
+        self.assertTrue(validators)
+        self.assertIn(("validator", None), self.resumes[-len(calls):])
+        self.assertTrue(any("Operator feedback from the board: revalida tras la implementación" in prompt
+                            for _, prompt in calls))
+        self.assertEqual(after["stage"], "implementation")
+        self.assertEqual(self.board.load("example")["instructions"][-1]["author"], "operator")
+        # The incomplete record was moved aside, never deleted.
+        self.assertNotIn(incomplete[0], [row["attempt"] for row in after["workflow_attempts"]])
+        kept = list((self.board.store / "quarantine/example").glob(f"*{incomplete[0]}.json"))
+        self.assertEqual(json.loads(kept[0].read_text())["records"][0]["actor"], "validator")
+        self.assertEqual(after["quarantine"], [kept[0].name])
+        status, _ = self.http("POST", "/api/features/example/approve", {})
+        self.settle()
+        self.assertEqual(self.recovery()["stage"], "done")
+
+    def test_e6_recover_carries_its_instruction_to_the_next_prompt(self):
+        calls = self.run_visual([], visual=False)
+        self.serve()
+        self.ignore_contract = {"validator"}
+        self.act("start")
+        self.act("approve")
+        view = self.recovery()
+        self.assertEqual((view["phase"], view["reason"]), ("error", "contract"))
+        self.ignore_contract = set()
+        calls.clear()
+        status, body = self.http("POST", "/api/features/example/recover",
+                                 self.expected(view, instruction="Comprueba también la exportación CSV"))
+        self.assertEqual(status, 200, body)
+        self.settle()
+        self.assertIn("Operator feedback from the board: Comprueba también la exportación CSV", calls[0][1])
+        self.assertEqual((self.recovery()["phase"], self.recovery()["stage"]), ("idle", "implementation"))
+
     def test_a_contract_7_task_mid_revalidation_is_migrated_to_the_ledger(self):
         returned = ("revise", "# Validation\n\n- Verdict: revise\n- Finding: EXP-VAL-01 | El CSV sale vacío")
         accepted = ("accept", "# Validation\n\n- Verdict: accept\n- Criterion: run | app.txt contains output")
@@ -2116,6 +2271,7 @@ store, ident, mode = module.StateStore(__import__("pathlib").Path(sys.argv[2])),
 if mode == "hold":
     def change(state):
         state.update(running="design:approve", started=time.time(), lease=module.new_lease(),
+                     last=["design:approve", ""],
                      checkpoint={"action": "design:approve", "step": "implement", "at": time.time()})
         return state
     store.transition(ident, change, {"type": "child.start"})
@@ -2131,7 +2287,7 @@ else:
 """
 
 
-class StoreAndRunTest(BoardCase):
+class StoreAndRunTest(HttpBoard, BoardCase):
     """Phase 1: the item's state is a transactional store, and nothing stays running without an owner."""
 
     def child(self, *args):
@@ -2189,6 +2345,90 @@ class StoreAndRunTest(BoardCase):
         self.assertIn("huérfana", state["error"])
         # The checkpoint is kept, so Retry continues from the last step.
         self.assertEqual(state["checkpoint"]["step"], "implement")
+
+    def test_e3_a_live_stage_is_never_recovered_nor_released(self):
+        self.serve()
+        self.act("start")
+        child = self.child("example", "hold")
+        self.addCleanup(child.kill)
+        self.assertEqual(child.stdout.readline().strip(), "ready")
+        view = self.recovery()
+        self.assertEqual((view["phase"], view["liveness"]), ("running", "live"))
+        calls = len(self.calls)
+        for operation, body in (("recover", self.expected(view, instruction="x")),
+                                ("release", {"expect_rev": view["rev"]}), ("rollback", {"to_rev": 1})):
+            status, answer = self.http("POST", f"/api/features/example/{operation}", body)
+            self.assertEqual(status, 409, (operation, answer))
+        self.assertEqual(self.recovery()["rev"], view["rev"])
+        self.assertEqual(len(self.calls), calls)
+        self.assertNotIn("example", [ident for ident, job in self.board.jobs.items() if not job.done()])
+
+    def test_e4_an_orphan_after_sigkill_is_released_and_recovered(self):
+        self.serve()
+        self.act("start")
+        child = self.child("example", "hold")
+        self.addCleanup(child.kill)
+        self.assertEqual(child.stdout.readline().strip(), "ready")
+        os.kill(child.pid, 9)
+        child.wait()
+        killed = time.time()
+        stop = self.board.watch(every=0.2)
+        self.addCleanup(stop.set)
+        while self.recovery()["phase"] == "running" and time.time() - killed < 60:
+            time.sleep(0.1)
+        view = self.recovery()
+        self.assertLess(time.time() - killed, 60)
+        self.assertEqual((view["phase"], view["reason"], view["checkpoint"]["step"]), ("error", "orphaned", "implement"))
+        status, body = self.http("POST", "/api/features/example/recover", self.expected(view, instruction=""))
+        self.assertEqual(status, 200, body)
+        self.settle()
+        self.assertEqual(self.calls[-1][0], "design:approve")
+        self.assertEqual(self.recovery()["stage"], "implementation")
+
+    def test_release_frees_a_running_item_without_lease(self):
+        self.serve()
+        self.act("start")
+        child = self.child("example", "hold")
+        self.addCleanup(child.kill)
+        self.assertEqual(child.stdout.readline().strip(), "ready")
+        os.kill(child.pid, 9)
+        child.wait()
+        view = self.recovery()
+        self.assertEqual((view["phase"], view["liveness"]), ("running", "stale"))
+        self.assertEqual(self.http("POST", "/api/features/example/release", {"expect_rev": view["rev"] - 1})[0], 409)
+        status, body = self.http("POST", "/api/features/example/release", {"expect_rev": view["rev"]})
+        self.assertEqual((status, body["phase"]), (200, "error"))
+        self.assertEqual(self.recovery()["reason"], "orphaned")
+        self.assertEqual(self.http("POST", "/api/features/example/release", {"expect_rev": body["transition_rev"]})[0],
+                         409)
+
+    def test_e8_compare_and_swap_and_rollback(self):
+        self.serve()
+        self.act("start")
+        view = self.recovery()
+        stale = self.expected(view, expect_candidate="0" * 40, instruction="x")
+        self.assertEqual(self.http("POST", "/api/features/example/recover", stale)[0], 409)
+        self.assertEqual(self.recovery()["rev"], view["rev"])
+        path = Path(self.board.load("example")["path"])
+        head, worktrees = self.git("rev-parse", "HEAD", cwd=path), self.git("worktree", "list", "--porcelain")
+
+        def broken(state, action, feedback):
+            raise TypeError("unsupported operand")
+        self.board.agent = broken
+        self.http("POST", "/api/features/example/approve", {})
+        self.settle()
+        failed = self.recovery()
+        self.assertEqual(failed["phase"], "error")
+        status, body = self.http("POST", "/api/features/example/rollback", {"to_rev": view["rev"]})
+        self.assertEqual(status, 200, body)
+        restored = self.recovery()
+        self.assertEqual((restored["digest"], restored["phase"]), (view["digest"], "idle"))
+        self.assertEqual(restored["rev"], body["transition_rev"])
+        self.assertGreater(restored["rev"], failed["rev"])
+        self.assertEqual((self.git("rev-parse", "HEAD", cwd=path), self.git("worktree", "list", "--porcelain")),
+                         (head, worktrees))
+        events = [json.loads(line) for line in self.board.ledger.journal("example").read_text().splitlines()]
+        self.assertEqual((events[-1]["type"], events[-1]["to_rev"]), ("rollback", view["rev"]))
 
     def test_a_running_item_whose_lease_stopped_beating_is_orphaned(self):
         self.board.register("example")

@@ -345,6 +345,17 @@ workflow-board ALL=(root) NOPASSWD: NOSETENV: WORKFLOW_BOARD_BROKERS
 
 No concedas `ALL` a la cuenta del servicio: los agentes y el operador corren con ella. Cuando falte una herramienta del sistema, el operador identifica los paquetes y pide **Acceso total** para esa intervención. La instalación usa `sudo -n /usr/local/sbin/workflow-board-install paquete`. Cualquier otra acción de root, incluido reiniciar el servicio del tablero, la devuelve como bloqueo con la orden exacta para el administrador.
 
+### Recuperar tareas desde el operador
+
+El operador nunca edita los JSON del estado ni reinicia el servicio. Para una tarea atascada usa la API de recuperación, con compare-and-swap sobre el `rev` de la tarea (409 si algo cambió o la etapa sigue viva):
+
+- `GET /api/features/<id>/recovery`: fase, viveza del lease, etapa, checkpoint, candidato (HEAD del worktree), intentos, cuarentena, bloqueo y `rev`.
+- `POST /api/features/<id>/recover`: con `expect_rev`, `expect_stage`, `expect_candidate`, `instruction` y `quarantine` (intentos incompletos que se apartan a `quarantine/` sin borrarlos); reanuda desde el checkpoint por el flujo normal, sin saltarse validaciones ni aprobaciones.
+- `POST /api/features/<id>/release`: pasa a `error/orphaned` una tarea en marcha sin lease vivo.
+- `POST /api/features/<id>/rollback`: restaura un `rev` anterior desde el diario en `idle`, `error` o `blocked`; no toca Git ni worktrees.
+
+Detalle en [`references/feature-board.md`](plugins/feature-board/skills/feature-board/references/feature-board.md).
+
 El cortafuegos de ejemplo [`workflow-board-nftables.conf`](scripts/workflow-board-nftables.conf) solo gestiona su propia tabla, de modo que recargarlo no borra las reglas de Docker. Permite el tráfico entre contenedores de una misma red Compose, que antes había que añadir a mano por bridge y se perdía al reiniciar.
 
 ### Añadir y abrir un proyecto
