@@ -162,6 +162,9 @@ DIAGNOSE_CONFLICT = (
 BOT_LEVELS = ("read", "board", "full")
 BOT_FIELDS = ("reply", "level", "action")
 BOARD_PACKAGE_INSTALLER = Path("/usr/local/sbin/workflow-board-install")
+# Other root brokers the service account may run with sudo -n, each with fixed arguments.
+BOARD_DOCKER_BROKER = Path("/usr/local/sbin/workflow-board-docker")
+BOARD_DIAG_BROKER = Path("/usr/local/sbin/workflow-board-diag")
 BOT_RULES = (
     "You are the operator of a feature board: a local service that runs agent sessions on the items of a project. "
     "You only help with problems of the board, its projects, its agents and executors, and the machine they run "
@@ -4368,6 +4371,17 @@ class Bot:
                 f"To install system dependencies from Debian, use sudo -n {BOARD_PACKAGE_INSTALLER} "
                 "followed by the exact package names. If this turn is not full access, request full "
                 "access and list the packages before running the installer."
+            )
+        brokers = [f"sudo -n {BOARD_DOCKER_BROKER} restart restarts a stuck Docker engine"] if BOARD_DOCKER_BROKER.is_file() else []
+        brokers += [f"sudo -n {BOARD_DIAG_BROKER} [journal|status|ports|kernel] [hours] reads the host's logs and "
+                    "status without secrets"] if BOARD_DIAG_BROKER.is_file() else []
+        if BOARD_PACKAGE_INSTALLER.is_file() or brokers:
+            parts.append(
+                ("Other root actions: " + "; ".join(brokers) + ". " if brokers else "")
+                + "sudo allows nothing else. Never restart the board's own service, run commands as root through "
+                "systemd-run or a shell, edit the board's state files, or put the board token or passwords on a "
+                "command line. When something needs another root action, stop and report the impediment, its owner "
+                "(the machine's administrator) and the exact command, as a blocker."
             )
         items = [f'- {item["id"]}: {item["status"]} at {item["node"]}' + (f' ({item["detail"]})' if item["detail"] else "")
                  for item in board.snapshot()["features"]]

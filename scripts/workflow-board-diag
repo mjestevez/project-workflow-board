@@ -1,0 +1,28 @@
+#!/usr/bin/python3 -I
+"""Diagnóstico de solo lectura del host del tablero, sin secretos. Uso: workflow-board-diag [journal|status|ports|kernel] [horas]"""
+import re, subprocess, sys
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "SYSTEMD_PAGER": "", "SYSTEMD_COLORS": "0"}
+SECRET = re.compile(r"(?i)(password|passwd|token|secret|authorization|api[_-]?key|basic)([\"'=:\s]+)\S+")
+LONG = re.compile(r"[A-Za-z0-9_\-+=]{32,}")
+def out(*args):
+    done = subprocess.run(args, cwd="/", env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          errors="replace", timeout=60)
+    text = SECRET.sub(r"\1\2<redacted>", done.stdout + done.stderr)
+    print(LONG.sub("<redacted>", text)[-200000:])
+what = sys.argv[1] if len(sys.argv) > 1 else "status"
+hours = sys.argv[2] if len(sys.argv) > 2 else "6"
+if not hours.isdigit() or not 1 <= int(hours) <= 168 or len(sys.argv) > 3:
+    sys.exit("Uso: sudo -n /usr/local/sbin/workflow-board-diag [journal|status|ports|kernel] [horas 1-168]")
+if what == "journal":
+    out("/usr/bin/journalctl", "-u", "workflow-board*", "-u", "docker.service", "--since", f"-{hours}h",
+        "--no-pager", "-o", "short-iso")
+elif what == "status":
+    out("/usr/bin/systemctl", "status", "--no-pager", "--lines=0", "workflow-board.service", "docker.service")
+    out("/usr/bin/df", "-h", "/", "/var/lib/docker")
+    out("/usr/bin/free", "-m")
+elif what == "ports":
+    out("/usr/bin/ss", "-ltnp")
+elif what == "kernel":
+    out("/usr/bin/journalctl", "-k", "--since", f"-{hours}h", "--no-pager", "-o", "short-iso")
+else:
+    sys.exit("Uso: sudo -n /usr/local/sbin/workflow-board-diag [journal|status|ports|kernel] [horas 1-168]")

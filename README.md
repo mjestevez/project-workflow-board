@@ -333,11 +333,19 @@ Las CLI conservan las credenciales en el entorno de la cuenta del servicio. El p
 
 En una VM Debian, instala [el instalador de dependencias](scripts/workflow-board-install) como `/usr/local/sbin/workflow-board-install`, propiedad de root y con permisos `0755`. El comando usa la fuente `/etc/apt/sources.list.d/debian.sources` y acepta nombres de paquetes. Configura esta regla con `visudo -f /etc/sudoers.d/workflow-board-install` si la cuenta del servicio se llama `workflow-board`.
 
+Instala también los brokers [`workflow-board-docker`](scripts/workflow-board-docker), que solo reinicia el motor Docker, y [`workflow-board-diag`](scripts/workflow-board-diag), que lee journal, estado, puertos y kernel ocultando secretos. Ambos van en `/usr/local/sbin`, son propiedad de root y tienen permisos `0755`. La regla queda así:
+
 ```sudoers
-workflow-board ALL=(root) NOPASSWD: NOSETENV: /usr/local/sbin/workflow-board-install
+Cmnd_Alias WORKFLOW_BOARD_BROKERS = /usr/local/sbin/workflow-board-install, \
+    /usr/local/sbin/workflow-board-docker restart, \
+    /usr/local/sbin/workflow-board-diag, /usr/local/sbin/workflow-board-diag *
+Defaults:workflow-board !log_output, !log_input
+workflow-board ALL=(root) NOPASSWD: NOSETENV: WORKFLOW_BOARD_BROKERS
 ```
 
-Cuando falte una herramienta del sistema, el operador identifica los paquetes y pide **Acceso total** para esa intervención. La instalación usa `sudo -n /usr/local/sbin/workflow-board-install paquete`. La regla de sudo pertenece a la cuenta del servicio y se limita a ese instalador.
+No concedas `ALL` a la cuenta del servicio: los agentes y el operador corren con ella. Cuando falte una herramienta del sistema, el operador identifica los paquetes y pide **Acceso total** para esa intervención. La instalación usa `sudo -n /usr/local/sbin/workflow-board-install paquete`. Cualquier otra acción de root, incluido reiniciar el servicio del tablero, la devuelve como bloqueo con la orden exacta para el administrador.
+
+El cortafuegos de ejemplo [`workflow-board-nftables.conf`](scripts/workflow-board-nftables.conf) solo gestiona su propia tabla, de modo que recargarlo no borra las reglas de Docker. Permite el tráfico entre contenedores de una misma red Compose, que antes había que añadir a mano por bridge y se perdía al reiniciar.
 
 ### Añadir y abrir un proyecto
 
