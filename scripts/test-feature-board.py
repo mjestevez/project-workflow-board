@@ -2069,6 +2069,23 @@ class StoreAndRunTest(BoardCase):
         self.assertEqual(state["rev"], events[-1]["rev"])
 
 
+class VerificationAttemptsTest(unittest.TestCase):
+    def test_old_partial_and_jsonl_attempts_get_an_explicit_outcome(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "verification-attempts.json").write_text(json.dumps([
+                {"actor": "implementer", "started": 1, "passed": True},
+                {"actor": "implementer", "started": 2, "passed": False},
+                {"actor": "implementer", "started": 3}]))
+            (folder / "verification-attempts.jsonl").write_text("\n".join([
+                json.dumps({"schema": 2, "attempt": "a", "actor": "validator", "event": "started", "started": 4}),
+                json.dumps({"schema": 2, "attempt": "a", "event": "finished", "outcome": "cancelled"}),
+                json.dumps({"schema": 2, "attempt": "b", "actor": "validator", "event": "started", "started": 5}),
+                '{"torn']))
+            outcomes = [row["outcome"] for row in board_module.verification_attempts(folder)]
+            self.assertEqual(outcomes, ["passed", "failed", "interrupted", "cancelled", "interrupted"])
+
+
 class AmendTest(unittest.TestCase):
     def test_only_an_approved_contract_can_be_amended(self):
         workflow = FLOW / "scripts/workflow.py"

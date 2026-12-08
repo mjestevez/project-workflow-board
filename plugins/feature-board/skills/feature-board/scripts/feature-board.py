@@ -105,6 +105,8 @@ STALE_LOCK = 10 * 60
 # Stage transcripts kept per item besides the current one.
 TRANSCRIPTS_KEPT = 40
 MOVES = ("next", "end", "block", "parallel", "join")
+# Outcomes of a workflow verification attempt; anything else reads as interrupted.
+ATTEMPT_OUTCOMES = {"passed", "failed", "cancelled", "interrupted"}
 ROLE_FIELDS = ("outcome", "summary", "subject", "details", "options")
 # Fields a role may leave out of its result; they count as empty.
 OPTIONAL_FIELDS = {"options"}
@@ -1699,6 +1701,36 @@ def read_json(path, default=None):
         return default
 
 
+def verification_attempts(folder):
+    """The workflow's verify-handoff attempts with an explicit outcome, from its JSONL log (schema 2) or the older
+    JSON list, whose entries may lack passed when the run was interrupted. Mirrors the workflow's `attempts`."""
+    rows = {}
+    for index, entry in enumerate(read_json(folder / "verification-attempts.json", []) or []):
+        if isinstance(entry, dict):
+            passed = entry.get("passed")
+            rows[f"legacy-{index}"] = {**entry, "outcome": "interrupted" if passed is None
+                                       else "passed" if passed else "failed"}
+    try:
+        lines = (folder / "verification-attempts.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(item, dict) or not item.get("attempt"):
+            continue
+        row = rows.setdefault(item["attempt"], {"outcome": "interrupted"})
+        for key in ("actor", "started", "partial", "tree"):
+            if item.get(key) is not None:
+                row.setdefault(key, item[key])
+        if item.get("event") == "finished":
+            row["outcome"] = item.get("outcome") if item.get("outcome") in ATTEMPT_OUTCOMES else "interrupted"
+            row["error"] = item.get("error")
+    return list(rows.values())
+
+
 def write_json(path, value):
     """Replace path atomically through a temporary file of its own, so two writers never share one."""
     temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
@@ -3278,7 +3310,8 @@ class Board:
             if self.flow.handoffs:
                 ignored.update(f'{values["folder"]}/{name}' for name in
                                ("progress.md", "verification-implementer.json", "verification-validator.json",
-                                "verification-visual.json", "verification-attempts.json"))
+                                "verification-visual.json", "verification-attempts.json",
+                                "verification-attempts.jsonl", "verification-attempts.json.v1"))
             for mark, tree in run.get("marks", {}).items():
                 if f"{{changed_{mark}}}" in template:
                     values[f"changed_{mark}"] = self.changed_since(path, tree, ignored)
@@ -3335,10 +3368,11 @@ class Board:
                 record = read_json(evidence, {})
                 require(record.get("at", 0) >= began, "La evidencia debe generarse de nuevo en el turno del rol")
                 event["evidence"] = record
-                attempts = read_json(evidence.with_name("verification-attempts.json"), [])
                 if role == "implementer":
-                    event["self_corrections"] = [attempt for attempt in attempts if attempt["actor"] == role
-                                                 and attempt["started"] >= began and not attempt["passed"]]
+                    event["self_corrections"] = [attempt for attempt in verification_attempts(evidence.parent)
+                                                 if attempt.get("actor") == role
+                                                 and (attempt.get("started") or 0) >= began
+                                                 and attempt["outcome"] != "passed"]
             if category and outcome == "accept":
                 open_findings = [item for item in findings.values()
                                  if item["category"] == category and item["state"] == "open"]
