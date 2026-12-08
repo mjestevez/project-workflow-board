@@ -2040,6 +2040,7 @@ class Board:
         self.targets = {}
         self.settings_path = self.store / "board.settings"
         self.settings = {"mode": self.flow.default_mode, "limit": 1, "paused": False, "queue": [],
+                         "quota_pause": True,
                          **read_json(self.settings_path, {})}
         self.pool = ThreadPoolExecutor(max_workers=sys.maxsize)
         self.pause_at = getattr(args, "pause_at", PAUSE_AT)
@@ -2481,6 +2482,7 @@ class Board:
             features.append({"id": entry["id"], "title": entry["title"],
                              "node": self.flow.rest["new"], "status": "waiting" if detail else "ready",
                              "detail": detail, "lacking": lacking[entry["id"]],
+                             "queueable": not lacking[entry["id"]],
                              "queue_position": queue.get(entry["id"])})
         titles = {entry["id"]: entry["title"] for entry in entries}
         for state in states.values():
@@ -2520,7 +2522,7 @@ class Board:
                 "summary": state.get("summary", ""), "branch": state["branch"],
                 "diagnosis": state.get("diagnosis", ""), "diagnoses_left": MAX_DIAGNOSES - state.get("diagnoses", 0),
                 "artifacts": self.artifacts(state), "try": self.try_view(state, status),
-                "updated": state.get("updated", 0),
+                "updated": state.get("updated", 0), "ended_at": state.get("ended_at"),
                 "trail": self.trail(state), **self.returned(state),
                 "quiet": quiet // 60 if quiet >= QUIET_AFTER else 0, "repairs": self.repairs(state), "editing": editing,
                 "branches": self.branch_view(state), **self.agent_view(state),
@@ -2545,6 +2547,7 @@ class Board:
                              "workflow_name": self.flow.folder.name},
                 "node_labels": {node["id"]: node["label"] for node in self.flow.nodes},
                 "settings": {**settings, "active": len(active), "busy": self.busy(),
+                             "queue_ready": len(self.ready_queue()),
                              "modes": {key: mode["label"] for key, mode in modes.items()}},
                 "features": features, "closing": self.closing, "quota": self.quota, "pause_at": self.pause_at,
                 "maintenance": self.maintenance, "bot": self.bot.view(), "migration": self.migration()}
@@ -2976,6 +2979,9 @@ class Board:
             if "paused" in payload:
                 require(type(payload["paused"]) is bool, "Estado de cola inválido")
                 settings["paused"] = payload["paused"]
+            if "quota_pause" in payload:
+                require(type(payload["quota_pause"]) is bool, "Estado de pausa por cuota inválido")
+                settings["quota_pause"] = payload["quota_pause"]
             self.save_settings(settings)
         self.dispatch()
 
@@ -2988,7 +2994,7 @@ class Board:
             queue = list(self.settings["queue"])
             if enqueue:
                 require(feature not in queue, "La tarea ya está en cola")
-                self.startable(feature)
+                self.startable(feature, deps=False)
                 queue.append(feature)
             elif feature in queue:
                 queue.remove(feature)
@@ -3006,8 +3012,9 @@ class Board:
         with self.guard:
             if not self.settings["queue"] or self.closing or self.maintenance or self.settings["paused"] or self.migration():
                 return
-            while self.settings["queue"] and self.has_capacity():
-                feature = self.settings["queue"][0]
+            # A queued item waits for its dependencies to close; the ones behind it may start meanwhile.
+            while (ready := self.ready_queue()) and self.has_capacity():
+                feature = ready[0]
                 try:
                     if self.state_path(feature).exists():
                         self.remove_from_queue(feature)
@@ -3055,7 +3062,7 @@ class Board:
             self.stop_try(feature)
             if action == "start":
                 require(self.has_capacity(), "Se ha alcanzado el límite de tareas simultaneas")
-                require(queued or self.settings["paused"] or not self.settings["queue"],
+                require(queued or self.settings["paused"] or not self.ready_queue(),
                         "Hay tareas en cola. Usa la cola para respetar su orden.")
                 self.register(feature)
                 job = ("plan", "", False)
@@ -3243,7 +3250,17 @@ class Board:
         pending = result.get("resume_close")
         require(not pending or state.get("stage") == "integration", f"Hay un cierre pendiente: {pending}")
 
-    def startable(self, feature):
+    def deps_done(self, feature):
+        """Whether every dependency of the item is closed."""
+        index = {entry["id"]: entry for entry in map(self.item, self.index())}
+        return all(index.get(dep, {}).get("status") in self.flow.items["done"]
+                   for dep in index.get(feature, {}).get("depends_on", []))
+
+    def ready_queue(self):
+        """The queued items whose dependencies are closed, in queue order."""
+        return [feature for feature in self.settings["queue"] if self.deps_done(feature)]
+
+    def startable(self, feature, deps=True):
         require(ID.fullmatch(feature), "Invalid item ID")
         self.require_migrated()
         require(not self.ledger.exists(feature), f"{feature} ya está en el tablero")
@@ -3252,7 +3269,8 @@ class Board:
         items = self.flow.items
         require(feature in index and index[feature]["status"] in items["ready"],
                 f'Para iniciar {feature}, regístralo como {" o ".join(items["ready"])} en {self.base}')
-        require(all(index.get(dep, {}).get("status") in items["done"] for dep in index[feature]["depends_on"]),
+        require(not deps or all(index.get(dep, {}).get("status") in items["done"]
+                                for dep in index[feature]["depends_on"]),
                 f"{feature} tiene dependencias sin terminar")
         lacking = self.lacking(raw[feature])
         require(not lacking, lacking)
@@ -4227,6 +4245,8 @@ class Board:
 
     def over_quota(self):
         """(until, reason) while a quota window is at or above the threshold and has not reset yet, else None."""
+        if not self.settings.get("quota_pause", True):
+            return None
         quota, now = self.quota or {}, time.time()
         for window in quota.get("windows", []):
             percent = window.get("percent")

@@ -10,7 +10,7 @@ La captura muestra el tablero real con seis agentes simulados trabajando en para
 
 El selector **Autonomía** usa los modos del manifest. Puedes cambiarlo cuando no se ejecuta ninguna etapa. Cada tarea conserva el modo con el que arrancó. Con Project Workflow puedes mantener las aprobaciones, conservar solo la revisión final o dejar que el tablero cierre tras la validación funcional independiente.
 
-**Tareas simultáneas** limita los arranques manuales y por cola, con una plaza por defecto. Cada tarea ocupa su plaza hasta cerrar, incluidas las pausas, bloqueos y revisiones. Puedes preparar la cola en pausa, reanudarla o retirar tareas pendientes. La cola, el límite y la selección de modo se guardan por proyecto. Las integraciones se ejecutan de una en una.
+**Tareas simultáneas** limita los arranques manuales y por cola, con una plaza por defecto. Cada tarea ocupa su plaza hasta cerrar, incluidas las pausas, bloqueos y revisiones. Puedes preparar la cola en pausa, reanudarla o retirar tareas pendientes. Puedes encolar tareas con dependencias sin cerrar: no se inician hasta que se cierran. **Pausa por cuota** activa o desactiva la pausa de las sesiones cuando la cuota llega al umbral. Las tareas cerradas se ordenan por fecha de cierre, la más reciente primero. La cola, el límite y la selección de modo se guardan por proyecto. Las integraciones se ejecutan de una en una.
 
 Si un servicio existente pasa `--jobs` en su comando de arranque, retira ese argumento al actualizar y configura el límite en el tablero.
 
