@@ -1885,6 +1885,182 @@ for size in ("default", "stress"):
                          ("waiting", "Falta decidir si tiene cambios visibles (visual): complétalo con feature-propose."))
 
 
+CHILD = """
+import importlib.util, json, os, sys, time
+spec = importlib.util.spec_from_file_location("feature_board", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+store, ident, mode = module.StateStore(__import__("pathlib").Path(sys.argv[2])), sys.argv[3], sys.argv[4]
+if mode == "hold":
+    def change(state):
+        state.update(running="design:approve", started=time.time(), lease=module.new_lease(),
+                     checkpoint={"action": "design:approve", "step": "implement", "at": time.time()})
+        return state
+    store.transition(ident, change, {"type": "child.start"})
+    print("ready", flush=True)
+    time.sleep(600)
+else:
+    for n in range(int(sys.argv[5])):
+        def change(state, key=mode):
+            state = state or {"id": ident}
+            state[key] = state.get(key, 0) + 1
+            return state
+        store.transition(ident, change, {"type": "count", "who": mode})
+"""
+
+
+class StoreAndRunTest(BoardCase):
+    """Phase 1: the item's state is a transactional store, and nothing stays running without an owner."""
+
+    def child(self, *args):
+        return subprocess.Popen([sys.executable, "-c", CHILD, str(SCRIPT), str(self.board.store), *args],
+                                stdout=subprocess.PIPE, text=True)
+
+    def test_an_unexpected_exception_ends_in_error_never_running(self):
+        for error in (KeyError("passed"), TypeError("unsupported operand")):
+            with self.subTest(error=type(error).__name__):
+                def broken(state, action, feedback, error=error):
+                    raise error
+                self.board.agent = broken
+                feature = "example" if isinstance(error, KeyError) else "other"
+                self.board.act(feature, "start")
+                self.board.jobs[feature].result()
+                state = self.board.load(feature)
+                self.assertNotIn("running", state)
+                self.assertNotIn("lease", state)
+                self.assertIn(type(error).__name__, state["error"])
+                self.assertEqual(state["attempts"][-1]["outcome"], "failed")
+                self.assertEqual(state["versions"], self.board.versions)
+                self.assertEqual(self.view(feature)["status"], "error")
+                self.board.settings["limit"] = 2
+
+    def test_the_done_callback_reconciles_a_stage_that_left_its_item_running(self):
+        with patch.object(board_module.Board, "release", return_value=None):
+            with patch.object(board_module.Board, "end_run", return_value=None):
+                self.board.act("example", "start")
+                self.board.jobs["example"].result()
+        # The done callback (or this call, whichever comes first) finds it running with no stage behind it.
+        self.board.after_stage("example")
+        state = self.board.load("example")
+        self.assertNotIn("running", state)
+        self.assertEqual((state["reason"], state["attempts"][-1]["outcome"]), ("orphaned", "interrupted"))
+
+    def test_a_killed_executor_is_reconciled_by_the_watch_without_restarting(self):
+        self.board.register("example")
+        child = self.child("example", "hold")
+        self.addCleanup(child.kill)
+        self.assertEqual(child.stdout.readline().strip(), "ready")
+        self.assertEqual(self.board.load("example")["lease"]["pid"], child.pid)
+        # A live lease of another process is left alone.
+        self.assertEqual(self.board.reconcile(), [])
+        os.kill(child.pid, 9)
+        child.wait()
+        killed = time.time()
+        stop = self.board.watch(every=0.2)
+        self.addCleanup(stop.set)
+        while self.board.load("example").get("running") and time.time() - killed < 60:
+            time.sleep(0.1)
+        state = self.board.load("example")
+        self.assertLess(time.time() - killed, 60)
+        self.assertNotIn("running", state)
+        self.assertEqual((state["reason"], state["attempts"][-1]["outcome"]), ("orphaned", "interrupted"))
+        self.assertIn("huérfana", state["error"])
+        # The checkpoint is kept, so Retry continues from the last step.
+        self.assertEqual(state["checkpoint"]["step"], "implement")
+
+    def test_a_running_item_whose_lease_stopped_beating_is_orphaned(self):
+        self.board.register("example")
+        state = self.board.load("example")
+        state.update(running="design:approve", started=time.time())
+        self.board.save(state)
+        self.assertTrue(board_module.lease_alive(self.board.load("example")["lease"]))
+        # No stage of this board runs it: the watch releases it.
+        self.assertEqual(len(self.board.reconcile()), 1)
+        self.assertEqual(self.board.load("example")["reason"], "orphaned")
+
+    def test_two_writers_lose_nothing_and_never_corrupt_the_state(self):
+        self.board.register("example")
+        children = [self.child("example", name, "150") for name in ("first", "second")]
+        for n in range(150):
+            state = self.board.load("example")
+            state["board"] = state.get("board", 0) + 1
+            self.board.save(state)
+        for child in children:
+            self.assertEqual(child.wait(timeout=120), 0)
+        state = json.loads(self.board.ledger.snapshot("example").read_text(encoding="utf-8"))
+        self.assertEqual((state["first"], state["second"], state["board"]), (150, 150, 150))
+        journal = self.board.ledger.journal("example").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.loads(line)["rev"] for line in journal], list(range(1, state["rev"] + 1)))
+        self.assertEqual(list(self.board.store.glob("*.tmp")), [])
+
+    def test_a_stale_copy_never_undoes_another_writer(self):
+        self.board.register("example")
+        stale = self.board.load("example")
+        other = self.board.load("example")
+        other["paused"] = board_module.MANUAL_PAUSE.copy()
+        other.setdefault("history", []).append({"event": "other"})
+        self.board.save(other)
+        stale["error"] = "stage"
+        stale.setdefault("history", []).append({"event": "stale"})
+        self.board.save(stale)
+        state = self.board.load("example")
+        self.assertEqual((state["paused"]["manual"], state["error"]), (True, "stage"))
+        self.assertEqual([item["event"] for item in state["history"][-2:]], ["other", "stale"])
+        with self.assertRaises(board_module.StaleState):
+            self.board.ledger.transition("example", lambda state: state, {"type": "x"}, expect_rev=state["rev"] - 1)
+
+    def test_a_corrupt_snapshot_is_rebuilt_from_the_journal(self):
+        self.board.register("example")
+        state = self.board.load("example")
+        state.update(error="kept", stage="design")
+        self.board.save(state)
+        expected = self.board.load("example")
+        self.board.ledger.snapshot("example").write_text('{"workflow": 14, "tablero": 9}}', encoding="utf-8")
+        self.assertEqual(self.board.load("example"), expected)
+        self.assertIn("example", [item["id"] for item in self.board.states()])
+        self.board.ledger.snapshot("example").unlink()
+        self.assertEqual(self.board.load("example"), expected)
+        self.assertEqual(self.view()["id"], "example")
+
+    def test_pausing_an_orphan_pauses_it_at_once(self):
+        self.board.register("example")
+        state = self.board.load("example")
+        state.update(running="design:approve", started=time.time())
+        self.board.save(state)
+        self.board.pause("example", "step")
+        state = self.board.load("example")
+        self.assertNotIn("running", state)
+        self.assertTrue(state["paused"]["manual"])
+        self.assertNotIn("example", self.board.pausing)
+        self.assertEqual(state["attempts"][-1]["outcome"], "interrupted")
+        self.assertEqual(self.view()["status"], "paused")
+
+    def test_an_old_running_state_without_rev_is_migrated_and_reconciled(self):
+        self.board.register("example")
+        path = self.board.load("example")["path"]
+        self.board.ledger.journal("example").unlink()
+        # The shape of rediseno-recordatorios on the VM: running, no rev, no lease, no journal.
+        old = {"id": "example", "title": "Rediseño de recordatorios", "path": path, "stage": "implementation",
+               "running": "implementation:approve", "started": time.time() - 3600,
+               "last": ["implementation:approve", ""], "start_node": "validacion",
+               "checkpoint": {"action": "implementation:approve", "step": "validate", "task": "", "at": time.time()},
+               "sessions": {"validator": {"id": "s-1", "uses": 1, "at": time.time()}},
+               "history": [{"at": 0, "event": "start", "node": "validacion"}],
+               "versions": {"board": "0.20.2"}, "policy": {}, "contract": 7, "findings": {"functional": []}}
+        self.board.ledger.snapshot("example").write_text(json.dumps(old), encoding="utf-8")
+        self.board.recover()
+        state = self.board.load("example")
+        self.assertNotIn("running", state)
+        self.assertIn("se detuvo", state["error"])
+        self.assertEqual((state["reason"], state["checkpoint"]["step"], state["sessions"]),
+                         ("orphaned", "validate", old["sessions"]))
+        events = [json.loads(line) for line in
+                  self.board.ledger.journal("example").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((events[0]["type"], events[0]["rev"]), ("migrated", 1))
+        self.assertEqual(events[-1]["type"], "run.released")
+        self.assertEqual(state["rev"], events[-1]["rev"])
+
+
 class AmendTest(unittest.TestCase):
     def test_only_an_approved_contract_can_be_amended(self):
         workflow = FLOW / "scripts/workflow.py"

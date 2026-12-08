@@ -1,7 +1,9 @@
 import argparse
 from datetime import date
 import hashlib
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -16,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from urllib.parse import parse_qs, unquote, urlparse
 import urllib.request
 import uuid
@@ -216,6 +219,10 @@ def answer_options(text):
     return [line[:200] for line in lines if line][:4]
 
 
+class StaleState(WorkflowError):
+    """A transition expected a `rev` the item no longer has."""
+
+
 class Conflict(WorkflowError):
     """Updating the item's branch with the principal branch conflicts beyond the item index."""
 
@@ -350,8 +357,9 @@ def stream(args, cwd, timeout, log, stdin=None, env=None, recover=None):
             raise ExecutorError(f"No se pudo iniciar {args[0]}: {error}") from error
         PROCESSES[threading.get_ident()] = process
         LIVE[str(log)] = started
+        beat = BEATS.get(threading.get_ident())
         try:
-            if recover is None:
+            if recover is None and beat is None:
                 process.communicate(stdin, timeout=timeout)
             else:
                 deadline = time.monotonic() + timeout
@@ -361,7 +369,10 @@ def stream(args, cwd, timeout, log, stdin=None, env=None, recover=None):
                         break
                     except subprocess.TimeoutExpired:
                         stdin = None
-                        if answer_at is None and recover():
+                        # Each line the agent streams renews the stage's lease (throttled), and silence too.
+                        if beat is not None:
+                            beat()
+                        if recover is not None and answer_at is None and recover():
                             answer_at = time.time()
                             deadline = min(deadline, time.monotonic() + 10)
                         if time.monotonic() >= deadline:
@@ -1526,9 +1537,243 @@ def read_json(path, default=None):
 
 
 def write_json(path, value):
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
-    temporary.replace(path)
+    """Replace path atomically through a temporary file of its own, so two writers never share one."""
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with temporary.open("w", encoding="utf-8") as handle:
+            handle.write(json.dumps(value, ensure_ascii=False))
+            handle.flush()
+            os.fsync(handle.fileno())
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
+
+# How long a running stage's lease lives without a beat, and how often the board renews it and checks orphans.
+LEASE_TTL = 120
+BEAT_EVERY = 10
+WATCH_EVERY = 30
+# What a stage attempt ended in.
+ATTEMPT_OUTCOMES = {"passed", "failed", "cancelled", "interrupted", "contract_rejected"}
+# Renews the lease of the stage running in each thread, while its agent streams.
+BEATS = {}
+_BOOT = None
+
+
+def boot_id():
+    """This machine's boot, so a lease of a previous boot is never taken for alive."""
+    global _BOOT
+    if _BOOT is None:
+        linux = Path("/proc/sys/kernel/random/boot_id")
+        try:
+            _BOOT = (linux.read_text().strip() if linux.exists() else
+                     subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True,
+                                    timeout=5).stdout.strip() if sys.platform == "darwin" else platform.node())
+        except (OSError, subprocess.SubprocessError):
+            _BOOT = platform.node()
+    return _BOOT
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except (OSError, TypeError, ValueError, OverflowError):
+        return False
+    return True
+
+
+def new_lease():
+    now = time.time()
+    try:
+        group = os.getpgid(0)
+    except (AttributeError, OSError):
+        group = None
+    return {"pid": os.getpid(), "pgid": group, "boot_id": boot_id(), "started": now, "beat": now, "ttl": LEASE_TTL}
+
+
+def lease_alive(lease):
+    """A lease is alive while its process lives, in this boot, and beat within its time to live."""
+    if not isinstance(lease, dict) or not pid_alive(lease.get("pid")) or lease.get("boot_id") != boot_id():
+        return False
+    return time.time() - float(lease.get("beat") or 0) < float(lease.get("ttl") or LEASE_TTL)
+
+
+def merge_value(base, mine, current):
+    """Three-way merge of one value: append-only lists keep both sides' new items; otherwise mine wins."""
+    if base is None and isinstance(mine, list) and isinstance(current, list):
+        base = []
+    if (isinstance(base, list) and isinstance(mine, list) and isinstance(current, list)
+            and mine[:len(base)] == base and current[:len(base)] == base):
+        return current + mine[len(base):]
+    return mine
+
+
+class StateStore:
+    """Each item's state: a snapshot with `rev` and an append-only journal, both changed under one file lock.
+
+    Every change is a transition: compare-and-swap on `rev`, the journal entry written and synced first, then the
+    snapshot replaced through a temporary file of its own. An unreadable snapshot is rebuilt from the journal, so
+    an item never vanishes from the board."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.threads = {}
+        self.guard = threading.Lock()
+
+    def snapshot(self, ident):
+        return self.folder / f"{ident}.json"
+
+    def journal(self, ident):
+        return self.folder / f"{ident}.journal.jsonl"
+
+    def idents(self):
+        names = {path.stem for path in self.folder.glob("*.json") if path.name != "board.json"}
+        return sorted(names | {path.name[:-len(".journal.jsonl")] for path in self.folder.glob("*.journal.jsonl")})
+
+    def exists(self, ident):
+        return self.snapshot(ident).exists() or self.journal(ident).exists()
+
+    @contextmanager
+    def locked(self, ident):
+        with self.guard:
+            local = self.threads.setdefault(ident, threading.RLock())
+        with local:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            with open(self.folder / f"{ident}.lock", "a+") as handle:
+                if fcntl:
+                    fcntl.flock(handle, fcntl.LOCK_EX)
+                else:
+                    handle.seek(0)
+                    while True:
+                        try:
+                            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                            break
+                        except OSError:
+                            time.sleep(0.05)
+                try:
+                    yield
+                finally:
+                    if fcntl:
+                        fcntl.flock(handle, fcntl.LOCK_UN)
+                    else:
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+    def replay(self, ident):
+        """The state the journal ends in; lines cut short by a crash are skipped."""
+        state = None
+        try:
+            lines = self.journal(ident).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return None
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            if event.get("replace") or state is None:
+                state = dict(event.get("set") or {})
+            else:
+                state.update(event.get("set") or {})
+                for key in event.get("unset") or ():
+                    state.pop(key, None)
+            if state is not None and "rev" in event:
+                state["rev"] = event["rev"]
+        return state
+
+    def append(self, ident, event):
+        with self.journal(ident).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def read(self, ident):
+        """The item's state, or None when it is not on the board. Old snapshots without `rev` are migrated."""
+        state = read_json(self.snapshot(ident))
+        if isinstance(state, dict) and isinstance(state.get("rev"), int):
+            return state
+        if not self.exists(ident):
+            return None
+        with self.locked(ident):
+            state = read_json(self.snapshot(ident))
+            if isinstance(state, dict) and isinstance(state.get("rev"), int):
+                return state
+            if isinstance(state, dict):
+                state["rev"] = max(1, (self.replay(ident) or {}).get("rev", 0) + 1)
+                self.append(ident, {"rev": state["rev"], "at": time.time(), "type": "migrated", "replace": True,
+                                    "set": state})
+            else:
+                state = self.replay(ident)
+                if state is None:
+                    return None
+                self.append(ident, {"rev": state["rev"], "at": time.time(), "type": "rebuilt"})
+            write_json(self.snapshot(ident), state)
+            return state
+
+    def transition(self, ident, change, event, expect_rev=None):
+        """Apply change(state) -> new state when `rev` is still expect_rev (any when None); return the new state."""
+        with self.locked(ident):
+            current = self.read(ident)
+            rev = current.get("rev", 0) if current else 0
+            if expect_rev is not None and rev != expect_rev:
+                raise StaleState(f"{ident}: rev {rev} != esperado {expect_rev}")
+            new = change(json.loads(json.dumps(current)) if current else None)
+            if new is None:
+                return current
+            new = {key: value for key, value in new.items() if key != "rev"}
+            old = {key: value for key, value in (current or {}).items() if key != "rev"}
+            if current is not None and new == old:
+                return current
+            new["rev"] = rev + 1
+            entry = {"rev": new["rev"], "at": time.time(), **event}
+            if current is None:
+                entry.update(replace=True, set=new)
+            else:
+                entry["set"] = {key: value for key, value in new.items() if key != "rev" and old.get(key, entry) != value}
+                entry["unset"] = sorted(key for key in old if key not in new)
+            self.append(ident, entry)
+            write_json(self.snapshot(ident), new)
+            return new
+
+    def remove(self, ident, destination=None):
+        """Take the item off the board; its journal goes with its archived snapshot."""
+        with self.locked(ident):
+            if destination is not None and self.journal(ident).exists():
+                os.replace(self.journal(ident), destination.with_name(destination.stem + ".journal.jsonl"))
+            self.journal(ident).unlink(missing_ok=True)
+            self.snapshot(ident).unlink(missing_ok=True)
+
+
+def open_attempt(state, action, versions):
+    """Start a stage attempt: its action, when, and the versions that run it."""
+    attempts = state.setdefault("attempts", [])
+    attempts.append({"n": (attempts[-1].get("n", len(attempts)) + 1) if attempts else 1, "action": action,
+                     "started": time.time(), "versions": versions, "outcome": None})
+    del attempts[:-50]
+    state["versions"] = versions
+
+
+def close_attempt(state, outcome, cause=None):
+    """Close the open attempt (or record one when none is open) with its outcome."""
+    assert outcome in ATTEMPT_OUTCOMES, outcome
+    attempts = state.setdefault("attempts", [])
+    if not attempts or attempts[-1].get("outcome") is not None:
+        attempts.append({"n": (attempts[-1].get("n", len(attempts)) + 1) if attempts else 1,
+                         "action": state.get("running"), "started": state.get("started"), "outcome": None})
+    attempts[-1].update(outcome=outcome, ended=time.time(), cause=cause)
+    del attempts[:-50]
 
 
 class Board:
@@ -1554,6 +1799,10 @@ class Board:
         self.threads = {}
         self.branch_threads = {}
         self.saving = threading.RLock()
+        self.ledger = StateStore(self.store)
+        # What each loaded copy looked like, so saving it applies only its own changes over the latest state.
+        self.bases = OrderedDict()
+        self.beats = {}
         self.slots = threading.BoundedSemaphore(getattr(args, "agents", 4))
         self.closing = None
         self.on_close = None
@@ -1609,7 +1858,7 @@ class Board:
 
     def cli(self, path, name, values, timeout=120):
         """Run one command the manifest declares and return its JSON output, or its text when it is not JSON."""
-        state = read_json(self.state_path(values["id"]), {})
+        state = self.ledger.read(values["id"]) or {}
         output = self.workflow(path, *self.flow.command(name, values), timeout=timeout,
                                autonomy=self.autonomy_environment(state))
         try:
@@ -1624,18 +1873,79 @@ class Board:
         return self.store / f"{feature}.json"
 
     def load(self, feature):
-        state = read_json(self.state_path(feature))
+        state = self.ledger.read(feature)
         require(state is not None, f"{feature} is not on the board")
+        return self.remember(state)
+
+    def remember(self, state):
+        with self.saving:
+            self.bases[id(state)] = (state, json.loads(json.dumps(state)))
+            self.bases.move_to_end(id(state))
+            while len(self.bases) > 512:
+                self.bases.popitem(last=False)
         return state
 
-    def save(self, state):
-        # Parallel branches update the same state from several threads.
+    def save(self, state, event="save"):
+        """Apply the changes made to this copy since it was loaded over the item's latest state, as one transition.
+
+        Other writers' changes since then are kept: a copy held by a running stage never undoes a pause, an action
+        or another process's write. The copy is refreshed with the result."""
         with self.saving:
-            write_json(self.state_path(state["id"]), state)
+            held = self.bases.get(id(state))
+            base = held[1] if held and held[0] is state else None
+
+            def change(current):
+                if current is None or base is None:
+                    merged = {key: value for key, value in state.items() if key != "rev"}
+                else:
+                    merged = dict(current)
+                    for key in set(base) | set(state):
+                        if key == "rev":
+                            continue
+                        if key not in state:
+                            merged.pop(key, None)
+                        elif key not in base or base[key] != state[key]:
+                            merged[key] = merge_value(base.get(key), state[key], current.get(key))
+                self.keep_lease(merged)
+                return merged
+
+            new = self.ledger.transition(state["id"], change, {"type": event})
+            # Refresh the copy in place, keeping the objects it already shares with other threads when equal.
+            for key in [key for key in state if key not in new]:
+                del state[key]
+            for key, value in new.items():
+                if key not in state or state[key] != value:
+                    state[key] = value
+            return self.remember(state)
+
+    def keep_lease(self, state):
+        """`running` always carries a lease, renewed by the thread that runs the stage; nothing else does."""
+        if not state.get("running"):
+            state.pop("lease", None)
+        elif not isinstance(state.get("lease"), dict) or state["lease"].get("pid") != os.getpid():
+            state["lease"] = new_lease()
+        elif threading.get_ident() in BEATS:
+            state["lease"] = {**state["lease"], "beat": time.time()}
+
+    def beat(self, feature, force=False):
+        """Renew the lease of the item's running stage; at most every BEAT_EVERY seconds."""
+        now = time.time()
+        if not force and now - self.beats.get(feature, 0) < BEAT_EVERY:
+            return
+        self.beats[feature] = now
+
+        def change(state):
+            if not state or not state.get("running") or (state.get("lease") or {}).get("pid") != os.getpid():
+                return None
+            state["lease"] = {**state["lease"], "beat": now}
+            return state
+        try:
+            self.ledger.transition(feature, change, {"type": "beat"})
+        except Exception as error:
+            print(f"{feature}: no se pudo renovar el lease: {error}", file=sys.stderr, flush=True)
 
     def states(self):
-        return [state for path in sorted(self.store.glob("*.json")) if path.name != "board.json"
-                for state in [read_json(path)] if state]
+        return [self.remember(state) for ident in self.ledger.idents() for state in [self.ledger.read(ident)] if state]
 
     def index(self):
         try:
@@ -1655,20 +1965,82 @@ class Board:
                 state["last"] = ["plan", ""]
                 state["error"] = "El tablero se detuvo antes de iniciar el plan. Pulsa Reintentar."
                 self.save(state)
-            if state.get("running"):
-                state["error"] = "El tablero se detuvo mientras esta etapa estaba en marcha."
-                checkpoint = state.get("checkpoint", {})
-                step = checkpoint.get("step")
-                state["halt_node"] = (self.flow.node_of(step) if step in self.flow.steps
-                                      and checkpoint.get("action") == state["running"] else self.live_node(state)[0])
-                state.pop("running", None)
-                for info in state.get("parallel", {}).get("branches", {}).values():
-                    if info["status"] == "running":
-                        info.update(status="failed", error=state["error"])
-                self.save(state)
+        self.reconcile("El tablero se detuvo mientras esta etapa estaba en marcha.")
         for feature in list(self.settings["queue"]):
             if self.state_path(feature).exists():
                 self.remove_from_queue(feature)
+
+    def orphaned(self, feature):
+        """Whether the item is running with nothing behind it: no stage of this board and no live lease elsewhere."""
+        state = self.ledger.read(feature)
+        if not state or not state.get("running"):
+            return False
+        job = self.jobs.get(feature)
+        if job is not None and not job.done():
+            return False
+        lease = state.get("lease")
+        return not (lease_alive(lease) and lease.get("pid") != os.getpid())
+
+    def reconcile(self, message=None, features=None, paused=False):
+        """Move each running item without a live owner to `error` (reason orphaned), keeping its checkpoint.
+
+        The board runs it at start, every WATCH_EVERY seconds and when a stage's thread ends; a pause of an orphan
+        leaves it paused instead."""
+        message = message or ("La etapa se quedó sin proceso que la ejecute (huérfana). Su trabajo sigue en el "
+                              "worktree: Reintentar continúa desde el último paso.")
+        released = []
+        with self.guard:
+            for feature in features or self.ledger.idents():
+                try:
+                    if not self.orphaned(feature):
+                        continue
+                    released.append(self.release(feature, "interrupted", message, reason="orphaned", paused=paused))
+                except Exception as error:
+                    print(f"{feature}: no se pudo reconciliar: {error}", file=sys.stderr, flush=True)
+        return [state for state in released if state]
+
+    def release(self, feature, outcome, cause, reason=None, paused=False):
+        """End the item's running stage in its state, whatever happened to the thread that ran it."""
+        def change(state):
+            if not state or not state.get("running"):
+                return None
+            checkpoint = state.get("checkpoint", {})
+            step = checkpoint.get("step")
+            try:
+                halt = (self.flow.node_of(step) if step in self.flow.steps
+                        and checkpoint.get("action") == state["running"] else self.live_node(state)[0])
+            except Exception:
+                halt = state.get("start_node")
+            state["halt_node"] = halt
+            if paused:
+                state["paused"] = MANUAL_PAUSE.copy()
+            else:
+                state["error"] = cause
+            if reason:
+                state["reason"] = reason
+            for info in state.get("parallel", {}).get("branches", {}).values():
+                if info.get("status") == "running":
+                    info.update(status="failed", error=cause)
+            close_attempt(state, outcome, cause)
+            state.pop("running", None)
+            state.pop("lease", None)
+            state["updated"] = time.time()
+            return state
+        return self.ledger.transition(feature, change, {"type": "run.released", "outcome": outcome, "reason": reason})
+
+    def watch(self, every=None):
+        """Reconcile orphaned running items every few seconds, without restarting the board."""
+        every = every or WATCH_EVERY
+        stop = threading.Event()
+
+        def loop():
+            while not stop.wait(every):
+                try:
+                    self.reconcile()
+                except Exception as error:
+                    print(f"vigilante: {error}", file=sys.stderr, flush=True)
+        threading.Thread(target=loop, daemon=True, name="board-watch").start()
+        return stop
 
     # Snapshot for the page
 
@@ -2321,7 +2693,8 @@ class Board:
             self.record(state, "start", node, reason, job[0])
             state.setdefault("actions", []).append({"at": time.time(), "action": action, "node": node})
             state.update(running=job[0], started=time.time(), last=[job[0], job[1]], start_node=node)
-            for key in ("error", "blocked", "options", "halt_node", "conflict", "finish_reason", "paused", "needs_user"):
+            for key in ("error", "blocked", "options", "halt_node", "conflict", "finish_reason", "paused", "needs_user",
+                        "reason"):
                 state.pop(key, None)
             if action not in {"retry", "diagnose"}:
                 state.pop("diagnosis", None)
@@ -2336,6 +2709,10 @@ class Board:
                 lambda _: threading.Thread(target=self.after_stage, args=(feature,), daemon=True).start())
 
     def after_stage(self, feature):
+        # The stage's thread is over: if its item still says running, nothing runs it any more.
+        if self.reconcile(features=[feature]):
+            print(f"{feature}: la etapa terminó dejando la tarea en marcha; se ha reconciliado", file=sys.stderr,
+                  flush=True)
         self.auto_diagnosis(feature)
         self.dispatch()
 
@@ -2454,7 +2831,7 @@ class Board:
     def startable(self, feature):
         require(ID.fullmatch(feature), "Invalid item ID")
         self.require_migrated()
-        require(not self.state_path(feature).exists(), f"{feature} ya está en el tablero")
+        require(not self.ledger.exists(feature), f"{feature} ya está en el tablero")
         raw = {entry.get(self.flow.fields["id"]): entry for entry in self.index()}
         index = {ident: self.item(entry) for ident, entry in raw.items()}
         items = self.flow.items
@@ -2482,81 +2859,136 @@ class Board:
                    "branch": branch, "stage": "new", "base": self.base, "initial_head": head, "head": head})
 
     def run(self, feature, action, feedback, resume, diagnosis=None):
+        """Run a stage. Whatever ends it, an exception of any kind included, the item never stays running."""
         lock = self.locks.setdefault(feature, threading.Lock())
-        self.threads[feature] = threading.get_ident()
+        ident = threading.get_ident()
+        self.threads[feature] = ident
+        BEATS[ident] = lambda: self.beat(feature)
         with lock:
-            state = self.load(feature)
+            state, outcome, cause, raised = None, "failed", "La etapa terminó sin registrar su resultado", None
             try:
-                if self.flow.handoffs and "policy" not in state:
-                    prior = state.get("repair_log", [])
-                    state.update(policy=self.mode(state), policy_version=0, contract=6,
-                                 visual=bool(self.entry(self.root, feature).get("visual")),
-                                 repair_counts={category: sum(item.get("outcome") == outcome for item in prior)
-                                                for category, outcome in (("functional", "revise"), ("visual", "polish"))})
-                    self.save(state)
-                if diagnosis:
-                    self.diagnose(state, diagnosis)
-                while True:
-                    if action == "integrate" or self.flow.closes(action):
-                        with self.integration:
-                            self.avatars[feature] = "archivist"
-                            if action == "integrate":
-                                self.integrate(state)
-                            else:
-                                self.advance(state, action, feedback, resume)
-                    else:
-                        self.advance(state, action, feedback, resume)
-                    if state["stage"] not in self.mode(state).get("auto_gates", ()) or self.closing == "now":
-                        break
-                    action = f'{state["stage"]}:approve'
-                    feedback, resume = "", False
-                    node = self.flow.run_node(action)
-                    state.pop("checkpoint", None)
-                    state.update(running=action, last=[action, feedback], started=time.time(), start_node=node)
-                    self.record(state, "start", node, "Avance automático", action)
-                    self.save(state)
-                node = self.flow.rest[state["stage"]]
-                previous = self.live_node(state)[0]
-                state.setdefault("history", []).append({
-                    "at": time.time(), "event": "finish", "node": node, "kind": self.flow.entry_kind(previous, node),
-                    "reason": state.pop("finish_reason", "")})
-                state.pop("diagnoses", None)
-                state.pop("diagnosed", None)
-                state.pop("known_handled", None)
-                state.pop("checkpoint", None)
-            except Escalated as error:
-                state["escalated"] = str(error)
+                state = self.load(feature)
+                open_attempt(state, action, self.versions)
+                self.save(state, "run.started")
+                outcome, cause, raised = self.run_stage(state, feature, action, feedback, resume, diagnosis)
+            except BaseException as error:
+                outcome, cause = self.unexpected(state, error)
+                raised = None if isinstance(error, Exception) else error
+            finally:
+                BEATS.pop(ident, None)
+                self.end_run(feature, state, outcome, cause)
+            if raised is not None:
+                raise raised
+
+    def unexpected(self, state, error):
+        """Record an error nobody expected in the stage: the item goes to error with a short traceback."""
+        trace = "".join(traceback.format_exception(type(error), error, error.__traceback__)[-3:])[-1500:]
+        print(f'{state and state.get("id")}: {trace}', file=sys.stderr, flush=True)
+        cancelled = isinstance(error, (KeyboardInterrupt, SystemExit))
+        cause = f"Error inesperado en la etapa: {type(error).__name__}: {error}"
+        if state is not None:
+            try:
+                state["error"] = cause
+                state["reason"] = "cancelled" if cancelled else "failed"
                 state["halt_node"] = self.live_node(state)[0]
-            except Blocked as question:
-                state["blocked"] = str(question)
-                state["options"] = question.options
-                state["halt_node"] = self.live_node(state)[0]
-            except (WorkflowError, OSError, subprocess.SubprocessError, ValueError) as error:
-                pause = (None if self.closing == "now" else MANUAL_PAUSE.copy() if feature in self.pausing
-                         else self.quota_pause(feature, str(error)))
-                if pause:
-                    state["paused"] = pause
-                    if pause["until"]:
-                        self.schedule_resume(feature, pause["until"])
+            except BaseException:
+                pass
+        return ("cancelled" if cancelled else "failed"), cause
+
+    def end_run(self, feature, state, outcome, cause):
+        """Save how the stage ended; then make sure, in a transition of its own, that the item is not running."""
+        self.notices.pop(feature, None)
+        for choices in (self.acknowledged, self.stopping, self.resume_now):
+            choices.discard(feature)
+        self.pausing.pop(feature, None)
+        try:
+            if state is not None:
+                try:
+                    self.observe_status(state)
+                finally:
+                    state["status_log"] = (state.get("status_log", []) + self.status_seen.pop(feature, []))[-100:]
+                state.pop("running", None)
+                state["updated"] = time.time()
+                close_attempt(state, outcome, None if outcome == "passed" else cause)
+                self.save(state, "run.finished")
+        except BaseException as error:
+            print(f"{feature}: no se pudo guardar el final de la etapa: {error!r}", file=sys.stderr, flush=True)
+            outcome, cause = "failed", f"Error al cerrar la etapa: {type(error).__name__}: {error}"
+        finally:
+            # The invariant, whatever happened above: a stage that ended leaves no running item behind.
+            try:
+                self.release(feature, outcome, cause, reason=None if outcome == "passed" else outcome)
+            except BaseException as error:
+                print(f"{feature}: no se pudo liberar la etapa: {error!r}", file=sys.stderr, flush=True)
+
+    def run_stage(self, state, feature, action, feedback, resume, diagnosis):
+        """The body of run(): returns (outcome, cause, None) for the outcomes it knows."""
+        outcome, cause = "passed", None
+        try:
+            if self.flow.handoffs and "policy" not in state:
+                prior = state.get("repair_log", [])
+                state.update(policy=self.mode(state), policy_version=0, contract=6,
+                             visual=bool(self.entry(self.root, feature).get("visual")),
+                             repair_counts={category: sum(item.get("outcome") == outcome for item in prior)
+                                            for category, outcome in (("functional", "revise"), ("visual", "polish"))})
+                self.save(state)
+            if diagnosis:
+                self.diagnose(state, diagnosis)
+            while True:
+                if action == "integrate" or self.flow.closes(action):
+                    with self.integration:
+                        self.avatars[feature] = "archivist"
+                        if action == "integrate":
+                            self.integrate(state)
+                        else:
+                            self.advance(state, action, feedback, resume)
                 else:
-                    state["error"] = str(error)
-                    if isinstance(error, ExecutorError):
-                        state["needs_user"] = True
-                    state["conflict"] = isinstance(error, Conflict)
-                    if self.closing == "now":
-                        state["error"] = ("Detenida al cerrar el tablero. Su trabajo sigue en el worktree: "
-                                          "Reintentar lo continúa.")
-                    print(f"{feature}: {error}", file=sys.stderr, flush=True)
-                state["halt_node"] = self.live_node(state)[0]
-            self.observe_status(state)
-            state["status_log"] = (state.get("status_log", []) + self.status_seen.pop(feature, []))[-100:]
-            state.pop("running", None)
-            self.notices.pop(feature, None)
-            for choices in (self.acknowledged, self.stopping, self.resume_now):
-                choices.discard(feature)
-            self.pausing.pop(feature, None)
-            state["updated"] = time.time()
-            self.save(state)
+                    self.advance(state, action, feedback, resume)
+                if state["stage"] not in self.mode(state).get("auto_gates", ()) or self.closing == "now":
+                    break
+                action = f'{state["stage"]}:approve'
+                feedback, resume = "", False
+                node = self.flow.run_node(action)
+                state.pop("checkpoint", None)
+                state.update(running=action, last=[action, feedback], started=time.time(), start_node=node)
+                self.record(state, "start", node, "Avance automático", action)
+                self.save(state)
+            node = self.flow.rest[state["stage"]]
+            previous = self.live_node(state)[0]
+            state.setdefault("history", []).append({
+                "at": time.time(), "event": "finish", "node": node, "kind": self.flow.entry_kind(previous, node),
+                "reason": state.pop("finish_reason", "")})
+            state.pop("diagnoses", None)
+            state.pop("diagnosed", None)
+            state.pop("known_handled", None)
+            state.pop("checkpoint", None)
+        except Escalated as error:
+            state["escalated"] = str(error)
+            state["halt_node"] = self.live_node(state)[0]
+        except Blocked as question:
+            state["blocked"] = str(question)
+            state["options"] = question.options
+            state["halt_node"] = self.live_node(state)[0]
+        except (WorkflowError, OSError, subprocess.SubprocessError, ValueError) as error:
+            pause = (None if self.closing == "now" else MANUAL_PAUSE.copy() if feature in self.pausing
+                     else self.quota_pause(feature, str(error)))
+            cause = str(error)
+            outcome = "cancelled" if pause or self.closing == "now" else "failed"
+            if pause:
+                state["paused"] = pause
+                if pause["until"]:
+                    self.schedule_resume(feature, pause["until"])
+            else:
+                state["error"] = str(error)
+                if isinstance(error, ExecutorError):
+                    state["needs_user"] = True
+                state["conflict"] = isinstance(error, Conflict)
+                if self.closing == "now":
+                    state["error"] = ("Detenida al cerrar el tablero. Su trabajo sigue en el worktree: "
+                                      "Reintentar lo continúa.")
+                print(f"{feature}: {error}", file=sys.stderr, flush=True)
+            state["halt_node"] = self.live_node(state)[0]
+        return outcome, cause, None
 
     def agent(self, state, action, feedback):
         log = self.store / f'{state["id"]}.agent.jsonl'
@@ -2973,6 +3405,7 @@ class Board:
         """Run one branch's chain of steps in its worktree and commit its changes there."""
         ident, info = state["id"], state["parallel"]["branches"][key]
         self.branch_threads.setdefault(ident, set()).add(threading.get_ident())
+        BEATS[threading.get_ident()] = lambda: self.beat(ident)
         (self.store / f"{ident}--{key}.agent.jsonl").write_text("", encoding="utf-8")
         path = Path(info["path"])
         try:
@@ -2998,7 +3431,11 @@ class Board:
             info.update(status="blocked", question=str(question), options=question.options)
         except (WorkflowError, OSError, subprocess.SubprocessError, ValueError) as error:
             info.update(status="failed", error=str(error))
+        except BaseException as error:
+            info.update(status="failed", error=f"Error inesperado: {type(error).__name__}: {error}")
+            raise
         finally:
+            BEATS.pop(threading.get_ident(), None)
             with self.saving:
                 self.save(state)
             self.branch_threads.get(ident, set()).discard(threading.get_ident())
@@ -3353,15 +3790,17 @@ class Board:
         own."""
         require(mode in {"step", "now"}, "Elige pausar al acabar la sesión o ya")
         with self.guard:
+            if self.reconcile(features=[feature], paused=True):
+                # Nothing was running it: it is paused at once, never left pausing.
+                return
             state = self.load(feature)
             if not state.get("running"):
                 require(state.get("paused") and not state["paused"].get("manual"), f"{feature} no está trabajando")
                 timer = self.timers.pop(feature, None)
                 if timer:
                     timer.cancel()
-                with self.saving:
-                    state["paused"] = MANUAL_PAUSE.copy()
-                    self.save(state)
+                state["paused"] = MANUAL_PAUSE.copy()
+                self.save(state, "paused")
                 return
             require(self.pausing.get(feature) != "now", f"{feature} ya se está pausando")
             self.pausing[feature] = mode
@@ -3750,7 +4189,7 @@ class Board:
         destination = self.store / "archived" / f"{feature}.json"
         destination.parent.mkdir(exist_ok=True)
         write_json(destination, state)
-        self.state_path(feature).unlink()
+        self.ledger.remove(feature, destination)
         (self.activity / f"{feature}.json").unlink(missing_ok=True)
 
 
@@ -4090,6 +4529,7 @@ def serve(args):
     info_path = board.store / "board.json"
     require(not alive(read_json(info_path)), "El tablero ya está en marcha")
     board.recover()
+    board.watch()
     token = secrets.token_urlsafe(24)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(board, token))
     server.daemon_threads = True
