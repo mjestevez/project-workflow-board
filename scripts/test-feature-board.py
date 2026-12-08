@@ -2540,6 +2540,20 @@ class VerificationAttemptsTest(unittest.TestCase):
             self.assertEqual(outcomes, ["passed", "failed", "interrupted", "cancelled", "interrupted"])
 
 
+class KillTreeTest(unittest.TestCase):
+    def test_a_group_that_refuses_killpg_still_stops_the_process(self):
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
+        original = board_module.os.killpg
+        def refuse(*_):
+            raise PermissionError(1, "Operation not permitted")
+        board_module.os.killpg = refuse
+        try:
+            board_module.kill_tree(process)
+        finally:
+            board_module.os.killpg = original
+        self.assertIsNotNone(process.wait(5))
+
+
 class AmendTest(unittest.TestCase):
     def test_only_an_approved_contract_can_be_amended(self):
         workflow = FLOW / "scripts/workflow.py"

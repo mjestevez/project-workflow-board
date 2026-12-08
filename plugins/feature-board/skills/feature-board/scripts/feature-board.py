@@ -377,6 +377,13 @@ def kill_tree(process):
             os.killpg(process.pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
+        except PermissionError:
+            # Right after Popen the child may not have called setsid yet, or the group may be going away: macOS then
+            # refuses killpg with EPERM. Stop the process itself; its group gets the signal once it exists.
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
 
 
 def stream(args, cwd, timeout, log, stdin=None, env=None, recover=None):
