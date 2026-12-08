@@ -29,7 +29,13 @@ SKILL = SCRIPT.parents[1]
 PAGE = SKILL / "assets/board.html"
 # The board runs the flow that a workflow skill, such as Project Workflow's feature-flow, publishes in this manifest.
 MANIFEST = "assets/workflow.json"
-CONTRACT = 7
+CONTRACT = 8
+# Roles that hand off through the workflow's sealed handoff (contract 8): `handoff submit` in their session,
+# `handoff verify` by the board before any transition.
+SEALED_ROLES = {"implementer", "validator", "visual"}
+CONTRACT_FIX = ("The board rejected your handoff: {problems}. Do not redo the work: fix only these problems, run "
+                "`handoff submit` until it prints accepted true, and return the result object again with the "
+                "handoff_id it printed.")
 # Parallel branches of one item, and the most a dynamic split may ask for.
 MAX_BRANCHES = 8
 NODE_KINDS = {"rest", "work", "gate"}
@@ -109,7 +115,7 @@ MOVES = ("next", "end", "block", "parallel", "join")
 ATTEMPT_OUTCOMES = {"passed", "failed", "cancelled", "interrupted"}
 ROLE_FIELDS = ("outcome", "summary", "subject", "details", "options")
 # Fields a role may leave out of its result; they count as empty.
-OPTIONAL_FIELDS = {"options"}
+OPTIONAL_FIELDS = {"options", "handoff_id"}
 # The board runs each role in its own agent session. Roles not marked fresh in the manifest resume their
 # previous session, up to this many uses, so a revision does not reload the item. Fresh roles, such as the
 # implementer, start a new session each time so a long one does not keep resending its whole context.
@@ -221,6 +227,10 @@ class ExecutorError(WorkflowError):
 
 class Escalated(WorkflowError):
     pass
+
+
+class ContractError(WorkflowError):
+    """A role whose handoff the workflow did not seal, even after one correction turn: error, reason contract."""
 
 
 class Blocked(WorkflowError):
@@ -1001,14 +1011,15 @@ class Flow:
         path = self.folder / MANIFEST
         require(path.is_file(), f"{self.folder} publishes no board manifest: missing {MANIFEST}")
         data = json.loads(path.read_text(encoding="utf-8"))
-        require(data.get("contract") in (6, CONTRACT),
+        require(data.get("contract") in (6, 7, CONTRACT),
                 f'{path} uses contract {data.get("contract")} and this board supports {CONTRACT}: update both plugins')
         self.contract = data["contract"]
         self.handoffs = data.get("handoffs", {})
         if self.handoffs:
-            require(self.contract == CONTRACT
+            require(self.contract in (7, CONTRACT)
                     and all(self.handoffs.get(key) in data.get("cli", {}).get("commands", {})
-                            for key in ("role", "admission", "evidence"))
+                            for key in ("role", "admission", "evidence")
+                            + (("brief", "verify", "migrate") if self.contract >= 8 else ()))
                     and all(type(self.handoffs.get(key)) is int and self.handoffs[key] > 0
                             for key in ("functional_limit", "visual_limit")), "Invalid handoff policy")
         self.nodes, self.roles, self.steps = data.get("nodes"), data.get("roles"), data.get("steps")
@@ -2969,16 +2980,32 @@ class Board:
             if state["stage"] == "integration":
                 return ("integrate", "", False)
             last, previous = state["last"]
-            return (last, previous, True)
+            if not feedback.strip():
+                return (last, previous, True)
+            return (last, self.keep_instruction(state, previous, feedback.strip(), "retry"), True)
         if action == "answer":
             require(state.get("blocked") and state.get("last") and feedback.strip(), "Escribe una respuesta")
             last, previous = state["last"]
-            return (last, f'{previous}\nPregunta: {state["blocked"]}\nRespuesta: {feedback}'.strip(), True)
+            return (last, self.keep_instruction(state, previous, f'Pregunta: {state["blocked"]}\nRespuesta: {feedback}',
+                                                "answer"), True)
         require(stage in self.flow.gates and not state.get("error") and not state.get("blocked") and not state.get("escalated"),
                 f'{state["id"]} no está esperando una revisión')
         require(action in {"approve", "revise"}, "Acción desconocida")
         require(action == "approve" or feedback.strip(), "Describe los cambios que pides")
         return (f"{stage}:{action}", feedback, False)
+
+    def keep_instruction(self, state, previous, text, action):
+        """Feedback of a retry or an answer: in checkpoint.note, so the resumed step's prompt carries it, and in
+        the journal with its author. Returns the stage's feedback with it."""
+        feedback = f"{previous}\n{text}".strip()
+        checkpoint = state.get("checkpoint")
+        if checkpoint:
+            checkpoint["note"] = checkpoint.get("note", "") + f" User feedback from the board: {text}"
+            checkpoint["feedback"] = feedback
+        state.setdefault("instructions", []).append({"at": time.time(), "action": action, "author": "user",
+                                                     "text": text})
+        self.save(state, "run.instruction")
+        return feedback
 
     def migration(self, fresh=False):
         """The project's pending migrations ({installed, recorded, pending}), or None when it is up to date or the
@@ -3125,6 +3152,7 @@ class Board:
                              repair_counts={category: sum(item.get("outcome") == outcome for item in prior)
                                             for category, outcome in (("functional", "revise"), ("visual", "polish"))})
                 self.save(state)
+            self.migrate_contract(state)
             if diagnosis:
                 self.diagnose(state, diagnosis)
             while True:
@@ -3155,6 +3183,12 @@ class Board:
             state.pop("diagnosed", None)
             state.pop("known_handled", None)
             state.pop("checkpoint", None)
+        except ContractError as error:
+            state["error"] = str(error)
+            state["reason"] = "contract"
+            state["halt_node"] = self.live_node(state)[0]
+            outcome, cause = "contract_rejected", str(error)
+            print(f"{feature}: {error}", file=sys.stderr, flush=True)
         except Escalated as error:
             state["escalated"] = str(error)
             state["halt_node"] = self.live_node(state)[0]
@@ -3309,9 +3343,17 @@ class Board:
             ignored = {fill(item, **values) for item in self.flow.writes}
             if self.flow.handoffs:
                 ignored.update(f'{values["folder"]}/{name}' for name in
-                               ("progress.md", "verification-implementer.json", "verification-validator.json",
+                               ("progress.md", "handoff-ledger.json", "handoff-ledger.json.lock",
+                                 "verification-implementer.json", "verification-validator.json",
                                 "verification-visual.json", "verification-attempts.json",
                                 "verification-attempts.jsonl", "verification-attempts.json.v1"))
+            sealed = self.sealed(step["role"])
+            if not sealed:
+                # Without the sealed contract the brief is the last findings in prose.
+                values["handoff_brief"] = values.get("code_findings", "none")
+            else:
+                values["handoff_brief"] = json.dumps(self.cli(path, self.flow.handoffs["brief"],
+                                                              {**values, "role": step["role"]}), ensure_ascii=False)
             for mark, tree in run.get("marks", {}).items():
                 if f"{{changed_{mark}}}" in template:
                     values[f"changed_{mark}"] = self.changed_since(path, tree, ignored)
@@ -3320,15 +3362,19 @@ class Board:
             began = time.time()
             role_name = step["role"]
             before = self.tree(path) if self.flow.handoffs and role_name != "implementer" else None
-            result = self.role(state, step["role"], prompt, step["node"], fill(step["text"], **values),
-                               branch=branch, cwd=path, extra=self.flow.extra_fields.get(name, []),
-                               fresh=step.get("fresh", False), avatar=step.get("avatar"), profile=step.get("profile"))
+            role_args = dict(branch=branch, cwd=path, extra=self.flow.extra_fields.get(name, []) + (["handoff_id"] if sealed else []),
+                             fresh=step.get("fresh", False), avatar=step.get("avatar"), profile=step.get("profile"))
+            result = self.role(state, step["role"], prompt, step["node"], fill(step["text"], **values), **role_args)
+            sealed_handoff = None
+            if sealed:
+                result, sealed_handoff = self.check_handoff(state, path, name, step, result, values, began, role_args)
+            result.pop("_session", None)
             move = step["on"].get(result["outcome"])
             require(move, f'El {self.flow.label(step["role"]).lower()} terminó en «{result["outcome"]}», '
                           f"que el paso {name} no admite")
             values.update(details=result["details"], summary=result["summary"])
             if self.flow.handoffs:
-                self.record_handoff(state, path, name, role_name, result, move, values, began, before)
+                self.record_handoff(state, path, name, role_name, result, move, values, began, before, sealed_handoff)
             move = self.apply(state, path, move, result, values, run, store, branch, step["role"])
             log_name = f'{state["id"]}--{branch}' if branch else state["id"]
             record_metric(self.store / f"{log_name}.agent.jsonl", transition_at=time.time(),
@@ -3338,7 +3384,63 @@ class Board:
                 return move, result
             name, task = move["next"], None
 
-    def record_handoff(self, state, path, step, role, result, move, values, began, before):
+    def sealed(self, role):
+        return self.flow.contract >= 8 and bool(self.flow.handoffs.get("verify")) and role in SEALED_ROLES
+
+    def contract_problems(self, path, role, result, values, began):
+        """(problems, verified) for a result's handoff_id against the workflow's sealed ledger."""
+        handoff = (result.get("handoff_id") or "").strip()
+        if not handoff:
+            return [f"the result has no handoff_id: run `handoff submit {values['id']} --role {role} --outcome "
+                    f"{result['outcome']} --input <file>` in this turn and return the handoff_id it prints"], None
+        try:
+            return [], self.cli(path, self.flow.handoffs["verify"], {**values, "handoff": handoff, "role": role,
+                                                                     "outcome": result["outcome"], "since": began})
+        except WorkflowError as error:
+            text = str(error)
+            try:
+                return json.loads(text[text.index("{"):]).get("problems") or [text], None
+            except ValueError:
+                return [text], None
+
+    def check_handoff(self, state, path, name, step, result, values, began, role_args):
+        """Check the role's sealed handoff; on a problem, resume the same session once with the exact problems.
+
+        Never an implicit acceptance: a handoff still not sealed ends the stage in error with reason contract,
+        keeping the work in the worktree."""
+        role = step["role"]
+        problems, verified = self.contract_problems(path, role, result, values, began)
+        if problems and result.get("_session"):
+            record_metric(self.store / f'{state["id"]}.agent.jsonl', contract_rejected=problems, at=time.time())
+            result = self.role(state, role, CONTRACT_FIX.format(problems="; ".join(problems)), step["node"],
+                               fill(step["text"], **values), correct=result["_session"], **role_args)
+            problems, verified = self.contract_problems(path, role, result, values, began)
+        if problems:
+            state.setdefault("handoffs", []).append({
+                "step": name, "role": role, "outcome": result["outcome"], "at": time.time(), "passed": False,
+                "contract": self.flow.contract, "error": "; ".join(problems)})
+            self.save(state)
+            raise ContractError(f'La entrega del {self.flow.label(role).lower()} no cumple el contrato: '
+                                + "; ".join(problems))
+        return result, verified
+
+    def migrate_contract(self, state):
+        """Bring a task opened with an older contract to the sealed ledger, at whatever stage it is."""
+        if not (self.flow.contract >= 8 and self.flow.handoffs.get("migrate")):
+            return
+        previous = state.get("contract", 0)
+        if previous >= self.flow.contract or not Path(state.get("path", "")).is_dir():
+            return
+        source = self.store / f'{state["id"]}.findings.json'
+        write_json(source, {"findings": state.get("findings", {}), "repair_counts": state.get("repair_counts", {})})
+        output = self.cli(Path(state["path"]), self.flow.handoffs["migrate"],
+                          {**self.flow.values(state["id"]), "input": str(source), "contract": previous})
+        state["contract"] = self.flow.contract
+        state.setdefault("migrations", []).append({"at": time.time(), "from": previous, "to": self.flow.contract,
+                                                   "imported": output.get("imported", []) if isinstance(output, dict) else []})
+        self.save(state, "contract.migrated")
+
+    def record_handoff(self, state, path, step, role, result, move, values, began, before, sealed=None):
         outcome, details = result["outcome"], result["details"]
         candidate = self.tree(path)
         findings = state.setdefault("findings", {})
@@ -3350,6 +3452,8 @@ class Board:
                 files = self.git("diff", "--name-only", before, candidate, cwd=path).splitlines()
                 require(self.within(files, ["{folder}/", "{index}"] if role == "planner" else ["{folder}/"], values),
                         "El rol ha cambiado archivos fuera de sus artefactos")
+            if sealed is not None:
+                return self.record_sealed(state, path, role, category, sealed, event, values, began, details)
             if outcome in ("block", "blocked"):
                 fields = dict(re.findall(r"^(Impediment|Owner|Resume when):\s*(\S.*)$", details, re.M))
                 require(len(fields) == 3, "Un bloqueo requiere impedimento verificable, responsable y condición de reanudación")
@@ -3397,6 +3501,40 @@ class Board:
         finally:
             state.setdefault("handoffs", []).append(event)
             self.save(state)
+
+    def record_sealed(self, state, path, role, category, sealed, event, values, began, details):
+        """The board's view of a sealed handoff: the ledger stays the workflow's, the state keeps a copy to show."""
+        handoff = sealed["handoff"]
+        event.update(handoff=handoff["id"], seal=handoff["seal"])
+        state["findings"] = {key: {**item, "candidate": (item.get("opened") or {}).get("candidate")}
+                             for key, item in sealed.get("findings", {}).items()}
+        if handoff.get("blocker"):
+            event["blocker"] = handoff["blocker"]
+        if handoff.get("findings"):
+            event["findings"] = [f'{category}:{item["id"]}' for item in handoff["findings"]]
+        if handoff["outcome"] in ("implemented", "logic", "phase", "accept"):
+            evidence = path / values["folder"] / f"verification-{role}.json"
+            record = read_json(evidence, {})
+            require(record.get("at", 0) >= began, "La evidencia debe generarse de nuevo en el turno del rol")
+            event["evidence"] = record
+            if role == "implementer":
+                event["self_corrections"] = [attempt for attempt in verification_attempts(evidence.parent)
+                                             if attempt.get("actor") == role
+                                             and (attempt.get("started") or 0) >= began
+                                             and attempt["outcome"] != "passed"]
+        if category and handoff["outcome"] == "accept":
+            # Redundant check of the old prose contract on the record the workflow generated.
+            report = path / values["folder"] / ("validation.md" if role == "validator" else "visual-review.md")
+            text = report.read_text(encoding="utf-8") if report.is_file() else ""
+            for item in handoff.get("verified", ()):
+                require(re.search(rf"^- Verified: {re.escape(item['id'])} \| \S", text, re.M),
+                        f'Falta comprobar el cierre del hallazgo {item["id"]}')
+        if category and handoff["outcome"] in ("revise", "polish"):
+            state.setdefault("repair_counts", {})[category] = state.get("repair_counts", {}).get(category, 0) + 1
+            if handoff.get("escalated"):
+                event["escalated"] = True
+                raise Escalated(f"Se agotaron las rondas de {category}. Hallazgos pendientes:\n{details}")
+        event["passed"] = True
 
     @staticmethod
     def require_ready(result):
@@ -3462,7 +3600,8 @@ class Board:
             if "append" in move:
                 key = f'{move["append"]}_summary'
                 store[key] = review_summary(self.flow.review, store.get(key, ""), result["summary"])
-        if "write" in move:
+        if "write" in move and not self.sealed(role):
+            # Under contract 8 `handoff submit` already wrote the record from the role's data.
             (path / fill(move["write"], **values)).write_text(result["details"].strip() + "\n", encoding="utf-8")
         if "keep" in move:
             values[move["keep"]] = result["details"].strip() or result["summary"].strip() or "none"
@@ -3787,7 +3926,7 @@ class Board:
         return state.get("records") or ({"validation": state["validation"]} if state.get("validation") else {})
 
     def role(self, state, role, task, node, text, branch=None, cwd=None, extra=(), fresh=False, avatar=None,
-             profile=None):
+             profile=None, correct=None):
         """Run one role in its own session, resuming its previous one unless the role is fresh.
 
         In a parallel branch the role works in the branch's worktree with a session and a log of its own."""
@@ -3810,15 +3949,18 @@ class Board:
         previous = sessions.get(session_key) if not (spec.get("fresh") or fresh) else None
         resume = pending or (previous["id"] if previous and previous.get("uses", 0) < REUSE_LIMIT and
                              time.time() - previous.get("at", 0) < REUSE_IDLE else None)
+        if correct:
+            # A correction turn of the session that just answered: only the board's message, same session.
+            resume, previous = correct, {}
         # A resumed session keeps the model it started with: changing it would resend the whole context uncached.
         profile = (previous.get("profile") if resume and "profile" in previous else None) or profile or spec.get("profile")
         model = self.flow.model(profile, self.args.executor)
         self.model_view[name] = f'{model["model"]} · {model.get("effort", "")}'.rstrip(" ·") if model else None
-        if self.mode(state).get("skip_visual"):
+        if self.mode(state).get("skip_visual") and not correct:
             task += (" The selected autonomy mode skips the prototype and visual review. "
                      "Apply the functional requirements and checks without those artifacts. "
                      "The board records any automatic approval after its checks.")
-        if spec.get("task_suffix"):
+        if spec.get("task_suffix") and not correct:
             task += " " + fill(spec["task_suffix"], baseline=state.get("initial_head"))
         self.roles[name] = spec["label"]
         self.avatars[name] = avatar or spec.get("avatar", "robot")
@@ -3830,6 +3972,7 @@ class Board:
         try:
             result, session = self.agent_session(state, log, lambda: execute(
                 self.args.executor,
+                task if correct else
                 SessionPrompt(role_prompt(state, role, task, True, self.flow, path, ref),
                               role_prompt(state, role, task, False, self.flow, path, ref))
                 if resume else role_prompt(state, role, task, False, self.flow, path, ref),
@@ -3865,6 +4008,8 @@ class Board:
             with self.saving:
                 sessions[session_key] = {"id": session, "uses": uses, "profile": profile, "at": time.time()}
                 self.save(state)
+        if self.sealed(role):
+            result["_session"] = session
         return result
 
     # Subscription quota

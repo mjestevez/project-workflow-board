@@ -869,7 +869,7 @@ class BoardTest(BoardCase):
         # The validation after the repair checks the findings and what the repair changed, not everything again.
         self.assertIn("Validate the feature against its contract", calls[3][2])
         self.assertIn("Revalidate the feature after a repair", calls[5][2])
-        self.assertIn("Findings of the last validation: Fix the label.", calls[5][2])
+        self.assertIn("formats): Fix the label ", calls[5][2])
         self.assertIn("Files the repair changed: app.txt.", calls[5][2])
         sessions = {role: {key: value for key, value in session.items() if key != "at"}
                     for role, session in state["sessions"].items()}
@@ -1474,7 +1474,7 @@ class VisualFlowTest(BoardCase):
 
     def run_visual(self, look, prototype=True, init=None, builds=(), interrupt_visual=False, tamper=False,
                    environment=None, visual=True, omit_delivery=False, functional=(), interrupt_repair=False):
-        self.denied = {}
+        self.denied, self.resumes, self.ignore_contract, self.self_correct = {}, [], set(), False
         self.write_index([entry("example", visual=visual), entry("other"), entry("later", depends_on=["example"])])
         (self.root / "init.sh").write_bytes((init or "#!/usr/bin/env bash\nexit 0\n").encode())
         (self.root / ".gitattributes").write_text("*.sh text eol=lf\n", encoding="utf-8")
@@ -1510,6 +1510,7 @@ for size in ("default", "stress"):
             nonlocal interrupt_repair
             role, path = title.rsplit(" · ", 1)[1], Path(path)
             calls.append((role, prompt))
+            self.resumes.append((role, resume))
             self.denied[role] = deny_read
             folder = path / "docs/features/example"
             outcome, summary, details = {"planner": "design", "prototyper": "done", "implementer": "implemented",
@@ -1573,13 +1574,37 @@ for size in ("default", "stress"):
             if role in ("implementer", "validator", "visual") and outcome in ("accept", "implemented", "logic"):
                 if not (role == "implementer" and (omit_delivery or tamper)):
                     self.board.workflow(path, "verify-handoff", "example", "--actor", role)
+            handoff = self.hand_off(path, role, outcome, details) if role in ("implementer", "validator", "visual") else ""
+            if role in self.ignore_contract:
+                # A role that never runs handoff submit: it answers without a handoff_id, in a resumable session.
+                return {"outcome": outcome, "summary": summary, "subject": "", "details": details}, f"s-{role}"
             return {"outcome": outcome, "summary": summary, "subject": "feat(list): show the list",
-                    "details": details}, None
+                    "details": details, "handoff_id": handoff}, None
 
         patcher = patch.object(board_module, "execute", side_effect=fake)
         patcher.start()
         self.addCleanup(patcher.stop)
         return calls
+
+    def hand_off(self, path, role, outcome, details):
+        """What a role does under contract 8: submit its report (here the legacy markdown) and return the
+        handoff_id, or an empty one when the workflow rejects it."""
+        report = Path(self.temporary.name) / "handoff-input.md"
+        report.write_text(details or "", encoding="utf-8")
+        try:
+            output = self.board.workflow(path, "handoff", "submit", "example", "--role", role, "--outcome", outcome,
+                                         "--input", str(report),
+                                         autonomy=self.board.autonomy_environment(self.board.load("example")))
+        except board_module.WorkflowError as error:
+            self.rejected = getattr(self, "rejected", []) + [str(error)]
+            missing = re.search(r"missing closures: \[([^\]]*)\]", str(error))
+            if not (self.self_correct and missing):
+                return ""
+            # The agent reads the rejection in its turn, rechecks the findings and submits again.
+            closures = "".join(f"\n- Verified: {ident.strip(chr(39))} | 7 filas exportadas"
+                               for ident in missing[1].split(", "))
+            return self.hand_off(path, role, outcome, details + closures)
+        return json.loads(output)["handoff_id"]
 
     def test_retry_resumes_visual_with_existing_functional_evidence(self):
         calls = self.run_visual(["accept"], interrupt_visual=True)
@@ -1700,7 +1725,7 @@ for size in ("default", "stress"):
         self.assertEqual((state.get("error"), state["stage"]), (None, "implementation"))
         self.assertEqual([role for role, _ in calls],
                          ["implementer", "validator", "visual", "implementer", "validator", "visual"])
-        self.assertIn("Findings of the last validation: none.", calls[4][1])
+        self.assertIn('"open_findings": []', calls[4][1])
         self.assertIn("Files the repair changed: app.txt.", calls[4][1])
 
     def test_a_failing_typecheck_prevents_validation(self):
@@ -1751,7 +1776,9 @@ for size in ("default", "stress"):
         calls = self.run_visual([], omit_delivery=True)
         self.act("start")
         state = self.act("approve")
-        self.assertIn("Run verify-handoff", state["error"])
+        # The workflow rejected the handoff inside the session; without a handoff_id the board never accepts it.
+        self.assertIn("Run verify-handoff", self.rejected[-1])
+        self.assertEqual(state["reason"], "contract")
         self.assertNotIn("validator", [role for role, _ in calls])
 
     def advance_shared_base(self):
@@ -1842,11 +1869,83 @@ for size in ("default", "stress"):
         self.assertEqual([item["outcome"] for item in state["handoffs"] if item["role"] == "validator"],
                          ["revise", "block", "revise", "revise", "revise"])
 
+    def test_e5_closure_is_demanded_inside_the_session_and_applied_at_once(self):
+        returned = ("revise", "# Validation\n\n- Verdict: revise\n- Finding: EXP-VAL-01 | El CSV sale vacío")
+        accepted = ("accept", "# Validation\n\n- Verdict: accept\n- Criterion: run | app.txt contains output")
+        calls = self.run_visual([], visual=False, functional=[returned, accepted])
+        self.self_correct = True
+        self.act("start")
+        calls.clear()
+        state = self.act("approve")
+        self.assertEqual((state.get("error"), state["stage"]), (None, "implementation"))
+        self.assertEqual([role for role, _ in calls], ["implementer", "validator", "implementer", "validator"])
+        self.assertIn('"open_findings": [{"id": "EXP-VAL-01"', calls[3][1])
+        self.assertIn("missing closures: ['EXP-VAL-01']", self.rejected[-1])
+        ledger = json.loads((Path(state["path"]) / "docs/features/example/handoff-ledger.json").read_text())
+        finding = ledger["findings"]["functional:EXP-VAL-01"]
+        self.assertEqual((finding["state"], finding["closure"]), ("closed", "7 filas exportadas"))
+        self.assertEqual(state["findings"]["functional:EXP-VAL-01"]["state"], "closed")
+        self.assertIn("- Verified: EXP-VAL-01 | 7 filas exportadas",
+                      (Path(state["path"]) / "docs/features/example/validation.md").read_text())
+        self.assertEqual(state["handoffs"][-1]["handoff"], ledger["handoffs"][-1]["id"])
+
+    def test_e6_a_result_without_handoff_id_is_corrected_once_then_contract_error(self):
+        calls = self.run_visual([], visual=False)
+        self.ignore_contract = {"validator"}
+        self.act("start")
+        calls.clear()
+        state = self.act("approve")
+        self.assertEqual([role for role, _ in calls], ["implementer", "validator", "validator"], state.get("error"))
+        self.assertEqual(self.resumes[-1], ("validator", "s-validator"))
+        self.assertTrue(calls[-1][1].startswith("The board rejected your handoff: the result has no handoff_id: "
+                                                "run `handoff submit example --role validator --outcome accept"))
+        self.assertEqual((state["reason"], state["stage"]), ("contract", "design"))
+        self.assertIn("no cumple el contrato", state["error"])
+        self.assertFalse(state["handoffs"][-1]["passed"])
+        self.assertTrue((Path(state["path"]) / "app.txt").is_file())
+        # A forged handoff_id is no better than a missing one.
+        problems, _ = self.board.contract_problems(Path(state["path"]), "validator",
+                                                   {"handoff_id": "h-99", "outcome": "accept"},
+                                                   self.board.flow.values("example"), 0)
+        self.assertIn("not a sealed handoff", problems[0])
+        # The instruction of a retry reaches the prompt of the resumed step.
+        self.ignore_contract = set()
+        state = self.act("retry", "Comprueba también la exportación CSV")
+        self.assertEqual((state.get("error"), state["stage"]), (None, "implementation"))
+        self.assertIn("User feedback from the board: Comprueba también la exportación CSV", calls[-1][1])
+        self.assertEqual(state["instructions"][-1]["author"], "user")
+
+    def test_a_contract_7_task_mid_revalidation_is_migrated_to_the_ledger(self):
+        returned = ("revise", "# Validation\n\n- Verdict: revise\n- Finding: EXP-VAL-01 | El CSV sale vacío")
+        accepted = ("accept", "# Validation\n\n- Verdict: accept\n- Criterion: run | app.txt contains output")
+        calls = self.run_visual([], visual=False, interrupt_repair=True, functional=[returned, accepted])
+        self.self_correct = True
+        self.act("start")
+        state = self.act("approve")
+        self.assertIn("Interrupción", state["error"])
+        # The same task as a contract 7 board left it: findings only in its state, no ledger.
+        folder = Path(state["path"]) / "docs/features/example"
+        (folder / "handoff-ledger.json").unlink()
+        state["contract"] = 7
+        state["findings"] = {"functional:EXP-VAL-01": {"id": "EXP-VAL-01", "category": "functional",
+                                                       "evidence": "El CSV sale vacío", "state": "open"}}
+        self.board.save(state)
+        state = self.act("retry", "Exporta todas las filas")
+        self.assertEqual((state.get("error"), state["stage"]), (None, "implementation"))
+        self.assertEqual((state["contract"], state["migrations"][-1]["from"]), (8, 7))
+        self.assertIn("Exporta todas las filas", calls[-2][1])
+        self.assertEqual(calls[-1][0], "validator")
+        self.assertIn('"open_findings": [{"id": "EXP-VAL-01"', calls[-1][1])
+        ledger = json.loads((folder / "handoff-ledger.json").read_text())
+        self.assertEqual(ledger["migrated"]["from_contract"], 7)
+        self.assertEqual(ledger["findings"]["functional:EXP-VAL-01"]["state"], "closed")
+
     def test_an_unsubstantiated_block_is_a_rejected_handoff(self):
         self.run_visual([], visual=False, functional=[("block", "I cannot continue")])
         self.act("start")
         state = self.act("approve")
-        self.assertIn("impedimento verificable", state["error"])
+        self.assertIn("blocker needs impediment, owner and resume_when", self.rejected[-1])
+        self.assertEqual(state["reason"], "contract")
         self.assertNotIn("blocked", state)
         self.assertFalse(state["handoffs"][-1]["passed"])
 
@@ -1876,7 +1975,8 @@ for size in ("default", "stress"):
         calls = self.run_visual(["accept"], tamper=True)
         self.act("start")
         state = self.act("approve")
-        self.assertIn("feature.md changed after the user approved it", state["error"])
+        self.assertIn("feature.md changed after the user approved it", self.rejected[-1])
+        self.assertEqual(state["reason"], "contract")
         self.assertNotIn("validator", [role for role, _ in calls])
 
     def test_a_visual_feature_needs_its_prototype_at_the_gate(self):
