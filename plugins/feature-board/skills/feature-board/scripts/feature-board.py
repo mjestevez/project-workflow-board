@@ -4174,7 +4174,8 @@ class Board:
                 if resume else role_prompt(state, role, task, False, self.flow, path, ref),
                 schema, path, self.args.timeout, log, f"Feature board · {name} · {role}", resume=resume, fields=fields,
                 protect=self.root, model=model, deny_read=tuple(spec.get("deny_read", ())),
-                max_read_lines=spec.get("max_read_lines", 0), autonomy=self.autonomy_environment(state)))
+                max_read_lines=spec.get("max_read_lines", 0),
+                autonomy={**self.autonomy_environment(state), **self.integration_variables(path)}))
         except AgentFailure as failure:
             if failure.run["failure"]["resume_same_session"] and failure.run["session"]:
                 with self.saving:
@@ -4669,6 +4670,26 @@ class Board:
         raise Blocked(f'{blocker["impediment"]}. Dueño: {blocker["owner"]}. Se reanuda cuando {blocker["resume_when"]}.'
                       f'\n\nCola de start.log:\n```\n{blocker["log_tail"]}\n```',
                       ["Reintentar: health ya responde"])
+
+    def integration_variables(self, path):
+        """The integration backend's variables for a role session in the worktree at path: the same state folder,
+        Compose project and port the workflow gives its own integration commands. An agent that runs the project's
+        integration script directly then reaches the backend the board started, instead of looking for another one.
+        The owner variable is never passed: sessions may check the backend, not stop it."""
+        try:
+            worktree = str(Path(path).resolve())
+            _, records = self.environment_records()
+        except (WorkflowError, OSError):
+            return {}
+        for record in records:
+            if record.get("worktree") and str(Path(record["worktree"]).resolve()) == worktree and record.get("home"):
+                values = {"WORKFLOW_INTEGRATION_STATE": record["home"], "WORKFLOW_INTEGRATION_WORKTREE": worktree}
+                if record.get("project"):
+                    values["WORKFLOW_INTEGRATION_PROJECT"] = record["project"]
+                if record.get("port"):
+                    values["WORKFLOW_INTEGRATION_PORT"] = str(record["port"])
+                return values
+        return {}
 
     def environment_records(self):
         """The integration environments the workflow recorded for this repository, one per worktree."""

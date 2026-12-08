@@ -683,6 +683,21 @@ class BoardTest(BoardCase):
         self.assertEqual(self.board.resume_node(state, "design:approve", "implementacion"), "implementacion")
         self.assertEqual(self.board.resume_node(state, "plan", "delta"), "delta")
 
+    def test_role_sessions_get_the_worktree_integration_variables(self):
+        worktree = self.root.parent / "worktrees" / "example"
+        worktree.mkdir(parents=True, exist_ok=True)
+        common = Path(self.board.git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=self.root))
+        home = common / "project-workflow-board" / "env" / "abc"
+        home.mkdir(parents=True)
+        (home / "env.json").write_text(json.dumps({"home": str(home), "project": "demo-abc", "port": 41000,
+                                                   "worktree": str(worktree)}))
+        values = self.board.integration_variables(worktree)
+        self.assertEqual(values["WORKFLOW_INTEGRATION_STATE"], str(home))
+        self.assertEqual(values["WORKFLOW_INTEGRATION_PROJECT"], "demo-abc")
+        self.assertEqual(values["WORKFLOW_INTEGRATION_PORT"], "41000")
+        self.assertNotIn(board_module.ENV_OWNER, values)
+        self.assertEqual(self.board.integration_variables(self.root), {})
+
     def test_close_waits_for_agents_or_stops_them(self):
         closed, release = threading.Event(), threading.Event()
         self.board.on_close = closed.set
