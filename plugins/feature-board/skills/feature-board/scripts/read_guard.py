@@ -7,7 +7,9 @@ call with exit code 2 and the reason on stderr when it would:
 
 - read a file the role may not read (`deny_read` patterns, such as `*.png` or `*/feature_list.json`);
 - read more than `max_lines` lines of a file at once, with the read tool or with cat, nl, head, tail or sed in a shell;
-- read again lines it already read in this session from a file that has not changed since.
+- read again lines it already read in this session from a file that has not changed since;
+- with `protect_backend`, stop or tear down the worktree's integration backend (`worktree-integration.sh stop`,
+  `docker compose down`, `docker stop`, `integration-stop`): the board owns it and keeps it up for the next role.
 
 Its settings come from the FEATURE_BOARD_GUARD environment variable, a JSON object with `max_lines`, `deny_read`,
 `state`, the folder where it remembers each session's reads, and `log`, a JSON Lines file where it records every
@@ -27,6 +29,13 @@ READ_TOOLS = {"read", "view", "view_image"}
 SHELL_TOOLS = {"bash", "shell", "local_shell", "exec_command"}
 WHOLE_FILE = {"cat", "nl", "less", "more", "bat"}
 SEPARATORS = {"&&", "||", ";", "|", "&", "\n"}
+# Commands that stop the integration backend the board owns.
+BACKEND_STOP = re.compile(
+    r"(?:^|[\s;&|(/])(?:worktree-integration\.sh\s+(?:stop|down)\b|integration-stop\b|"
+    r"docker(?:-compose|\s+compose)\b[^;&|\n]*\s(?:down|stop|kill|rm)\b|docker\s+(?:stop|kill|rm)\b|"
+    r"docker\s+(?:container|network)\s+(?:stop|kill|rm|prune)\b)")
+BACKEND_REASON = ("The board owns this worktree's integration backend and keeps it up for the next role: do not stop "
+                  "or tear it down. If it fails, report it as a blocker.")
 REDIRECTS = {">", ">>", "<<", "<<<", "2>", "&>", "<", "1>", "2>>"}
 
 
@@ -92,6 +101,7 @@ class Session:
 
 class Guard:
     def __init__(self, config, session, cwd):
+        self.config = config
         self.limit = int(config.get("max_lines") or 0)
         self.patterns = [item for item in config.get("deny_read", []) if isinstance(item, str)]
         self.session = Session(config.get("state"), session)
@@ -217,6 +227,11 @@ class Guard:
             return None
         if tool in READ_TOOLS:
             return self.read_tool(tool_input)
+        if tool in SHELL_TOOLS and self.config.get("protect_backend"):
+            text = tool_input.get("command") or tool_input.get("cmd")
+            text = " ".join(text) if isinstance(text, list) else text
+            if isinstance(text, str) and BACKEND_STOP.search(text):
+                return BACKEND_REASON
         if tool in SHELL_TOOLS:
             return self.shell(tool_input.get("command") or tool_input.get("cmd"), tool_input.get("workdir"))
         return None

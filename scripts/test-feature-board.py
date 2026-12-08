@@ -329,22 +329,136 @@ class BoardTest(BoardCase):
                 self.board.stop_environment(self.root)
             self.board.stop_environment(self.root, strict=False)
 
-    def test_networks_of_compose_projects_without_containers_are_removed(self):
+    def fake_backend(self, fields=""):
+        """A fake worktree-integration.sh with delays (FAKE_DELAY) and failures (FAKE_FAIL), committed so every
+        worktree has it; health passes while the state folder has `up`."""
+        (self.root / "fake-integration.sh").write_bytes(
+            b"#!/usr/bin/env bash\nstate=\"$WORKFLOW_INTEGRATION_STATE\"\ncase \"$1\" in\n"
+            b"  start) echo \"start $WORKFLOW_INTEGRATION_PROJECT\"\n"
+            b"    [ -n \"$FAKE_FAIL\" ] && { echo 'tomcat: connection refused'; exit 4; }\n"
+            b"    sleep \"${FAKE_DELAY:-0}\"; touch \"$state/up\" ;;\n"
+            b"  health) [ -f \"$state/up\" ] ;;\n"
+            b"  stop) [ \"$WORKFLOW_BOARD_ENV_OWNER\" = 1 ] || exit 9; rm -f \"$state/up\" ;;\nesac\n")
+        (self.root / "ENVIRONMENT.md").write_text(
+            "# Environment\n\n## Integration\n\n- `backend` — start: `bash fake-integration.sh start` — "
+            "health: `bash fake-integration.sh health` — stop: `bash fake-integration.sh stop` — "
+            "health_interval: 1 — health_failures: 1" + fields + "\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-m", "chore: add the fake backend")
+
+    def backend_state(self):
+        state = {"id": "example", "path": str(self.root), "stage": "implementation"}
+        self.board.save(state)
+        return state
+
+    def test_the_board_owns_the_backend_and_brings_it_back_before_the_next_role(self):
+        self.fake_backend(" — start_timeout: 20")
+        state = self.backend_state()
+        values = {"id": "example"}
+        self.assertEqual(self.board.ensure_ready(state, self.root, values)["state"], "ready")
+        self.assertEqual(state["environment"]["state"], "ready")
+        self.assertTrue(state["environment"]["projects"][0].startswith(state["environment"]["prefixes"][0]))
+        # The implementer tries to stop it: the guard blocks the command, and the workflow refuses without the
+        # board's variable even when the board's own process has it.
+        guard = subprocess.run([sys.executable, str(board_module.GUARD)], input=json.dumps(
+            {"tool_name": "Bash", "tool_input": {"command": "bash web/tools/worktree-integration.sh stop"},
+             "session_id": "s", "cwd": str(self.root)}), capture_output=True, encoding="utf-8",
+            env={**os.environ, "FEATURE_BOARD_GUARD": json.dumps({"protect_backend": True})})
+        self.assertEqual(guard.returncode, 2)
+        self.assertIn("board owns", guard.stderr)
+        with patch.dict(os.environ, {board_module.ENV_OWNER: "1"}):
+            refused = json.loads(self.board.workflow(self.root, "integration-stop"))
+        self.assertTrue(refused["refused"])
+        self.assertIn("integration-stop", " ".join(board_module.BOARD_RULES.split()))
+        # It falls anyway between stages: ensure_ready brings it back before the validator.
+        home = Path(self.board.environment_records()[0]) / next(
+            path.parent.name for path in self.board.environment_records()[0].glob("*/env.json"))
+        (home / "up").unlink()
+        output = self.board.ensure_ready(state, self.root, values)
+        self.assertEqual((output["state"], output["items"][0]["started"]), ("ready", True))
+        self.assertEqual(state["environment"]["history"][-1]["state"], "degraded")
+        # The board stops it when it removes the worktree.
         self.board.flow.cli.setdefault("commands", {})["integration-stop"] = ["integration-stop"]
+        self.board.stop_environment(self.root)
+        self.assertFalse((home / "up").exists())
+
+    def test_a_backend_that_never_gets_ready_blocks_the_item_with_its_log(self):
+        self.fake_backend(" — start_timeout: 5")
+        state = self.backend_state()
+        with patch.dict(os.environ, {"FAKE_FAIL": "1"}):
+            with self.assertRaises(board_module.Blocked) as raised:
+                self.board.ensure_ready(state, self.root, {"id": "example"})
+        blocker = state["blocker"]
+        self.assertEqual((blocker["owner"], blocker["resume_when"], blocker["cause"], blocker["exit"]),
+                         ("host/ENVIRONMENT.md", "`health` exit 0", "start_failed", 4))
+        self.assertIn("no responde", blocker["impediment"])
+        self.assertIn("connection refused", blocker["log_tail"])
+        self.assertIn("connection refused", str(raised.exception))
+        self.assertEqual(state["environment"]["state"], "absent")
+
+    def test_a_slow_start_is_retried_once_before_blocking(self):
+        self.fake_backend(" — start_timeout: 1")
+        state = self.backend_state()
         calls = []
+        original = self.board.cli
+        self.board.cli = lambda *args, **kwargs: calls.append(args[1]) or original(*args, **kwargs)
+        with patch.dict(os.environ, {"FAKE_DELAY": "60"}):
+            with self.assertRaises(board_module.Blocked):
+                self.board.ensure_ready(state, self.root, {"id": "example"})
+        self.assertEqual(calls, ["integration-ensure", "integration-ensure"])
+        self.assertEqual(state["blocker"]["cause"], "slow_start")
+
+    def test_two_worktrees_get_their_own_backend_at_the_same_time(self):
+        self.fake_backend(" — start_timeout: 20")
+        other = self.root.parent / "other-worktree"
+        self.git("worktree", "add", "-q", str(other))
+        results = {}
+
+        def ensure(path):
+            results[path] = self.board.ensure_ready({"id": "example"}, path, {"id": "example"}, branch="b")
+        threads = [threading.Thread(target=ensure, args=(path,)) for path in (self.root, other)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        first, second = (results[path]["items"][0] for path in (self.root, other))
+        self.assertEqual((first["state"], second["state"]), ("ready", "ready"))
+        self.assertNotEqual(first["port"], second["port"])
+        self.assertNotEqual(first["project"], second["project"])
+
+    def test_pruning_touches_only_abandoned_projects_of_the_board(self):
+        self.board.flow.cli.setdefault("commands", {})["integration-stop"] = ["integration-stop"]
+        folder = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir")) \
+            / "project-workflow-board" / "env"
+        for ident, project, worktree in (("a", "shop-wf-gone", self.root.parent / "removed"),
+                                         ("b", "shop-wf-live", self.root),
+                                         ("c", "shop-wf-starting", self.root.parent / "removed-too")):
+            (folder / ident).mkdir(parents=True)
+            (folder / ident / "env.json").write_text(json.dumps(
+                {"project": project, "prefix": "shop-wf-", "worktree": str(worktree)}), encoding="utf-8")
+        (folder / "prune.json").write_text(json.dumps({"shop-wf-gone": time.time() - 3600}), encoding="utf-8")
+        calls = []
+        real = board_module.command
 
         def docker(*args, **kwargs):
+            if args[0] != "docker":
+                return real(*args, **kwargs)
             calls.append(args)
             if args[1:3] == ("network", "ls"):
-                return "old_private\told\nlive_private\tlive"
-            if args[1] == "ps":
-                return "" if args[-1].endswith("=old") else "abc123"
+                return ("shop-wf-gone_default\tshop-wf-gone\nshop-wf-live_default\tshop-wf-live\n"
+                        "shop-wf-starting_default\tshop-wf-starting\nother_default\tother\n")
             return ""
         with patch.object(board_module.shutil, "which", return_value="/usr/bin/docker"), \
                 patch.object(board_module, "command", side_effect=docker):
-            self.assertEqual(self.pruner.temp_original(self.board), ["old_private"])
-        self.assertIn(("docker", "network", "rm", "old_private"), calls)
-        self.assertNotIn(("docker", "network", "rm", "live_private"), calls)
+            self.assertEqual(self.pruner.temp_original(self.board), ["shop-wf-gone_default"])
+        removed = [args[-1] for args in calls if args[1:3] == ("network", "rm")]
+        self.assertEqual(removed, ["shop-wf-gone_default"])
+        # The empty project seen for the first time waits PRUNE_GRACE before it goes.
+        self.assertIn("shop-wf-starting", json.loads((folder / "prune.json").read_text(encoding="utf-8")))
+
+    def test_an_old_workflow_without_integration_ensure_is_left_alone(self):
+        self.board.flow.cli["commands"].pop("integration-ensure", None)
+        self.assertIsNone(self.board.ensure_ready({"id": "example"}, self.root, {"id": "example"}))
 
     def test_closing_revalidates_only_when_the_update_can_affect_the_item(self):
         state = {"id": "example"}
@@ -2894,12 +3008,13 @@ class ReadGuardTest(unittest.TestCase):
         config = json.loads(seen["opencode"][1]["OPENCODE_CONFIG_CONTENT"])
         self.assertEqual(config["plugins"], [str(board_module.OPENCODE_GUARD)])
         self.assertTrue((board_module.OPENCODE_GUARD / "index.js").is_file())
-        # Without a guard setting nothing is added.
+        # Without read settings a role still gets the guard, only to protect the integration backend.
         seen.clear()
         with patch.object(board_module, "stream", fake_stream):
             board_module.execute("claude", "Go.", {}, self.root, 60, log)
-        self.assertNotIn("--settings", seen["claude"][0])
-        self.assertNotIn("FEATURE_BOARD_GUARD", seen["claude"][1])
+        self.assertIn("--settings", seen["claude"][0])
+        config = json.loads(seen["claude"][1]["FEATURE_BOARD_GUARD"])
+        self.assertEqual((config["max_lines"], config["deny_read"], config["protect_backend"]), (0, [], True))
 
     def test_without_settings_or_with_unknown_payloads_it_allows(self):
         self.config = {}

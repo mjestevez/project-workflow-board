@@ -71,6 +71,11 @@ CHILD_POLL = 8
 MAX_DIAGNOSES = 2
 # A preflight may start Docker or a database and wait for them: it gets longer than an ordinary CLI call.
 PREFLIGHT_TIMEOUT = 900
+# Only the board stops an integration backend: the workflow's integration-stop requires this variable, which
+# no agent session inherits.
+ENV_OWNER = "WORKFLOW_BOARD_ENV_OWNER"
+# A Compose project of the board's prefix is pruned only after this long without containers.
+PRUNE_GRACE = 600
 # Verify runs whose host failures stop the stage for the user instead of going to a repair.
 GATE_RUNS = {"gate", "gate-static"}
 # Workflow stage errors whose cause and cure the board knows: it handles them without a diagnostician session.
@@ -131,6 +136,9 @@ BOARD_RULES = (
     "work belongs, not a wrong branch, and the main checkout and other worktrees are off limits. Other features run "
     "at the same time in their own worktrees: their status never blocks this one. Never commit, "
     "switch branches or integrate: the board owns Git and closing. Leave checked changes in the worktree. "
+    "The board also owns this worktree's integration backend: it starts it before your turn and keeps it up for "
+    "the next role, so never stop, restart or tear it down (no `worktree-integration.sh stop`, `docker compose "
+    "down`, `docker stop` or `integration-stop`); if it fails, report it as a blocker. "
     "When you stop to ask the user, put the question in details and two to four short answers in options, one per "
     "line, your recommended answer first; otherwise leave options empty."
 )
@@ -708,7 +716,8 @@ def codex_environment():
 
 
 def role_environment(env=None, autonomy=None):
-    env = {**(os.environ if env is None else env), **(autonomy or {})}
+    env = {key: value for key, value in (os.environ if env is None else env).items() if key != ENV_OWNER}
+    env.update(autonomy or {})
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     return env
 
@@ -720,7 +729,7 @@ GUARDED_TOOLS = {"claude": "Read|Bash", "codex": "^(Bash|shell|exec_command|view
 
 def guard_environment(env, guard, log):
     """The environment of a session whose reads the guard checks (see read_guard.py), or env unchanged."""
-    if not guard or not (guard.get("max_lines") or guard.get("deny_read")):
+    if not guard or not (guard.get("max_lines") or guard.get("deny_read") or guard.get("protect_backend")):
         return env
     env = dict(os.environ if env is None else env)
     env["FEATURE_BOARD_GUARD"] = json.dumps({**guard, "state": str(Path(log).parent / "guard"),
@@ -859,7 +868,9 @@ def attempt(executor, prompt, schema, path, timeout, log, title="Feature board",
     (read_guard.py), which each executor runs before its tools: a PreToolUse hook in Claude and Codex, a plugin in
     OpenCode."""
     limits, limited_env = bot_access(executor, access["level"], access["dirs"]) if access else (None, None)
-    guard = {"max_lines": max_read_lines, "deny_read": list(deny_read)} if (max_read_lines or deny_read) else None
+    # Every board role also gets the guard's backend protection: no session stops the integration backend.
+    guard = {"max_lines": max_read_lines, "deny_read": list(deny_read), "protect_backend": True} \
+        if (max_read_lines or deny_read or not access) else None
     if executor == "codex":
         with tempfile.TemporaryDirectory() as temporary:
             schema_file = Path(temporary) / "schema.json"
@@ -2899,8 +2910,8 @@ class Board:
             self.record(state, "start", node, reason, job[0])
             state.setdefault("actions", []).append({"at": time.time(), "action": action, "node": node})
             state.update(running=job[0], started=time.time(), last=[job[0], job[1]], start_node=node)
-            for key in ("error", "blocked", "options", "halt_node", "conflict", "finish_reason", "paused", "needs_user",
-                        "reason"):
+            for key in ("error", "blocked", "blocker", "options", "halt_node", "conflict", "finish_reason", "paused",
+                        "needs_user", "reason"):
                 state.pop(key, None)
             if action not in {"retry", "diagnose"}:
                 state.pop("diagnosis", None)
@@ -3336,6 +3347,7 @@ class Board:
                     checkpoint["evidence"] = self.tree(path, exclude=fill(role["resume_evidence"], **values))
                 state["checkpoint"] = checkpoint
                 self.save(state)
+            self.ensure_ready(state, path, values, branch)
             if role.get("preflight"):
                 self.require_ready(self.cli(path, role["preflight"], values, timeout=PREFLIGHT_TIMEOUT))
             values.update(run["counts"])
@@ -4411,7 +4423,8 @@ class Board:
         if "integration-stop" not in self.flow.cli.get("commands", {}) or not Path(path).is_dir():
             return
         try:
-            output = json.loads(self.workflow(Path(path), *self.flow.command("integration-stop", {}), timeout=360))
+            output = json.loads(self.workflow(Path(path), *self.flow.command("integration-stop", {}), timeout=360,
+                                              autonomy={ENV_OWNER: "1"}))
             failed = output.get("failed") or []
         except (WorkflowError, ValueError, OSError, subprocess.SubprocessError) as error:
             failed = [{"item": "integration", "details": str(error)}]
@@ -4421,22 +4434,115 @@ class Board:
                                 + ". Páralo y pulsa Reintentar.")
         self.prune_networks()
 
+    def ensure_ready(self, state, path, values, branch=None):
+        """Hand the stage a ready integration backend: the board owns it (state["environment"]: absent, starting,
+        ready, degraded, stopping) and starts it before each role when it is down, under the workflow's deadline.
+        A slow_start is retried once; any other failure blocks the item with a structured blocker."""
+        if "integration-ensure" not in self.flow.cli.get("commands", {}):
+            return None
+        record = None if branch else state.setdefault("environment", {"state": "absent"})
+        attempts, was = 0, None
+        while True:
+            if record is not None:
+                was = record.get("state")
+                record.update(state="starting" if was != "ready" else "ready", checked=time.time())
+                self.save(state)
+            output = self.cli(path, "integration-ensure", values, timeout=PREFLIGHT_TIMEOUT)
+            if not isinstance(output, dict) or not output.get("items"):
+                if record is not None and record["state"] == "starting":
+                    record["state"] = "absent"
+                return output
+            attempts += 1
+            items = output["items"]
+            if output["state"] == "ready":
+                if record is not None:
+                    if was == "ready" and any(item.get("started") for item in items):
+                        # It fell between stages: the board brought it back before this role.
+                        record.setdefault("history", []).append({"state": "degraded", "at": time.time()})
+                    record.update(state="ready", since=output.get("since"), cause=None,
+                                  projects=sorted({item["project"] for item in items}),
+                                  prefixes=sorted({item["prefix"] for item in items}),
+                                  worktree=items[0].get("worktree"), port=items[0].get("port"))
+                    self.save(state)
+                return output
+            if output.get("cause") == "slow_start" and attempts == 1:
+                record_metric(self.store / f'{state["id"]}.agent.jsonl', environment="slow_start_retry",
+                              elapsed=output.get("elapsed"), at=time.time())
+                continue
+            break
+        blocker = {
+            "impediment": f'backend de integración no responde ({output.get("item")}): causa {output.get("cause")}, '
+                          f'{output.get("elapsed")} s, exit {output.get("exit")}',
+            "owner": "host/ENVIRONMENT.md", "resume_when": "`health` exit 0",
+            "cause": output.get("cause"), "elapsed": output.get("elapsed"), "exit": output.get("exit"),
+            "log_tail": output.get("log_tail", "")}
+        if record is not None:
+            record.update(state="absent", since=None, cause=output.get("cause"),
+                          prefixes=sorted({item["prefix"] for item in items}),
+                          projects=sorted({item["project"] for item in items}))
+        state["blocker"] = blocker
+        self.save(state)
+        raise Blocked(f'{blocker["impediment"]}. Dueño: {blocker["owner"]}. Se reanuda cuando {blocker["resume_when"]}.'
+                      f'\n\nCola de start.log:\n```\n{blocker["log_tail"]}\n```',
+                      ["Reintentar: health ya responde"])
+
+    def environment_records(self):
+        """The integration environments the workflow recorded for this repository, one per worktree."""
+        folder = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=self.root)) \
+            / "project-workflow-board" / "env"
+        records = []
+        for path in sorted(folder.glob("*/env.json")) if folder.is_dir() else ():
+            try:
+                records.append(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                continue
+        return folder, records
+
     def prune_networks(self):
-        """Remove the networks of Docker Compose projects that have no container left, stopped or running: what a
-        removed worktree's backend leaves behind, which exhausts Docker's default address pools."""
+        """Remove the networks of the board's own Compose projects that are certainly abandoned: the project has the
+        board's prefix (from ENVIRONMENT.md's `project:`, or the workflow's default), no live worktree owns it and it
+        has had no container, stopped or running, for PRUNE_GRACE seconds. Networks of other projects are never
+        touched, nor those of a worktree that is still starting its backend."""
         if "integration-stop" not in self.flow.cli.get("commands", {}) or not shutil.which("docker"):
             return []
         try:
+            folder, records = self.environment_records()
+            prefixes = {prefix for record in records for prefix in [record.get("prefix")] if prefix}
+            prefixes |= {prefix for state in self.states()
+                         for prefix in (state.get("environment") or {}).get("prefixes", []) if prefix}
+            if not prefixes:
+                return []
+            live = {str(Path(line[9:]).resolve()) for line in
+                    self.git("worktree", "list", "--porcelain", cwd=self.root).splitlines()
+                    if line.startswith("worktree ")}
+            live |= {str(Path(state["path"]).resolve()) for state in self.states() if state.get("path")}
+            owned = {record.get("project") for record in records
+                     if record.get("worktree") and str(Path(record["worktree"]).resolve()) in live
+                     and Path(record["worktree"]).is_dir()}
+            owned |= {project for state in self.states() if state.get("path") and Path(state["path"]).is_dir()
+                      for project in (state.get("environment") or {}).get("projects", [])}
+            marks_path = folder / "prune.json"
+            try:
+                marks = json.loads(marks_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                marks = {}
             listing = command("docker", "network", "ls", "--filter", "label=com.docker.compose.project", "--format",
                               '{{.Name}}\t{{.Label "com.docker.compose.project"}}', cwd=self.root, timeout=30)
-            removed = []
+            removed, now, seen = [], time.time(), {}
             for line in listing.splitlines():
                 name, _, project = line.partition("\t")
-                if not project or command("docker", "ps", "-aq", "--filter",
-                                          f"label=com.docker.compose.project={project}", cwd=self.root, timeout=30):
+                if not project or not any(project.startswith(prefix) for prefix in prefixes) or project in owned:
+                    continue
+                if command("docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={project}",
+                           cwd=self.root, timeout=30):
+                    continue
+                seen[project] = marks.get(project) or now
+                if now - seen[project] < PRUNE_GRACE:
                     continue
                 command("docker", "network", "rm", name, cwd=self.root, timeout=30)
                 removed.append(name)
+            folder.mkdir(parents=True, exist_ok=True)
+            marks_path.write_text(json.dumps(seen) + "\n", encoding="utf-8")
             return removed
         except (WorkflowError, OSError, subprocess.SubprocessError):
             return []
