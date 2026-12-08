@@ -1102,9 +1102,9 @@ class BoardTest(BoardCase):
         self.assertEqual(calls[-1][0], "validator")
 
     def test_too_many_plan_phases_block_the_feature(self):
-        state, calls = self.run_phases(["phase"] * 7)
-        self.assertEqual(state["blocked"], "La implementación pasó de 6 fases")
-        self.assertEqual(len([call for call in calls if call[0] == "implementer"]), 7)
+        state, calls = self.run_phases(["phase"] * 21)
+        self.assertEqual(state["blocked"], "La implementación pasó de 20 fases: el plan parece no avanzar")
+        self.assertEqual(len([call for call in calls if call[0] == "implementer"]), 21)
 
     def test_codex_and_claude_report_their_quota(self):
         day = Path(self.board.codex_home) / "sessions" / time.strftime("%Y/%m/%d")
