@@ -138,6 +138,11 @@ class BoardCase(unittest.TestCase):
         self.pruner = patch.object(board_module.Board, "prune_networks", return_value=[])
         self.pruner.start()
         self.addCleanup(self.pruner.stop)
+        # Keep the tests away from the host's Claude credentials and its usage endpoint.
+        self.real_claude_token = board_module.claude_token
+        token = patch.object(board_module, "claude_token", return_value=None)
+        token.start()
+        self.addCleanup(token.stop)
         with patch.object(board_module.Path, "cwd", return_value=root):
             self.board = board_module.Board(opts)
         if not self.strict_handoffs:
@@ -970,6 +975,69 @@ class BoardTest(BoardCase):
     def quota(self, percent, resets):
         self.board.quota = {"windows": [{"name": "5h", "percent": percent, "resets": resets}], "at": time.time()}
 
+    def test_claude_quota_comes_from_its_usage_endpoint_and_falls_back_to_the_stream(self):
+        self.board.args.executor = "claude"
+        body = {"five_hour": {"utilization": 19.0, "resets_at": "2026-12-09T15:10:00.230983+00:00"},
+                "seven_day": {"utilization": 43.0, "resets_at": "2026-12-14T17:00:00Z"}, "seven_day_opus": None}
+
+        class Response:
+            def __init__(self, data):
+                self.data = json.dumps(data).encode()
+
+            def read(self, *args):
+                return self.data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        requests = []
+
+        def urlopen(request, timeout):
+            requests.append(request)
+            return Response(body)
+
+        with patch.object(board_module, "claude_token", return_value="tok"), \
+                patch.object(board_module.urllib.request, "urlopen", side_effect=urlopen):
+            self.board.quota_view()
+            self.board.usage["thread"].join(5)
+            windows = self.board.snapshot()["quota"]["windows"]
+            self.assertEqual([(w["name"], w["percent"]) for w in windows], [("5h", 19.0), ("semana", 43.0)])
+            self.assertEqual(windows[1]["resets"], 1797267600)
+            self.assertEqual(requests[0].get_header("Authorization"), "Bearer tok")
+            # Within the next five minutes the board does not ask again.
+            self.board.read_quota()
+            self.assertEqual(len(requests), 1)
+        log = self.board.store / "example.agent.jsonl"
+        log.write_text(json.dumps({"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed_warning", "resetsAt": 1795760349, "rateLimitType": "five_hour"}}) + "\n")
+        failures = (board_module.urllib.error.HTTPError(board_module.CLAUDE_USAGE_URL, 401, "Unauthorized", {}, None),
+                    board_module.urllib.error.URLError("offline"))
+        for failure in failures:
+            self.board.usage["at"] = 0
+            with patch.object(board_module, "claude_token", return_value="tok"), \
+                    patch.object(board_module.urllib.request, "urlopen", side_effect=failure):
+                self.assertEqual(self.board.read_quota(log)["windows"], [
+                    {"name": "5h", "percent": self.board.pause_at, "resets": 1795760349}])
+        # Without a token there is no request at all.
+        self.board.usage["at"] = 0
+        with patch.object(board_module.urllib.request, "urlopen") as never:
+            self.board.read_quota(log)
+        never.assert_not_called()
+
+    def test_claude_token_comes_from_its_credentials_and_expires(self):
+        folder = Path(self.temporary.name) / "claude-config"
+        folder.mkdir()
+        credentials = {"claudeAiOauth": {"accessToken": "abc", "expiresAt": 2_000_000_000_000}}
+        (folder / ".credentials.json").write_text(json.dumps(credentials), encoding="utf-8")
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(folder)}), \
+                patch.object(board_module.sys, "platform", "linux"):
+            function = self.real_claude_token
+            self.assertEqual(function(now=1_900_000_000), "abc")
+            self.assertIsNone(function(now=2_100_000_000))
+
     def test_the_gate_holds_a_session_until_the_quota_resets(self):
         self.board.register("example")
         state = self.board.load("example")
@@ -1463,6 +1531,33 @@ class OrchestratorTest(BoardCase):
         self.assertIn("El emulador ya está instalado", prompts[0])
         self.assertTrue(state["orchestrator"]["adopted"])
         self.assertNotIn("error", state)
+
+    def test_the_card_shows_the_character_of_whoever_works(self):
+        self.board.args.executor = "claude"
+        self.board.register("example")
+        state = self.board.load("example")
+        state.update(running="approve", started=time.time() - 1, start_node="implementacion")
+        self.board.save(state)
+        self.board.avatars["example"] = "conductor"
+        log = self.board.store / "example.agent.jsonl"
+        flow = self.board.flow
+
+        def avatar_after(*events):
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write("".join(json.dumps(event) + "\n" for event in events))
+            self.board.refresh_feed(state)
+            return self.view()["avatar"]
+
+        launch = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Agent",
+                                                                "input": {"subagent_type": "validator"}}]}}
+        own = {"type": "assistant", "parent_tool_use_id": "t1", "message": {"content": [
+            {"type": "tool_use", "name": "Bash", "input": {"command": "./gradlew test"}}]}}
+        back = {"type": "assistant", "message": {"content": [{"type": "text", "text": "El validador acepta"}]}}
+        self.assertEqual(avatar_after(launch), flow.roles["validator"]["avatar"])
+        self.assertEqual(avatar_after(own), flow.roles["validator"]["avatar"])
+        self.assertEqual(avatar_after(back), flow.orchestrator["avatar"])
+        self.assertEqual(flow.orchestrator["avatar"], "conductor")
+        self.assertNotEqual(flow.roles["validator"]["avatar"], "conductor")
 
     def test_codex_subagent_launches_come_from_the_guard_log(self):
         # codex exec --json reports no subagent launch, but the guard sees each subagent's name on its tool calls.

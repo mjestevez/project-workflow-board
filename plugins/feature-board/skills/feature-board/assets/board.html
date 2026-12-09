@@ -798,6 +798,28 @@ const BUDDIES = {
       blocked: [1, blink(VISOR())],
     },
   },
+  // The orchestrator: a conductor with wild white hair, a tailcoat, a red bow tie and a baton.
+  conductor: {
+    rows: [
+      "...W..WWWW..W...",
+      "..WWWWWWWWWWWW..",
+      "..WWSSSSSSSSWW..",
+      "...WSSSSSSSSW...",
+      "....SSSSSSSS....",
+      "....SKSSSSKS....",
+      "....SSSKKSSS....",
+      ".....SSSSSS.....",
+      "...KKKWWWWKKK...",
+      "..KKKRRkkRRKKK..",
+      "..KKKKWWWWKKKK..",
+      "..KKKKWWWWKKKK.W",
+      "..KKKKKWWKKKKKW.",
+      "..SS.KKKKKK.SS..",
+      "....KK....KK....",
+      "...KKK....KKK...",
+    ],
+    acts: {},
+  },
   // Archivist with her hair in a bun, glasses, a grey cardigan and a folder to stamp.
   archivist: {
     rows: [
@@ -856,6 +878,13 @@ const STAMP = [[[10, 8, "R"], [11, 8, "R"], [10, 9, "K"], [11, 9, "K"]], [[10, 9
   [[10, 8, "R"], [11, 8, "R"], [10, 9, "K"], [11, 9, "K"], [9, 12, "R"], [10, 12, "R"], [11, 12, "R"]]].map((stamp) => [...LENS(), ...stamp]);
 BUDDIES.archivist.acts = { edit: [1.5, STAMP], read: [2, [LENS(-1), LENS(1)]], run: [1.5, STAMP], search: [1.6, [LENS(-1), LENS(1)]],
   think: [1.5, STAMP], blocked: [1, blink(LENS())] };
+
+// The conductor beats time with the baton: up, rest, down.
+const BEAT = [[[15, 11, "."], [14, 11, "W"], [14, 10, "W"], [14, 9, "Y"]], [], [[15, 11, "."], [15, 12, "W"]]];
+BUDDIES.conductor.acts = { edit: [.9, BEAT.map((beat) => [...EYES(0, 1), ...beat])],
+  read: [2, [EYES(0, 1), EYES(1, 1), EYES(1, 1), EYES(0, 1)]], run: [.9, BEAT.map((beat) => [...EYES(), ...beat])],
+  search: [1.6, [EYES(-1), EYES(1)]], think: [1.8, [1, 2, 3].map((n) => [...EYES(1, -1), ...DOTS(n)])],
+  blocked: [1, blink(EYES())] };
 
 // Asleep while paused: the character dims and Zs drift up from its head.
 const ZED = (x, y) => [[x, y], [x + 1, y], [x + 2, y], [x + 1, y + 1], [x, y + 2], [x + 1, y + 2], [x + 2, y + 2]].map(([a, b]) => [a, b, "g"]);
@@ -933,12 +962,15 @@ function when(seconds) {
 }
 
 function renderQuota() {
-  // Codex reports the account's quota; Claude only warns near the limit; OpenCode reports nothing.
+  // Codex and Claude report the account's quota (Claude through its usage endpoint); OpenCode reports nothing.
   const quota = state.quota, shown = ["codex", "claude"].includes(state.executor);
   $("quota").hidden = !shown;
   if (!shown) return;
   const windows = (quota && quota.windows || []).filter((w) => w.percent != null);
-  $("quota-v").textContent = windows.length ? windows.map((w) => `${w.name} ${Math.max(0, 100 - Math.round(w.percent))} %${w.resets && w.name === "5h" ? ` · ${when(w.resets)}` : ""}`).join(" · ") : "sin datos";
+  // Claude's stream may say only that the window is fine, with no percent: show that and when it renews.
+  const fine = (quota && quota.windows || []).filter((w) => w.percent == null && w.resets);
+  $("quota-v").textContent = windows.length ? windows.map((w) => `${w.name} ${Math.max(0, 100 - Math.round(w.percent))} %${w.resets && w.name === "5h" ? ` · ${when(w.resets)}` : ""}`).join(" · ")
+    : fine.length ? fine.map((w) => `${w.name} OK · ${when(w.resets)}`).join(" · ") : "sin datos";
   $("quota").classList.toggle("hot", windows.some((w) => w.percent >= state.pause_at));
 }
 

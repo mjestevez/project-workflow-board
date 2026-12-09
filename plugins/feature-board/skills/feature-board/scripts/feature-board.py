@@ -1,5 +1,5 @@
 import argparse
-from datetime import date
+from datetime import date, datetime
 import hashlib
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -126,7 +126,10 @@ STRING_RULE = ("Every field is a single JSON string, never a list, object, numbe
 # Without a subject rule in the manifest, any one-line subject is valid.
 SUBJECT_RULE = "a one-line commit subject that summarizes the change"
 # Pixel characters the board can draw for a role's agent; a role without avatar gets the robot.
-AVATARS = ("developer", "planner", "designer", "inspector", "photographer", "doctor", "archivist", "mechanic", "robot")
+AVATARS = ("developer", "planner", "designer", "inspector", "photographer", "doctor", "archivist", "mechanic", "robot",
+           "conductor")
+# The orchestrator's character when the manifest names none; the robot is the operator's.
+ORCHESTRATOR_AVATAR = "conductor"
 # The board's operator: a chat with an agent of the board's executor that fixes what blocks the board.
 BOT_LEVELS = ("read", "board", "full")
 BOT_FIELDS = ("reply", "level", "action")
@@ -627,6 +630,57 @@ def codex_limits(home, now=None):
     return max(readings, key=lambda reading: reading[0])[1] if readings else None
 
 
+CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+# How often the board asks Claude's usage endpoint, at most.
+CLAUDE_USAGE_TTL = 300
+CLAUDE_USAGE_WINDOWS = (("five_hour", "5h"), ("seven_day", "semana"))
+
+
+def claude_token(now=None):
+    """Claude Code's OAuth access token, from the macOS keychain or its credentials file; None when there is none or
+    it expired. It is only sent to Claude's own usage endpoint."""
+    texts = []
+    if sys.platform == "darwin":
+        try:
+            texts.append(subprocess.run(["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
+                                        capture_output=True, text=True, timeout=10).stdout)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    folder = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    try:
+        texts.append((folder / ".credentials.json").read_text(encoding="utf-8"))
+    except OSError:
+        pass
+    for text in texts:
+        try:
+            oauth = json.loads(text).get("claudeAiOauth") or {}
+        except (ValueError, AttributeError):
+            continue
+        token, expires = oauth.get("accessToken"), oauth.get("expiresAt")
+        if isinstance(token, str) and token and not (
+                isinstance(expires, (int, float)) and expires / 1000 < (now or time.time())):
+            return token
+    return None
+
+
+def claude_usage(token, timeout=10):
+    """The account's 5-hour and weekly windows from Claude's usage endpoint, as {name, percent, resets}."""
+    request = urllib.request.Request(CLAUDE_USAGE_URL, headers={
+        "Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20", "User-Agent": "feature-board"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        data = json.load(response)
+    windows = []
+    for key, name in CLAUDE_USAGE_WINDOWS:
+        window = data.get(key) if isinstance(data, dict) else None
+        if isinstance(window, dict) and isinstance(window.get("utilization"), (int, float)):
+            try:
+                resets = datetime.fromisoformat(str(window.get("resets_at")).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                resets = None
+            windows.append({"name": name, "percent": float(window["utilization"]), "resets": resets})
+    return windows or None
+
+
 def claude_limits(text, threshold):
     """The quota in the last rate_limit_event of a Claude stream. Its utilization is optional, so a warning counts as
     the threshold and a rejection as exhausted; resetsAt may come in seconds or milliseconds."""
@@ -1076,7 +1130,7 @@ class Manifest:
         guide = self.orchestrator.get("guide")
         need(isinstance(guide, str) and (self.folder / guide).is_file()
              and self.orchestrator.get("profile") in (None, *self.profiles)
-             and self.orchestrator.get("avatar", "robot") in AVATARS,
+             and self.orchestrator.get("avatar", ORCHESTRATOR_AVATAR) in AVATARS,
              "orchestrator needs its guide, an existing file of the skill, a known profile and avatar")
         need(all(type(value) is int and value > 0 for value in self.budgets.values())
              and set(self.budgets) == set(DEFAULT_BUDGETS),
@@ -1146,7 +1200,16 @@ class Manifest:
     def node_avatar(self, node):
         """The character of the role shown on a node, for a paused item the board no longer remembers."""
         role = next((role for role in self.roles.values() if role.get("node") == node), None)
-        return role.get("avatar", "robot") if role else self.orchestrator.get("avatar", "robot")
+        return role.get("avatar", "robot") if role else self.orchestrator.get("avatar", ORCHESTRATOR_AVATAR)
+
+    def step_avatar(self, item):
+        """The character of whoever did a step: the launched role on a launch, the subagent on its own steps, the
+        orchestrator otherwise (its subagents run in the foreground, so its own step means they ended)."""
+        name = item.get("launch")
+        if name not in self.roles:
+            name = next((key for key, role in self.roles.items() if role["label"] == item.get("who")), None)
+        return (self.roles[name].get("avatar", "robot") if name
+                else self.orchestrator.get("avatar", ORCHESTRATOR_AVATAR))
 
     def visible_near(self, node, visible, forward):
         """The node itself when visible, else the nearest visible main-lane node after it (or before it)."""
@@ -1795,6 +1858,7 @@ class Board:
         self.codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
         # The executor's last quota reading, shared by every item, and the user's choices about it per item.
         self.quota = None
+        self.usage = {"at": 0, "windows": None, "thread": None}
         self.notices = {}
         self.acknowledged = set()
         self.stopping = set()
@@ -2286,7 +2350,7 @@ class Board:
                 "settings": {**settings, "active": len(active), "busy": self.busy(),
                              "queue_ready": len(self.ready_queue()),
                              "modes": {key: mode["label"] for key, mode in modes.items()}},
-                "features": features, "closing": self.closing, "quota": self.quota, "pause_at": self.pause_at,
+                "features": features, "closing": self.closing, "quota": self.quota_view(), "pause_at": self.pause_at,
                 "maintenance": self.maintenance, "bot": self.bot.view(), "migration": self.migration()}
 
     def spent(self, ident):
@@ -2430,6 +2494,8 @@ class Board:
                         except WorkflowError:
                             pass
                     self.add_step(feed, item)
+                    if name == state["id"]:
+                        self.avatars[name] = self.flow.step_avatar(item)
         except OSError:
             pass
         if feed["children"] and time.time() - feed["polled"] >= CHILD_POLL:
@@ -2443,6 +2509,8 @@ class Board:
                 steps = child_steps(export, child["who"], child["seen"])
                 for item in steps:
                     self.add_step(feed, item)
+                if steps and name == state["id"]:
+                    self.avatars[name] = self.flow.step_avatar(steps[-1])
                 if steps:
                     child["seen"] = max(item["at"] for item in steps)
 
@@ -3200,7 +3268,7 @@ class Board:
         model = self.flow.model(profile, self.args.executor)
         self.model_view[ident] = f'{model["model"]} · {model.get("effort", "")}'.rstrip(" ·") if model else None
         self.roles[ident] = spec.get("label", "Orquestador")
-        self.avatars[ident] = spec.get("avatar", "robot")
+        self.avatars[ident] = spec.get("avatar", ORCHESTRATOR_AVATAR)
         guard = {**guard_config(self.flow, state, setup=self.setup_commands(state, path)), "permits": str(self.permits(state))}
         schema = {"type": "object", "additionalProperties": False,
                   "properties": {field: {"type": "string"} for field in TURN_FIELDS}, "required": list(TURN_FIELDS)}
@@ -3479,12 +3547,35 @@ class Board:
         try:
             if self.args.executor == "codex":
                 windows = codex_limits(self.codex_home)
-            elif self.args.executor == "claude" and log is not None and log.exists():
-                windows = claude_limits(log.read_text(encoding="utf-8", errors="replace")[start:], self.pause_at)
+            elif self.args.executor == "claude":
+                windows = self.claude_usage()
+                if not windows and log is not None and log.exists():
+                    windows = claude_limits(log.read_text(encoding="utf-8", errors="replace")[start:], self.pause_at)
         except (OSError, ValueError):
             windows = None
         if windows:
             self.quota = {"windows": windows, "at": time.time()}
+        return self.quota
+
+    def claude_usage(self):
+        """Claude's windows from its usage endpoint, asked at most every CLAUDE_USAGE_TTL seconds; None without a
+        token or when the endpoint fails, so the stream's rate limit events are used instead."""
+        if time.time() - self.usage["at"] >= CLAUDE_USAGE_TTL:
+            self.usage["at"] = time.time()
+            try:
+                token = claude_token()
+                self.usage["windows"] = claude_usage(token) if token else None
+            except (OSError, ValueError, urllib.error.URLError):
+                self.usage["windows"] = None
+        return self.usage["windows"]
+
+    def quota_view(self):
+        """The quota for the header. With Claude the board asks its usage endpoint in the background, so the header
+        shows it before the first session too."""
+        if self.args.executor == "claude" and time.time() - self.usage["at"] >= CLAUDE_USAGE_TTL and not (
+                self.usage["thread"] and self.usage["thread"].is_alive()):
+            self.usage["thread"] = threading.Thread(target=self.read_quota, daemon=True)
+            self.usage["thread"].start()
         return self.quota
 
     def over_quota(self):
