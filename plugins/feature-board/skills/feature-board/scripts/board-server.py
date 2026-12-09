@@ -441,6 +441,9 @@ def handler(catalog, origins, password, lan=None):
                 return self.reply(404, message_page("Tablero cerrado"))
             body = b'{"mode":"idle"}' if close else self.body() if self.command == "POST" else None
             headers = {"X-Board-Token": info["token"], "Content-Type": "application/json"}
+            # A video player asks for byte ranges: pass the range on and its answer back.
+            if self.headers.get("Range"):
+                headers["Range"] = self.headers["Range"]
             with closing(http.client.HTTPConnection("127.0.0.1", info["port"], timeout=45)) as backend:
                 backend.request(self.command, path, body=body, headers=headers)
                 try:
@@ -454,6 +457,9 @@ def handler(catalog, origins, password, lan=None):
                 kind = response.getheader("Content-Type", "application/octet-stream")
                 self.send_response(response.status)
                 self.headers_for(kind, response.getheader("Content-Length"))
+                for name in ("Accept-Ranges", "Content-Range"):
+                    if response.getheader(name):
+                        self.send_header(name, response.getheader(name))
                 if kind.startswith("text/html") and path != "/":
                     self.send_header("Content-Security-Policy", "sandbox allow-scripts")
                 if path == "/api/events":
