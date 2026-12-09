@@ -51,6 +51,8 @@ IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".we
 VIDEOS = {".mp4": "video/mp4", ".webm": "video/webm"}
 MEDIA = {**IMAGES, **VIDEOS}
 QUIET_AFTER = 300
+# The closing column shows only the latest closed items, from the board and from the index.
+CLOSED_SHOWN = 10
 # Reasoning effort levels a model profile may ask for; Codex and Claude Code accept the same names.
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Subscription quota: no agent session starts while a window is at or above this percent (--pause-at). The board
@@ -1794,6 +1796,14 @@ class StateStore:
             self.snapshot(ident).unlink(missing_ok=True)
 
 
+def closed_at(value):
+    """The timestamp of an index's closing date (YYYY-MM-DD, local midnight), or None."""
+    try:
+        return time.mktime(date.fromisoformat(str(value)[:10]).timetuple())
+    except (TypeError, ValueError):
+        return None
+
+
 def open_attempt(state, action, versions):
     """Start a stage attempt: its action, when, and the versions that run it."""
     attempts = state.setdefault("attempts", [])
@@ -2335,6 +2345,7 @@ class Board:
                 "repair_log": state.get("repair_log", []), "spent": self.spent(state["id"]),
                 "quota_notice": self.notices.get(state["id"], "") if running else "",
             })
+        features = self.closed_elsewhere(features, entries, states)
         by_id = {entry["id"]: entry for entry in entries}
         for feature in features:
             feature["depends_on"] = [
@@ -2351,6 +2362,24 @@ class Board:
                              "modes": {key: mode["label"] for key, mode in modes.items()}},
                 "features": features, "closing": self.closing, "quota": self.quota_view(), "pause_at": self.pause_at,
                 "maintenance": self.maintenance, "bot": self.bot.view(), "migration": self.migration()}
+
+    def closed_elsewhere(self, features, entries, states):
+        """Add the index's closed items the board has no state for (closed in another session), read-only, and keep
+        only the CLOSED_SHOWN latest closed items, by closing time and then by index order."""
+        archived = {path.stem for path in (self.store / "archived").glob("*.json")}
+        for entry in entries:
+            if entry["id"] in states or entry["id"] in archived or entry["status"] not in self.flow.items["done"]:
+                continue
+            features.append({"id": entry["id"], "title": entry["title"], "node": self.flow.rest["done"],
+                             "status": "done", "detail": "", "stage": "done", "external": True,
+                             "summary": "Cerrada fuera del tablero.", "ended_at": entry["closed"], "updated": 0})
+        order = {entry["id"]: position for position, entry in enumerate(entries)}
+        closed = {entry["id"]: entry["closed"] for entry in entries}
+        latest = sorted((feature for feature in features if feature["status"] == "done"),
+                        key=lambda feature: (feature.get("ended_at") or closed.get(feature["id"]) or feature["updated"]
+                                             or 0, order.get(feature["id"], -1)), reverse=True)
+        shown = {feature["id"] for feature in latest[:CLOSED_SHOWN]}
+        return [feature for feature in features if feature["status"] != "done" or feature["id"] in shown]
 
     def spent(self, ident):
         """The agent time and tokens an item has used since it started, from its sessions' metrics (older boards'
@@ -2395,7 +2424,8 @@ class Board:
         fields = self.flow.fields
         ident = entry.get(fields["id"])
         return {"id": ident, "title": entry.get(fields["title"]) or ident, "status": entry.get(fields["status"]),
-                "depends_on": entry.get(fields["depends_on"]) or []}
+                "depends_on": entry.get(fields["depends_on"]) or [],
+                "closed": closed_at(entry.get(fields.get("closed", "closed")))}
 
     def entry(self, path, ident):
         """The item's own entry in the index of a worktree, with the manifest's field names."""

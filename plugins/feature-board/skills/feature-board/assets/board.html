@@ -988,7 +988,7 @@ function renderPanel(full) {
   const f = feature();
   if (!f) { $("panel").classList.remove("open"); selected = null; return; }
   $("p-title").textContent = f.title;
-  $("p-sub").textContent = `${f.id} · ${LABELS[f.node]} · ${BADGES[f.status] || f.status}${f.branch ? " · " + f.branch : ""}`;
+  $("p-sub").textContent = `${f.id} · ${LABELS[f.node]} · ${BADGES[f.status] || f.status}${f.branch ? " · " + f.branch : ""}${f.external ? " · fuera del tablero" : ""}`;
   const tabs = [["summary", "Resumen"]];
   (f.artifacts || []).forEach((a) => tabs.push(["art:" + a.id, a.label]));
   if (f.branch) tabs.push(["diff", "Diff"]);
@@ -1125,7 +1125,7 @@ function renderFoot(f, full) {
     html = `<textarea id="feedback" placeholder="Instrucción opcional para el orquestador al reintentar"></textarea>`;
     buttons = `<button class="btn hot" data-act="retry" title="El orquestador busca la causa, se recupera y sigue"><span class="action-icon" aria-hidden="true">↻</span>Reintentar</button>`;
   }
-  if (f.status === "done") buttons = `<button class="btn" data-act="archive">Quitar del tablero</button>`;
+  if (f.status === "done" && !f.external) buttons = `<button class="btn" data-act="archive">Quitar del tablero</button>`;
   if (f.status === "working" || f.status === "queued") buttons = f.pausing ? (f.pausing === "step" ? `<button class="btn" data-act="resume">No pausar</button><button class="btn" data-pause="now" title="Detiene ya al agente; se pierde lo que lleva de esta sesión">Pausar ya</button>` : "")
     : `<button class="btn" data-pause="now" title="Detiene ya al agente; se pierde lo que lleva de esta sesión">Pausar ya</button><button class="btn go" data-pause="step" title="Deja terminar la sesión del agente y no empieza la siguiente"><small>Recomendada</small>Pausar al acabar la sesión</button>`;
   if (f.status === "paused") buttons = f.paused_by_user ? `<button class="btn hot" data-act="resume">Reanudar</button>`

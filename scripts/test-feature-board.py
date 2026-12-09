@@ -613,6 +613,32 @@ class BoardTest(BoardCase):
         self.assertEqual(view["node"], "implementacion")
         self.assertIn("reparacion", [item["node"] for item in view["trail"]])
 
+    def test_items_closed_outside_the_board_show_at_the_closing_node(self):
+        closed = entry("elsewhere", status="done") | {"closed": "2026-01-05"}
+        self.write_index([entry("example"), entry("other"), entry("later", depends_on=["example"]), closed])
+        self.git("commit", "-am", "docs(features): close elsewhere")
+        view = self.view("elsewhere")
+        self.assertEqual((view["node"], view["status"], view["external"]), (self.board.flow.rest["done"], "done", True))
+        self.assertNotIn("branch", view)
+        self.assertEqual(view["ended_at"], board_module.closed_at("2026-01-05"))
+        self.assertEqual(self.view()["status"], "ready")
+
+    def test_the_closing_node_keeps_only_the_latest_closed_items(self):
+        elsewhere = [entry(f"old-{day:02d}", status="done") | {"closed": f"2026-01-{day:02d}"} for day in range(1, 12)]
+        elsewhere.append(entry("same-day", status="done") | {"closed": "2026-01-11"})
+        self.write_index([entry("example"), entry("other"), entry("later", depends_on=["example"]), *elsewhere])
+        self.git("commit", "-am", "docs(features): close elsewhere")
+        self.board.register("other")
+        state = self.board.load("other")
+        state.update(stage="done", ended_at=board_module.closed_at("2026-01-03") + 3600)
+        self.board.save(state)
+        closed = [item for item in self.board.snapshot()["features"] if item["status"] == "done"]
+        # The board's own closing time competes with the index dates; the oldest ones are left out.
+        self.assertEqual({item["id"] for item in closed},
+                         {"same-day", "other", *(f"old-{day:02d}" for day in range(4, 12))})
+        self.assertEqual(len(closed), board_module.CLOSED_SHOWN)
+        self.assertEqual({item["id"]: item["status"] for item in self.board.snapshot()["features"]}["example"], "ready")
+
     def test_repair_loops_are_shown(self):
         self.board.register("example")
         state = self.board.load("example")
