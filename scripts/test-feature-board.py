@@ -1328,11 +1328,14 @@ class BoardTest(BoardCase):
         self.assertEqual(claude[claude.index("--model") + 1:claude.index("--model") + 4], ["haiku", "--effort", "medium"])
         self.assertFalse(any("model=" in part for part in seen[3]))
 
-    def test_queue_respects_task_limit_and_retains_slots_between_stages(self):
+    def test_an_item_waiting_for_the_user_frees_its_slot_and_resumes_first_in_the_queue(self):
         release = threading.Event()
+        seen = []
 
         def agent(state, event):
-            release.wait(10)
+            seen.append((state["id"], event["type"]))
+            if state["id"] == "other":
+                release.wait(10)
             raise board_module.Blocked("Continue?", [])
 
         self.board.turn = agent
@@ -1342,14 +1345,23 @@ class BoardTest(BoardCase):
             self.assertEqual(self.view("other")["queue_position"], 1)
             with self.assertRaises(board_module.WorkflowError):
                 self.board.update_settings({"mode": self.board.flow.default_mode})
-            release.set()
             self.board.jobs["example"].result()
             self.board.dispatch()
-            self.assertNotIn("other", self.board.jobs)
-            self.board.update_settings({"limit": 2})
+            # The blocked item no longer takes the only slot: the queued one starts.
+            self.assertIn("other", self.board.jobs)
+            self.assertEqual(self.board.snapshot()["settings"]["active"], 1)
+            # Answered while the slot is taken, it waits first in the queue, its answer kept.
+            self.board.act("example", "answer", "Yes")
+            self.assertEqual(self.board.settings["queue"], ["example"])
+            self.assertEqual((self.view("example")["status"], self.view("example")["queue_position"]), ("blocked", 1))
+            self.assertNotIn(("example", "answer"), seen)
+            release.set()
             self.board.jobs["other"].result()
+            self.board.dispatch()
+            self.board.jobs["example"].result()
             self.assertEqual(self.board.settings["queue"], [])
-            self.assertEqual(self.view("other")["status"], "blocked")
+            self.assertEqual(seen[-1], ("example", "answer"))
+            self.assertEqual(self.view("example")["status"], "blocked")
         finally:
             release.set()
 

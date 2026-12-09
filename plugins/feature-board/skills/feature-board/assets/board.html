@@ -1102,18 +1102,18 @@ function renderFoot(f, full) {
   $("p-foot").dataset.key = key;
   const draft = $("feedback")?.value || "";
   let html = "", buttons = "";
-  if (f.queue_position) buttons = `<button class="btn" data-act="dequeue">Quitar de la cola</button>`;
+  if (f.queue_position) buttons = `<button class="btn" data-act="dequeue"${f.status === "blocked" || f.status === "approval" ? ' title="Vuelve a esperar tu respuesta"' : ""}>Quitar de la cola</button>`;
   else if (f.status === "ready" || (f.status === "waiting" && f.queueable)) {
     const settings = state.settings;
     const canStart = f.status === "ready" && (!settings || (settings.active < settings.limit && (!settings.queue_ready || settings.paused)));
     if (settings) buttons = `<button class="btn" data-act="enqueue"${f.status === "waiting" ? ' title="Empezará cuando se cierren sus dependencias"' : ""}>Añadir a la cola</button>`;
     if (canStart) buttons += `<button class="btn hot" data-act="start">Iniciar</button>`;
   }
-  if (f.status === "approval") {
+  if (f.status === "approval" && !f.queue_position) {
     html = `<textarea id="feedback" placeholder="Qué cambiarías (obligatorio para pedir cambios)"></textarea>`;
     buttons = `<button class="btn amber" data-act="revise"><span class="action-icon" aria-hidden="true">↶</span>Pedir cambios</button><button class="btn go" data-act="approve"><span class="action-icon" aria-hidden="true">✓</span>${esc(state.nodes.find((node) => (node.stages || []).includes(f.stage))?.approve || "Aprobar")}</button>`;
   }
-  if (f.status === "blocked") {
+  if (f.status === "blocked" && !f.queue_position) {
     // The agent's suggested answers, the recommended one first; any other answer goes in the text box.
     const options = (f.options || []).map((option, i) => `<button class="btn${i === 0 ? " go" : ""}" data-answer="${esc(option)}">${i === 0 ? "<small>Recomendada</small>" : ""}${esc(option)}</button>`).join("");
     html = (options ? `<div class="answers"><span class="hint">Respuestas sugeridas</span>${options}</div>` : "")
@@ -1231,7 +1231,7 @@ function renderSettings() {
   $("quota-toggle").title = quotaPause ? `Pausa las sesiones cuando la cuota llega al ${state.pause_at} %. Pulsa para desactivarla`
     : "No pausa por cuota. Pulsa para activarla";
   $("queue-state").dataset.error = Boolean(settings.queue_error);
-  $("queue-state").textContent = settings.queue_error || `${settings.active}/${settings.limit} abiertas · ${settings.queue.length} en cola`;
+  $("queue-state").textContent = settings.queue_error || `${settings.active}/${settings.limit} en curso · ${settings.queue.length} en cola`;
 }
 
 $("autonomy").onchange = (event) => changeSettings({ mode: event.target.value });

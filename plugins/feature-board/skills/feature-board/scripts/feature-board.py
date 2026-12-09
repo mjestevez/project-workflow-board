@@ -1855,7 +1855,7 @@ class Board:
         self.closing = None
         self.on_close = None
         self.settings_path = self.store / "board.settings"
-        self.settings = {"mode": self.flow.default_mode, "limit": 1, "paused": False, "queue": [],
+        self.settings = {"mode": self.flow.default_mode, "limit": 1, "paused": False, "queue": [], "resumes": {},
                          "quota_pause": True,
                          **read_json(self.settings_path, {})}
         self.pool = ThreadPoolExecutor(max_workers=sys.maxsize)
@@ -2011,7 +2011,7 @@ class Board:
                 self.save(state)
         self.reconcile("El tablero se detuvo mientras esta etapa estaba en marcha.")
         for feature in list(self.settings["queue"]):
-            if self.state_path(feature).exists():
+            if self.state_path(feature).exists() and feature not in self.settings["resumes"]:
                 self.remove_from_queue(feature)
 
     def orphaned(self, feature):
@@ -2258,6 +2258,7 @@ class Board:
         settings = self.settings
         queue = {ident: index for index, ident in enumerate(settings["queue"], 1)}
         active = [state for state in states.values() if state["stage"] != "done"]
+        holding = sum(self.holds_slot(state) for state in active)
         modes = self.flow.modes
         selected = modes.get(settings["mode"], modes[self.flow.default_mode])
         hidden = set(selected.get("skip_nodes", ()))
@@ -2339,6 +2340,7 @@ class Board:
                 "avatar": (self.avatars.get(state["id"]) or self.flow.node_avatar(node)) if status == "paused"
                 else self.avatars.get(state["id"]) if running or status == "blocked" else None,
                 "options": options, "paused_until": (state.get("paused") or {}).get("until"),
+                "queue_position": queue.get(state["id"]),
                 "paused_by_user": bool((state.get("paused") or {}).get("manual")),
                 "pausing": self.pausing.get(state["id"]) if running else None,
                 "model": self.model_view.get(state["id"]) if running else None,
@@ -2357,7 +2359,7 @@ class Board:
                 "versions": {"board": BOARD_VERSION, "workflow": plugin_version(self.flow.folder),
                              "workflow_name": self.flow.folder.name},
                 "node_labels": {node["id"]: node["label"] for node in self.flow.nodes},
-                "settings": {**settings, "active": len(active), "busy": self.busy(),
+                "settings": {**settings, "active": holding, "busy": self.busy(),
                              "queue_ready": len(self.ready_queue()),
                              "modes": {key: mode["label"] for key, mode in modes.items()}},
                 "features": features, "closing": self.closing, "quota": self.quota_view(), "pause_at": self.pause_at,
@@ -2750,15 +2752,34 @@ class Board:
                 queue.append(feature)
             elif feature in queue:
                 queue.remove(feature)
-            self.save_settings({**self.settings, "queue": queue, "queue_error": ""})
+            resumes = {key: value for key, value in self.settings["resumes"].items() if key in queue}
+            self.save_settings({**self.settings, "queue": queue, "resumes": resumes, "queue_error": ""})
         self.dispatch()
 
     def remove_from_queue(self, feature):
         queue = [ident for ident in self.settings["queue"] if ident != feature]
-        self.save_settings({**self.settings, "queue": queue, "queue_error": ""})
+        resumes = {key: value for key, value in self.settings["resumes"].items() if key != feature}
+        self.save_settings({**self.settings, "queue": queue, "resumes": resumes, "queue_error": ""})
+
+    def holds_slot(self, state):
+        """Whether the item takes one of the simultaneous slots: an open item does, unless it waits for the user,
+        blocked or resting at a gate."""
+        return state["stage"] != "done" and (bool(state.get("running")) or not (
+            state.get("blocked") or state.get("escalated") or self.at_gate(state)))
 
     def has_capacity(self):
-        return sum(state["stage"] != "done" for state in self.states()) < self.settings["limit"]
+        return sum(self.holds_slot(state) for state in self.states()) < self.settings["limit"]
+
+    def defer(self, feature, action, feedback, note, author, event):
+        """Keep a user's unblocking action while every slot is taken: the item goes first in the queue, after the
+        items unblocked before it, and the action runs when a slot frees."""
+        queue = [ident for ident in self.settings["queue"] if ident != feature]
+        resumes = {**self.settings["resumes"],
+                   feature: {"action": action, "feedback": feedback, "note": note, "author": author,
+                            "event": event}}
+        ahead = sum(ident in resumes for ident in queue)
+        queue.insert(ahead, feature)
+        self.save_settings({**self.settings, "queue": queue, "resumes": resumes, "queue_error": ""})
 
     def dispatch(self):
         with self.guard:
@@ -2767,8 +2788,13 @@ class Board:
             # A queued item waits for its dependencies to close; the ones behind it may start meanwhile.
             while (ready := self.ready_queue()) and self.has_capacity():
                 feature = ready[0]
+                resume = self.settings["resumes"].get(feature)
                 try:
-                    if self.state_path(feature).exists():
+                    if resume:
+                        self.remove_from_queue(feature)
+                        self.act(feature, resume["action"], resume["feedback"], queued=True, note=resume["note"],
+                                 author=resume["author"], event=resume["event"])
+                    elif self.state_path(feature).exists():
                         self.remove_from_queue(feature)
                     else:
                         self.act(feature, "start", queued=True)
@@ -2776,7 +2802,8 @@ class Board:
                     message = f"{feature}: {error}"
                     if self.settings.get("queue_error") != message:
                         self.save_settings({**self.settings, "queue_error": message})
-                    break
+                    if not resume:
+                        break
 
     def busy(self):
         return any(not task.done() for task in self.jobs.copy().values())
@@ -2802,7 +2829,8 @@ class Board:
         if self.closing and self.on_close:
             self.on_close()
 
-    def act(self, feature, action, feedback="", auto=False, operator=False, queued=False, note="", author="user"):
+    def act(self, feature, action, feedback="", auto=False, operator=False, queued=False, note="", author="user",
+            event=None):
         """Turn a user's or the operator's action into the event of an orchestrator turn and run it in the pool."""
         require(not self.closing, "El tablero se está cerrando")
         require(operator or not self.maintenance, "El operador está trabajando en el tablero: espera a que termine")
@@ -2819,7 +2847,12 @@ class Board:
                 event = {"type": "start"}
             else:
                 state = self.load(feature)
-                event = self.event_of(state, action, feedback, author)
+                waiting = not self.holds_slot(state)
+                event = event or self.event_of(state, action, feedback, author)
+                if waiting and not (queued or operator or auto) and not self.has_capacity():
+                    self.save(state)
+                    self.defer(feature, action, feedback, note, author, event)
+                    return
                 path = Path(state["path"])
                 self.admission(state, path if state["stage"] == "integration" and path.is_dir() else self.root)
             reason = note or {"retry": "Reintento" + (f": {feedback}" if feedback else ""),
@@ -2985,8 +3018,9 @@ class Board:
                    for dep in index.get(feature, {}).get("depends_on", []))
 
     def ready_queue(self):
-        """The queued items whose dependencies are closed, in queue order."""
-        return [feature for feature in self.settings["queue"] if self.deps_done(feature)]
+        """The queued items whose dependencies are closed, or that wait to resume, in queue order."""
+        return [feature for feature in self.settings["queue"]
+                if feature in self.settings["resumes"] or self.deps_done(feature)]
 
     def startable(self, feature, deps=True):
         require(ID.fullmatch(feature), "Invalid item ID")
