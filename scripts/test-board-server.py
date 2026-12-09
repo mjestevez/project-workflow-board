@@ -25,10 +25,13 @@ AUTH = "Basic " + base64.b64encode(f"board:{PASSWORD}".encode()).decode()
 
 
 class RemoteBoardTest(unittest.TestCase):
-    def request(self, path, *, form=None, authorization=AUTH, origin=ORIGIN, host="board.test", events=False):
+    def request(self, path, *, form=None, authorization=AUTH, origin=ORIGIN, host="board.test", events=False,
+                forwarded=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
         try:
             headers = {"Host": host, "Authorization": authorization}
+            if forwarded:
+                headers["X-Forwarded-For"] = forwarded
             if origin:
                 headers["Origin"] = origin
             connection.request("GET" if form is None else "POST", path,
@@ -177,6 +180,46 @@ class RemoteBoardTest(unittest.TestCase):
                                 self.assertEqual(self.request("/agents/codex/install", form={}, authorization="",
                                                               host="board.local", origin=origins[1])[0], 303)
                                 start.assert_called_once()
+                    finally:
+                        self.server.shutdown()
+                        worker.join()
+
+
+    def test_wrong_passwords_lock_the_client_out_for_a_while(self):
+        now = [1000.0]
+        throttle = remote.Throttle(allowed=3, lockout=60, clock=lambda: now[0])
+        wrong = "Basic " + base64.b64encode(b"board:not the password").decode()
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = remote.Catalog(Path(directory), {})
+            for proxies, forwarded in (((), None), (("127.0.0.1",), "198.51.100.7")):
+                throttle.failures.clear()
+                server_handler = remote.handler(catalog, [ORIGIN], PASSWORD, proxies=proxies, throttle=throttle)
+                with remote.ThreadingHTTPServer(("127.0.0.1", 0), server_handler) as self.server:
+                    worker = threading.Thread(target=self.server.serve_forever)
+                    worker.start()
+                    try:
+                        ask = lambda auth=AUTH, client=forwarded: self.request("/", authorization=auth, forwarded=client)
+                        # A browser's first request carries no password: it never counts as a failure.
+                        for _ in range(5):
+                            self.assertEqual(ask("")[0], 401)
+                        self.assertEqual(ask()[0], 200)
+                        for _ in range(3):
+                            self.assertEqual(ask(wrong)[0], 401)
+                        # Locked out: even the right password waits.
+                        self.assertEqual(ask()[0], 429)
+                        if forwarded:
+                            # Another client behind the same proxy is not locked out, and a client cannot pick
+                            # its address: the proxy's own entry, the last one, is the one that counts.
+                            self.assertEqual(ask(client="203.0.113.9")[0], 200)
+                            self.assertEqual(ask(client="203.0.113.9, " + forwarded)[0], 429)
+                        now[0] += 61
+                        self.assertEqual(ask()[0], 200)
+                        # A success clears the count.
+                        for _ in range(2):
+                            ask(wrong)
+                        self.assertEqual(ask()[0], 200)
+                        self.assertEqual(ask(wrong)[0], 401)
+                        self.assertEqual(ask()[0], 200)
                     finally:
                         self.server.shutdown()
                         worker.join()

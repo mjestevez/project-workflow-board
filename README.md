@@ -113,6 +113,8 @@ Para dejarlo en marcha tras reiniciar la VM, ejecuta el comando con systemd. Una
 
 Limita el puerto HTTPS del panel en el firewall de la VM a tu LAN. Para acceder desde fuera de casa, permite también el acceso desde tus dispositivos autorizados por VPN y deja el puerto del panel sin redirigir en el router.
 
+Tras cinco claves erróneas seguidas desde una misma dirección, el panel responde 429 a esa dirección durante quince minutos, aunque luego llegue la clave correcta. Una petición sin clave, como la primera del navegador, no cuenta. Si publicas el panel en internet a través de un proxy inverso en otra máquina, añade `--origin` con su dirección pública y `--trusted-proxy IP` con la IP desde la que llega el proxy: el panel toma entonces la dirección del cliente de la última entrada de `X-Forwarded-For`, la que añade el proxy. Sin esa opción, todos los clientes compartirían el bloqueo del proxy.
+
 Para una instalación privada sin contraseña, añade `--allow-unauthenticated-from CIDR` al comando con TLS directo y sustituye `CIDR` por la subred autorizada. El panel verifica la dirección IP del cliente y exige que cada petición de escritura provenga del mismo origen HTTPS. En este modo puedes omitir `WORKFLOW_BOARD_PASSWORD`. Todos los dispositivos de la subred autorizada podrán gestionar los tableros y agentes.
 
 Puedes repetir `--origin` para aceptar tanto el nombre como la IP. Incluye ambos como nombres alternativos en el certificado. Si el router no publica nombres locales, Avahi puede anunciar `workflow-board.local` mediante mDNS en la misma red. Permite UDP 5353 para mDNS en esa red, además del puerto HTTPS del panel.

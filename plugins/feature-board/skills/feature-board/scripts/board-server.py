@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from contextlib import closing
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +28,9 @@ agent_tools = importlib.import_module("board-agents")
 EXECUTORS = tuple(agent_tools.PACKAGES)
 PROJECT = r"[a-z0-9][a-z0-9-]{0,62}"
 MAX_BODY = 128 * 1024
+# Wrong passwords one address may send before it waits, and how long it waits: the portal may face the internet.
+FAILURES_ALLOWED = 5
+LOCKOUT = 15 * 60
 PORTAL_STYLE = engine.PAGE.with_name("portal.css").read_text(encoding="utf-8")
 ICONS = {
     "grid": "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
@@ -320,7 +324,39 @@ def message_page(title, message=""):
                 f'{action_link("/", "Volver a tableros", "back", "primary")}</section>')
 
 
-def handler(catalog, origins, password, lan=None):
+class Throttle:
+    """Wrong passwords by client address: after `allowed` of them in `lockout` seconds, that address waits."""
+
+    def __init__(self, allowed=FAILURES_ALLOWED, lockout=LOCKOUT, clock=time.monotonic):
+        self.allowed, self.lockout, self.clock = allowed, lockout, clock
+        self.failures, self.lock = {}, threading.Lock()
+
+    def wait(self, address):
+        """Seconds the address still has to wait, or 0."""
+        with self.lock:
+            count, since = self.failures.get(address, (0, 0))
+            left = since + self.lockout - self.clock()
+            if left <= 0:
+                self.failures.pop(address, None)
+                return 0
+            return int(left) + 1 if count >= self.allowed else 0
+
+    def fail(self, address):
+        with self.lock:
+            now = self.clock()
+            if len(self.failures) > 10_000:
+                self.failures = {key: value for key, value in self.failures.items() if value[1] + self.lockout > now}
+            count, since = self.failures.get(address, (0, now))
+            self.failures[address] = (count + 1, since) if since + self.lockout > now else (1, now)
+
+    def succeed(self, address):
+        with self.lock:
+            self.failures.pop(address, None)
+
+
+def handler(catalog, origins, password, lan=None, proxies=(), throttle=None):
+    throttle = throttle or Throttle()
+    proxies = {ip_address(item) for item in proxies}
     expected = hashlib.sha256(f"board:{password}".encode()).digest()
     origins_by_host = {urlsplit(origin).netloc.lower(): origin for origin in origins}
 
@@ -346,14 +382,33 @@ def handler(catalog, origins, password, lan=None):
             self.end_headers()
             self.wfile.write(data)
 
+        def client(self):
+            """The client's address: behind a trusted proxy, the last one it appended to X-Forwarded-For."""
+            address = ip_address(self.client_address[0])
+            if address in proxies:
+                try:
+                    return ip_address(self.headers.get("X-Forwarded-For", "").split(",")[-1].strip())
+                except ValueError:
+                    pass
+            return address
+
         def authenticated(self):
-            scheme, _, value = self.headers.get("Authorization", "").partition(" ")
+            address = self.client()
+            if wait := throttle.wait(address):
+                self.reply(429, message_page("Demasiados intentos", "Espera unos minutos antes de volver a probar la clave."),
+                           Retry_After=str(wait))
+                return False
+            header = self.headers.get("Authorization", "")
+            scheme, _, value = header.partition(" ")
             try:
                 supplied = hashlib.sha256(base64.b64decode(value, validate=True)).digest()
             except (ValueError, binascii.Error):
                 supplied = b""
             if scheme.lower() == "basic" and secrets.compare_digest(expected, supplied):
+                throttle.succeed(address)
                 return True
+            if header:
+                throttle.fail(address)
             self.reply(401, WWW_Authenticate='Basic realm="Workflow Board", charset="UTF-8"')
             return False
 
@@ -482,6 +537,8 @@ def main():
     parser.add_argument("--origin", required=True, action="append", help="Allowed HTTPS origin without a trailing slash; repeat for aliases")
     parser.add_argument("--allow-unauthenticated-from", type=ip_network, metavar="CIDR",
                         help="Allow access only from this network without a password (requires direct HTTPS)")
+    parser.add_argument("--trusted-proxy", action="append", type=ip_address, default=[], metavar="IP",
+                        help="A reverse proxy whose X-Forwarded-For names the client, for the password throttle; repeat")
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--cert", type=Path)
@@ -509,7 +566,8 @@ def main():
         workflows[folder.name] = folder.resolve()
     catalog = Catalog(args.data, workflows)
     with ThreadingHTTPServer((args.bind, args.port),
-                             handler(catalog, origins, password, args.allow_unauthenticated_from)) as server:
+                             handler(catalog, origins, password, args.allow_unauthenticated_from,
+                                     args.trusted_proxy)) as server:
         if args.cert:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.minimum_version = ssl.TLSVersion.TLSv1_2
