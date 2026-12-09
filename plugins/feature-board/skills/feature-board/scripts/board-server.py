@@ -499,7 +499,7 @@ def main():
     for folder in args.workflow:
         if folder.name in workflows:
             parser.error("Workflow folder names must be distinct")
-        engine.Flow(folder.resolve())
+        engine.Manifest(folder.resolve())
         workflows[folder.name] = folder.resolve()
     catalog = Catalog(args.data, workflows)
     with ThreadingHTTPServer((args.bind, args.port),

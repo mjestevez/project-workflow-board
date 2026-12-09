@@ -1,20 +1,28 @@
 #!/usr/bin/env python3
-"""Read guard for the feature board's agent sessions.
+"""Board guard for the feature board's agent sessions: the orchestrator and the role subagents it launches.
 
 Every executor calls it before a tool runs: Claude Code and Codex as a PreToolUse command hook, OpenCode through the
-board's plugin. It reads the hook payload on stdin ({"tool_name", "tool_input", "session_id", "cwd"}), and blocks a
-call with exit code 2 and the reason on stderr when it would:
+board's plugin. It reads the hook payload on stdin ({"tool_name", "tool_input", "session_id", "cwd", and the
+subagent's name as "agent_type" or "agent"}), and blocks a call with exit code 2 and the reason on stderr when it
+would:
 
 - read a file the role may not read (`deny_read` patterns, such as `*.png` or `*/feature_list.json`);
 - read more than `max_lines` lines of a file at once, with the read tool or with cat, nl, head, tail or sed in a shell;
 - read again lines it already read in this session from a file that has not changed since;
 - with `protect_backend`, stop or tear down the worktree's integration backend (`worktree-integration.sh stop`,
-  `docker compose down`, `docker stop`, `integration-stop`): the board owns it and keeps it up for the next role.
+  `docker compose down`, `docker stop`, `integration-stop`): the board owns it and keeps it up for the next role;
+- with `block_git`, change the branch or its history (`git commit`, `push`, `reset`, `rebase`, `merge`, `switch`,
+  `checkout` of a branch...): the board owns Git;
+- with `protected`, edit a file under those folders (`docs/specs/`): only the board's close changes them;
+- with `system`, run a system install or command (`sudo`, `brew`, global installs...), unless it is one of the
+  `setup` commands of ENVIRONMENT.md or the user allowed that exact command once: the board then leaves a permit
+  file in `permits`, which the guard consumes.
 
-Its settings come from the FEATURE_BOARD_GUARD environment variable, a JSON object with `max_lines`, `deny_read`,
-`state`, the folder where it remembers each session's reads, and `log`, a JSON Lines file where it records every
-call it checks and what it decided. Anything it cannot parse is allowed: it is a guard on
-reading habits, not a sandbox.
+Its settings come from the FEATURE_BOARD_GUARD environment variable, a JSON object with those keys and
+`max_lines`, `deny_read`, `state`, the folder where it remembers each session's reads, and `log`, a JSON Lines file
+where it records every call it checks and what it decided. `roles` gives a subagent, by name, its own `max_lines` and
+`deny_read`. Anything it cannot parse is allowed: it is a guard on habits and on the board's ownership of Git, not a
+sandbox.
 """
 import fnmatch
 import hashlib
@@ -37,6 +45,23 @@ BACKEND_STOP = re.compile(
 BACKEND_REASON = ("The board owns this worktree's integration backend and keeps it up for the next role: do not stop "
                   "or tear it down. If it fails, report it as a blocker.")
 REDIRECTS = {">", ">>", "<<", "<<<", "2>", "&>", "<", "1>", "2>>"}
+WRITE_TOOLS = {"edit", "write", "multiedit", "patch", "apply_patch", "notebookedit"}
+# Git subcommands that move the branch or rewrite its history.
+GIT_CHANGES = {"commit", "push", "reset", "rebase", "merge", "switch", "cherry-pick", "revert", "am", "pull",
+               "update-ref", "tag", "filter-branch", "worktree"}
+GIT_REASON = ("The board owns Git: never commit, push, reset, rebase, merge or switch branches. Leave the changes in "
+              "the worktree; the board checks them and commits after your turn.")
+SYSTEM_REASON = ("`{command}` is a system install or command, which needs the user's permission. End your turn with "
+                 "wait user, the exact command in command and why it is needed; the board asks the user and, if they "
+                 "allow it, lets that exact command run once.")
+
+
+def normalized(command):
+    return " ".join(str(command).split())
+
+
+def permit_file(folder, command):
+    return Path(folder) / hashlib.sha256(normalized(command).encode()).hexdigest()[:32]
 
 
 def settings():
@@ -100,10 +125,13 @@ class Session:
 
 
 class Guard:
-    def __init__(self, config, session, cwd):
+    def __init__(self, config, session, cwd, agent=None):
         self.config = config
-        self.limit = int(config.get("max_lines") or 0)
-        self.patterns = [item for item in config.get("deny_read", []) if isinstance(item, str)]
+        roles = config.get("roles") if isinstance(config.get("roles"), dict) else {}
+        # A subagent the board defined gets its role's read limits; the orchestrator and others the top-level ones.
+        own = roles.get(agent) if isinstance(roles.get(agent), dict) else config
+        self.limit = int(own.get("max_lines") or 0)
+        self.patterns = [item for item in own.get("deny_read", []) if isinstance(item, str)]
         self.session = Session(config.get("state"), session)
         self.cwd = Path(cwd or os.getcwd())
         self.pending = []
@@ -227,14 +255,87 @@ class Guard:
             return None
         if tool in READ_TOOLS:
             return self.read_tool(tool_input)
-        if tool in SHELL_TOOLS and self.config.get("protect_backend"):
+        if tool in WRITE_TOOLS and self.config.get("protected"):
+            return self.protected_write(tool_input)
+        if tool in SHELL_TOOLS:
             text = tool_input.get("command") or tool_input.get("cmd")
-            text = " ".join(text) if isinstance(text, list) else text
-            if isinstance(text, str) and BACKEND_STOP.search(text):
-                return BACKEND_REASON
+            text = " ".join(text[2:]) if isinstance(text, list) and text[:1] in (["bash"], ["sh"], ["zsh"]) \
+                else " ".join(text) if isinstance(text, list) else text
+            if isinstance(text, str):
+                reason = self.ownership(text)
+                if reason:
+                    return reason
         if tool in SHELL_TOOLS:
             return self.shell(tool_input.get("command") or tool_input.get("cmd"), tool_input.get("workdir"))
         return None
+
+    def protected_write(self, tool_input):
+        name = tool_input.get("file_path") or tool_input.get("filePath") or tool_input.get("path")
+        if not isinstance(name, str):
+            return None
+        path = Path(name).expanduser()
+        path = (path if path.is_absolute() else self.cwd / path).resolve()
+        try:
+            relative = path.relative_to(self.cwd.resolve()).as_posix()
+        except ValueError:
+            return None
+        folder = next((item for item in self.config["protected"] if relative.startswith(item)), None)
+        return (f"Only the board's close changes {folder}: do not edit it." if folder else None)
+
+    def ownership(self, text):
+        """The reason to block a shell line that would stop the backend, change Git or install on the system."""
+        if self.config.get("protect_backend") and BACKEND_STOP.search(text):
+            return BACKEND_REASON
+        try:
+            lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|<>")
+            lexer.whitespace_split = True
+            tokens = list(lexer)
+        except ValueError:
+            return None
+        setup = {normalized(item) for item in self.config.get("setup", []) if isinstance(item, str)}
+        system = [normalized(item) for item in self.config.get("system", []) if isinstance(item, str)]
+        piped_from_network = False
+        for words, separator in split(tokens):
+            if not words:
+                continue
+            words = [word for word in words if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", word)] or words
+            program = Path(words[0]).name
+            if self.config.get("block_git") and program == "git":
+                sub, index = "", 1
+                while index < len(words):
+                    word = words[index]
+                    # Global options before the subcommand; -C, -c and their kind take the next word.
+                    if word in {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}:
+                        index += 2
+                    elif word.startswith("-"):
+                        index += 1
+                    else:
+                        sub = word
+                        break
+                if sub in GIT_CHANGES or (sub == "checkout" and "--" not in words) or (
+                        sub == "branch" and any(flag in words for flag in ("-d", "-D", "-m", "-M", "-f"))):
+                    return GIT_REASON
+            line = normalized(" ".join(words))
+            if program in {"curl", "wget"} and separator == "|":
+                piped_from_network = True
+                continue
+            if (piped_from_network and program in {"sh", "bash", "zsh"}) or (system and line not in setup and any(
+                    line == item or line.startswith(item + " ") for item in system)):
+                if self.permitted(text):
+                    return None
+                return SYSTEM_REASON.format(command=normalized(text))
+        return None
+
+    def permitted(self, text):
+        """Whether the user allowed this exact command once; the permit is consumed."""
+        folder = self.config.get("permits")
+        if not folder or not permit_file(folder, text).is_file():
+            return False
+        try:
+            permit_file(folder, text).unlink()
+        except OSError:
+            pass
+        return True
 
     def commit(self):
         for path, start, end in self.pending:
@@ -269,12 +370,20 @@ def number(text):
 def record(config, payload, reason):
     if not config.get("log"):
         return
-    entry = {"tool": payload.get("tool_name") or payload.get("tool"), "blocked": bool(reason), "reason": reason or ""}
+    entry = {"tool": payload.get("tool_name") or payload.get("tool"), "agent": agent_of(payload),
+             "blocked": bool(reason), "reason": reason or ""}
     try:
         with open(config["log"], "a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry) + "\n")
     except OSError:
         pass
+
+
+def agent_of(payload):
+    """The subagent that called the tool, as each executor names it; None for the main session."""
+    value = next((payload.get(key) for key in ("agent_type", "agent", "agent_name", "subagent_type")
+                  if isinstance(payload.get(key), str) and payload.get(key)), None)
+    return value
 
 
 def main():
@@ -285,7 +394,9 @@ def main():
     if not isinstance(payload, dict):
         return 0
     config = settings()
-    guard = Guard(config, payload.get("session_id") or payload.get("sessionID") or "default", payload.get("cwd"))
+    agent = agent_of(payload)
+    session = payload.get("agent_id") or payload.get("session_id") or payload.get("sessionID") or "default"
+    guard = Guard(config, session, payload.get("cwd"), agent)
     try:
         reason = guard.decide(payload.get("tool_name") or payload.get("tool"), payload.get("tool_input") or payload.get("args"))
     except (OSError, ValueError, TypeError):

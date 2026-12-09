@@ -11,7 +11,13 @@ export function check(event, environment = process.env) {
     return;
   }
   if (!Array.isArray(command) || command.length < 2) return;
-  const payload = { tool_name: event.tool, tool_input: event.input, session_id: event.sessionID, cwd: process.cwd() };
+  const payload = {
+    tool_name: event.tool,
+    tool_input: event.input,
+    session_id: event.sessionID,
+    agent_type: event.agent,
+    cwd: process.cwd(),
+  };
   const result = spawnSync(command[0], command.slice(1), {
     input: JSON.stringify(payload),
     encoding: "utf8",
