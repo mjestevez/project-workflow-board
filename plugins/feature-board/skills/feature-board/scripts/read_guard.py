@@ -31,6 +31,7 @@ import os
 import re
 import shlex
 import sys
+import time
 from pathlib import Path
 
 READ_TOOLS = {"read", "view", "view_image"}
@@ -370,7 +371,7 @@ def number(text):
 def record(config, payload, reason):
     if not config.get("log"):
         return
-    entry = {"tool": payload.get("tool_name") or payload.get("tool"), "agent": agent_of(payload),
+    entry = {"at": time.time(), "tool": payload.get("tool_name") or payload.get("tool"), "agent": agent_of(payload),
              "blocked": bool(reason), "reason": reason or ""}
     try:
         with open(config["log"], "a", encoding="utf-8") as handle:

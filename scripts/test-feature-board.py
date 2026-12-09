@@ -1464,12 +1464,26 @@ class OrchestratorTest(BoardCase):
         self.assertTrue(state["orchestrator"]["adopted"])
         self.assertNotIn("error", state)
 
-    def test_codex_subagent_launches_drive_the_card(self):
-        steps = board_module.parse_agent_line("codex", {"type": "item.started", "item": {
-            "type": "collab_tool_call", "tool": "spawn_agent", "agent_type": "validator",
-            "prompt": "Validate the feature independently"}}, 0, {}, MATCHERS)
-        self.assertEqual((steps[0]["who"], steps[0]["node"], steps[0]["launch"]),
-                         ("Orquestador", "validacion", "validator"))
+    def test_codex_subagent_launches_come_from_the_guard_log(self):
+        # codex exec --json reports no subagent launch, but the guard sees each subagent's name on its tool calls.
+        self.board.args.executor = "codex"
+        self.board.register("example")
+        state = self.board.load("example")
+        now = time.time()
+        state.update(running="approve", started=now - 1, start_node="implementacion")
+        self.board.save(state)
+        log = self.board.store / "example.agent.jsonl"
+        log.write_text(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "Lanzo"}})
+                       + "\n", encoding="utf-8")
+        calls = [(None, 0), ("implementer", 1), ("implementer", 2), (None, 3), ("validator", 4), ("implementer", 5)]
+        log.with_suffix(".guard.jsonl").write_text("".join(
+            json.dumps({"at": now + at, "tool": "Bash", "agent": agent, "blocked": False, "reason": ""}) + "\n"
+            for agent, at in calls), encoding="utf-8")
+        self.board.refresh_feed(state)
+        launches = [item["launch"] for item in self.board.feed(state)["steps"] if item.get("launch")]
+        self.assertEqual(launches, ["implementer", "validator", "implementer"])
+        view = self.view()
+        self.assertEqual((view["node"], view["repairs"]), ("reparacion", 1))
 
 
 CHILD = """

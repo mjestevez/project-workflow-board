@@ -1408,6 +1408,20 @@ def parse_agent_line(executor, event, now, roles, matchers=()):
     return [item for item in steps if item["what"]]
 
 
+def guard_launches(entries, roles, matchers, seen):
+    """Launch steps read from the board guard's log, for an executor whose stream does not report its subagents
+    (Codex): a tool call by a role's subagent after one by another agent is that role's launch. seen keeps the last
+    agent between reads."""
+    steps = []
+    for entry in entries:
+        agent = entry.get("agent") if entry.get("agent") in roles else None
+        if agent and agent != seen.get("agent"):
+            steps.append(launch_step(entry.get("at") or time.time(), "Orquestador", role_of(agent, matchers),
+                                     {"description": roles[agent].get("label", agent)}))
+        seen["agent"] = agent
+    return steps
+
+
 def child_steps(export, who, since):
     """Steps of an OpenCode subagent session exported after the given time."""
     steps = []
@@ -2378,7 +2392,8 @@ class Board:
         feed = self.feeds.get(name)
         if not feed or feed["started"] != state.get("started", 0):
             feed = self.feeds[name] = {"started": state.get("started", 0), "offset": 0, "steps": [],
-                                       "children": {}, "roles": {}, "polled": 0, "validated": False}
+                                       "children": {}, "roles": {}, "polled": 0, "validated": False,
+                                       "guard_offset": 0, "guard": {}}
         return feed
 
     def refresh_feed(self, state):
@@ -2399,18 +2414,22 @@ class Board:
                 end = chunk.rfind(b"\n") + 1
                 feed["offset"] += end
                 now = time.time()
-                for event in json_lines(chunk[:end].decode("utf-8", "replace")):
-                    for item in parse_agent_line(self.args.executor, event, now, feed["roles"], self.flow.matchers):
-                        if item["who"] == "Orquestador" and name in self.roles:
-                            item["who"] = self.roles[name]
-                        if item.get("launch") and item["node"] in self.flow.reportable:
-                            # A launch places the item on its role's node, for the trail as much as for the card.
-                            try:
-                                record_activity(name, item["node"], item["what"], self.flow.reportable,
-                                                cwd=self.root, step=True)
-                            except WorkflowError:
-                                pass
-                        self.add_step(feed, item)
+                items = [item for event in json_lines(chunk[:end].decode("utf-8", "replace"))
+                         for item in parse_agent_line(self.args.executor, event, now, feed["roles"],
+                                                      self.flow.matchers)]
+                if self.args.executor == "codex":
+                    items = sorted(items + self.guard_steps(feed, log), key=lambda item: item["at"])
+                for item in items:
+                    if item["who"] == "Orquestador" and name in self.roles:
+                        item["who"] = self.roles[name]
+                    if item.get("launch") and item["node"] in self.flow.reportable:
+                        # A launch places the item on its role's node, for the trail as much as for the card.
+                        try:
+                            record_activity(name, item["node"], item["what"], self.flow.reportable,
+                                            cwd=self.root, step=True)
+                        except WorkflowError:
+                            pass
+                    self.add_step(feed, item)
         except OSError:
             pass
         if feed["children"] and time.time() - feed["polled"] >= CHILD_POLL:
@@ -2426,6 +2445,21 @@ class Board:
                     self.add_step(feed, item)
                 if steps:
                     child["seen"] = max(item["at"] for item in steps)
+
+    def guard_steps(self, feed, log):
+        """Codex reports no subagent launches in its stream: read them from the guard's log since the last check."""
+        guard = log.with_suffix(".guard.jsonl")
+        try:
+            with guard.open("rb") as handle:
+                handle.seek(feed["guard_offset"])
+                chunk = handle.read()
+        except OSError:
+            return []
+        end = chunk.rfind(b"\n") + 1
+        feed["guard_offset"] += end
+        entries = [entry for entry in json_lines(chunk[:end].decode("utf-8", "replace"))
+                   if entry.get("at", 0) >= feed["started"]]
+        return guard_launches(entries, self.flow.roles, self.flow.matchers, feed["guard"])
 
     def add_step(self, feed, item):
         if item.get("child"):

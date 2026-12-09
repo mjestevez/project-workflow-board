@@ -62,8 +62,19 @@ with tempfile.TemporaryDirectory() as folder:
             continue
         launches += [item for item in board.parse_agent_line(executor, event, 0, {}, manifest.matchers)
                      if item.get("launch")]
+    if executor == "codex":
+        # Codex reports no launch in its stream: the board reads them from the guard's log, as here.
+        guard_lines = log.with_suffix(".guard.jsonl")
+        launches += board.guard_launches(
+            [json.loads(line) for line in guard_lines.read_text().splitlines()] if guard_lines.is_file() else [],
+            manifest.roles, manifest.matchers, {})
     for item in launches:
         print("launch:", item["launch"], item["node"], item["what"])
+    if not launches and log.is_file():
+        # Show the stream lines that name the role, to see how this executor reports a launch.
+        for line in log.read_text(encoding="utf-8").splitlines():
+            if "validator" in line:
+                print("stream:", line[:700])
     guard_log = log.with_suffix(".guard.jsonl")
     entries = [json.loads(line) for line in guard_log.read_text().splitlines()] if guard_log.is_file() else []
     for entry in entries:
