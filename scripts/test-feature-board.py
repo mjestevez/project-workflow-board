@@ -232,32 +232,6 @@ class BoardTest(BoardCase):
         self.assertEqual(self.view()["artifacts"], [{**captures, "file": True}])
         self.assertEqual(self.board.asset(self.board.load("example"), "captures", "01-inicio.png").name,
                          "01-inicio.png")
-        # A flow recording plays from the page: the board serves it by byte ranges, as video players ask.
-        (shots / "flow-alta.mp4").write_bytes(b"0123456789")
-        server = board_module.ThreadingHTTPServer(("127.0.0.1", 0), board_module.handler(self.board, "secret"))
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        video = f"http://127.0.0.1:{server.server_address[1]}/api/features/example/artifacts/captures/flow-alta.mp4?t=secret"
-
-        def fetch(span=None):
-            request = urllib.request.Request(video, headers={"Range": span} if span else {})
-            try:
-                with urllib.request.urlopen(request, timeout=10) as response:
-                    return response.status, response.headers, response.read()
-            except urllib.error.HTTPError as error:
-                return error.code, error.headers, b""
-
-        status, headers, body = fetch()
-        self.assertEqual((status, headers["Content-Type"], body), (200, "video/mp4", b"0123456789"))
-        status, headers, body = fetch("bytes=2-5")
-        self.assertEqual((status, headers["Content-Range"], headers["Accept-Ranges"], body),
-                         (206, "bytes 2-5/10", "bytes", b"2345"))
-        self.assertEqual(fetch("bytes=7-")[2], b"789")
-        self.assertEqual(fetch("bytes=-3")[2], b"789")
-        status, headers, _ = fetch("bytes=20-")
-        self.assertEqual((status, headers["Content-Range"]), (416, "bytes */10"))
-        self.assertEqual(self.view()["artifacts"][0]["images"], ["01-inicio.png"])
         self.assertIn("app.txt", self.board.diff("example"))
         self.assertFalse(self.view()["returned"])
         state = self.act("revise", "Cambia el texto")

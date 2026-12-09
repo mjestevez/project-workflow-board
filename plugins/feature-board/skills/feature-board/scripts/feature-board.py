@@ -47,9 +47,6 @@ ACTIVITY_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*
 RESULT_FIELDS = ("stage", "summary", "subject")
 IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
           ".svg": "image/svg+xml"}
-# Videos an artifact's page may play (a feature's flow recordings), served by byte ranges so every browser seeks them.
-VIDEOS = {".mp4": "video/mp4", ".webm": "video/webm"}
-MEDIA = {**IMAGES, **VIDEOS}
 QUIET_AFTER = 300
 # The closing column shows only the latest closed items, from the board and from the index.
 CLOSED_SHOWN = 10
@@ -2690,14 +2687,14 @@ class Board:
         return file, images
 
     def asset(self, state, ident, name):
-        """An image or video an artifact's page references by relative path (`assets/portada.png`), in its folder."""
+        """An image an artifact's page references by relative path (`assets/portada.png`), inside its folder."""
         spec = next((item for item in self.flow.artifacts if item["id"] == ident), None)
         require(spec and "folder" in spec and state["stage"] in spec["stages"] and state.get("path"), "No existe esa imagen")
         folder = (Path(state["path"]) / fill(spec["folder"], **self.flow.values(state["id"]))).resolve()
         path = folder / name
         require(".." not in Path(name).parts and not Path(name).is_absolute() and path.is_file()
                 and not path.is_symlink() and path.resolve().is_relative_to(folder)
-                and path.suffix.lower() in MEDIA, "No existe esa imagen")
+                and path.suffix.lower() in IMAGES, "No existe esa imagen")
         return path
 
     def artifacts(self, state):
@@ -4324,34 +4321,8 @@ def handler(board, token):
             data = body if isinstance(body, bytes) else (
                 json.dumps(body, ensure_ascii=False) if kind == "application/json" else body).encode("utf-8")
             self.send_response(status)
-            self.send_header("Content-Type", kind if kind.startswith(("image/", "video/")) else f"{kind}; charset=utf-8")
+            self.send_header("Content-Type", kind if kind.startswith("image/") else f"{kind}; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def reply_file(self, path, kind):
-            """A file whole, or the byte range the browser asks for: video players need ranges to play and seek."""
-            size = path.stat().st_size
-            wanted = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
-            if not wanted or not (wanted[1] or wanted[2]):
-                return self.reply(200, path.read_bytes(), kind)
-            start, end = (int(wanted[1]), min(int(wanted[2] or size - 1), size - 1)) if wanted[1] else (
-                max(size - int(wanted[2]), 0), size - 1)
-            if start > end or start >= size:
-                self.send_response(416)
-                self.send_header("Content-Range", f"bytes */{size}")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
-            with open(path, "rb") as source:
-                source.seek(start)
-                data = source.read(end - start + 1)
-            self.send_response(206)
-            self.send_header("Content-Type", kind)
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -4381,8 +4352,8 @@ def handler(board, token):
                 if match and ID.fullmatch(match[1]):
                     state = board.load(match[1])
                     if match[3]:
-                        media = board.asset(state, match[2], unquote(match[3]))
-                        return self.reply_file(media, MEDIA[media.suffix.lower()])
+                        image = board.asset(state, match[2], unquote(match[3]))
+                        return self.reply(200, image.read_bytes(), IMAGES[image.suffix.lower()])
                     file, _ = board.artifact(state, match[2])
                     require(file is not None, "No existe ese documento")
                     kind = "text/html" if file.suffix == ".html" else "text/plain"
