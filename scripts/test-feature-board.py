@@ -602,6 +602,17 @@ class BoardTest(BoardCase):
             self.write_index(entries, path)
             self.assertEqual((self.view()["node"], self.view()["quiet"]), (node, 0))
 
+    def test_a_node_the_flow_no_longer_has_shows_where_repairs_show(self):
+        # Items started before the repair node was removed keep it in their history.
+        self.board.register("example")
+        state = self.board.load("example")
+        state.update(running="design:approve", started=time.time() - 1, start_node="reparacion")
+        self.board.record(state, "start", "reparacion", "Reintento", "design:approve")
+        self.board.save(state)
+        view = self.view()
+        self.assertEqual(view["node"], "implementacion")
+        self.assertIn("reparacion", [item["node"] for item in view["trail"]])
+
     def test_repair_loops_are_shown(self):
         self.board.register("example")
         state = self.board.load("example")

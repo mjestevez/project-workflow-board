@@ -1226,12 +1226,19 @@ class Manifest:
     def label(self, role):
         return self.roles[role]["label"] if role in self.roles else self.orchestrator.get("label", "Orquestador")
 
+    def known(self, node):
+        """A node the item's history names, or where it shows now when the manifest no longer has it: a node removed
+        from the flow, such as the old repair node, maps to where repairs show, otherwise to the first node."""
+        if node in self.rank:
+            return node
+        return self.repair_shown if self.repair else self.order[0]
+
     def walk(self, start, events):
         """Replay a turn's events into the nodes the item went through: (node, entries, repairs).
 
         Subagent launches and the board's own steps place the item; statuses and edits only move it forward. A return
         from a validator's node to the repair's target is a repair round."""
-        node, steps, repairs = start, [], 0
+        node, steps, repairs = self.known(start), [], 0
         repair = self.repair or {}
         for event in events:
             target = self.status_node.get(event["status"]) if "status" in event else event.get("node")
