@@ -2,7 +2,6 @@ import importlib.util
 import json
 import os
 import re
-import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -207,36 +206,6 @@ class BoardCase(unittest.TestCase):
 
 
 class BoardTest(BoardCase):
-    def test_final_review_tries_the_app_by_hand_and_stops_it_on_a_decision(self):
-        self.act("start")
-        state = self.act("approve")
-        path = Path(state["path"])
-        format_command = subprocess.list2cmdline if os.name == "nt" else shlex.join
-        server = format_command([sys.executable, "-c", "import time; time.sleep(60)"])
-        failing = format_command([sys.executable, "-c", "exit(3)"])
-        (path / "ENVIRONMENT.md").write_text(
-            f"# Environment\n\n## Try\n\n- `web` — run: `{server}`\n- `roto` — run: `{failing}`\n",
-            encoding="utf-8")
-        self.board.targets.clear()
-        self.assertEqual(self.view()["try"], {"targets": [{"name": "web", "open": None}, {"name": "roto", "open": None}],
-                                              "running": None, "error": ""})
-        with self.assertRaises(board_module.WorkflowError):
-            self.board.try_app("example", "otra")
-        self.board.try_app("example", "web")
-        self.assertEqual(self.view()["try"]["running"], "web")
-        process = self.board.trials["example"]["process"]
-        self.board.stop_try("example")
-        process.wait(10)
-        self.assertIsNone(self.view()["try"]["running"])
-        self.board.try_app("example", "roto")
-        self.board.trials["example"]["process"].wait(10)
-        self.assertIn("«roto» terminó con código 3", self.view()["try"]["error"])
-        self.board.try_app("example", "web")
-        process = self.board.trials["example"]["process"]
-        self.act("revise", "Cambia el texto")
-        process.wait(10)
-        self.assertNotIn("example", self.board.trials)
-
     def test_feature_goes_through_the_board_and_integrates_linearly(self):
         self.assertEqual(self.view()["status"], "ready")
         self.assertEqual(self.view("later")["status"], "waiting")
@@ -254,9 +223,15 @@ class BoardTest(BoardCase):
         self.assertNotEqual(proposal, state["head"])
         state = self.act("approve")
         self.assertEqual((state["stage"], self.view()["node"]), ("implementation", "revision"))
-        # The captures are the visual validator's only: the board shows no tab of them.
-        self.assertEqual(self.view()["artifacts"], [])
-        self.assertIsNone(self.view()["try"])
+        # The final captures show in the Capturas tab, as one page once `captures` builds it; its images are
+        # served for the page, which the board does not draw again as a grid.
+        captures = {"id": "captures", "label": "Capturas", "file": False, "images": ["01-inicio.png"]}
+        self.assertEqual(self.view()["artifacts"], [captures])
+        shots = Path(state["path"]) / "docs/features/example/screenshots"
+        (shots / "captures.html").write_text('<img src="01-inicio.png">', encoding="utf-8")
+        self.assertEqual(self.view()["artifacts"], [{**captures, "file": True}])
+        self.assertEqual(self.board.asset(self.board.load("example"), "captures", "01-inicio.png").name,
+                         "01-inicio.png")
         self.assertIn("app.txt", self.board.diff("example"))
         self.assertFalse(self.view()["returned"])
         state = self.act("revise", "Cambia el texto")
@@ -578,8 +553,8 @@ class BoardTest(BoardCase):
         self.assertEqual(step("validacion", "Valida")["node"], "validacion")
         # The validator reading visual-review.md does not move it to the visual review.
         self.assertEqual(step("visual", "Lee visual-review.md", board=False)["node"], "validacion")
-        view = step("reparacion", "Repara: ronda 1")
-        self.assertEqual((view["node"], view["repairs"]), ("reparacion", 1))
+        view = step("implementacion", "Repara: ronda 1")
+        self.assertEqual((view["node"], view["repairs"]), ("implementacion", 1))
         self.assertEqual(step("validacion", "Revalida")["node"], "validacion")
         # Replanning shows the planner on the delta, behind the implementation.
         self.assertEqual(step("delta", "Revisa el cambio del delta")["node"], "delta")
@@ -621,12 +596,12 @@ class BoardTest(BoardCase):
         self.assertEqual(status("in_progress")["node"], "implementacion")
         self.assertEqual(status("implemented")["node"], "validacion")
         view = status("in_progress")
-        self.assertEqual((view["node"], view["repairs"]), ("reparacion", 1))
+        self.assertEqual((view["node"], view["repairs"]), ("implementacion", 1))
         self.assertEqual(status("implemented")["node"], "validacion")
         with patch.object(board_module.Path, "cwd", return_value=path):
-            board_module.record_activity("example", "reparacion", "Corrigiendo el contador", self.board.flow.reportable)
+            board_module.record_activity("example", "implementacion", "Corrigiendo el contador", self.board.flow.reportable)
         view = self.view()
-        self.assertEqual((view["node"], view["repairs"]), ("reparacion", 2))
+        self.assertEqual((view["node"], view["repairs"]), ("implementacion", 2))
         repairs = [item for item in view["trail"] if item["event"] == "repair"]
         self.assertEqual([item["reason"] for item in repairs],
                          ["Reparación 1: los validadores pidieron cambios",
@@ -1347,9 +1322,10 @@ class BoardTest(BoardCase):
         self.assertEqual([ident for ident, node in nodes.items() if "branch" not in node],
                          ["propuesta", "delta", "plan", "aprobacion", "implementacion", "validacion", "revision", "cierre"])
         self.assertEqual(nodes["prototipo"]["branch"], {"after": "delta", "from": ["delta"], "to": ["plan"]})
-        self.assertEqual(nodes["reparacion"]["branch"]["from"], ["validacion", "visual"])
+        # A repair shows on the implementation itself: there is no node of its own.
+        self.assertNotIn("reparacion", nodes)
         self.assertEqual((self.board.flow.node_avatar("implementacion"), self.board.flow.repair_shown),
-                         ("developer", "reparacion"))
+                         ("developer", "implementacion"))
 
     def test_agent_streams_become_readable_steps(self):
         roles = {}
@@ -1425,7 +1401,7 @@ class BoardTest(BoardCase):
         with patch.object(board_module, "command", return_value=json.dumps(export)):
             self.board.refresh_feed(state)
         view = self.view()
-        self.assertEqual((view["node"], view["repairs"]), ("reparacion", 1))
+        self.assertEqual((view["node"], view["repairs"]), ("implementacion", 1))
         self.assertEqual((view["agent"]["who"], view["agent"]["what"]), ("Implementador", "Edita Exportador.swift"))
         self.assertEqual([item["what"] for item in view["feed"]][:2],
                          ["Lanza al implementador: Implementer phase 1", "Lanza al validador: Independent validation"])
@@ -1578,7 +1554,7 @@ class OrchestratorTest(BoardCase):
         launches = [item["launch"] for item in self.board.feed(state)["steps"] if item.get("launch")]
         self.assertEqual(launches, ["implementer", "validator", "implementer"])
         view = self.view()
-        self.assertEqual((view["node"], view["repairs"]), ("reparacion", 1))
+        self.assertEqual((view["node"], view["repairs"]), ("implementacion", 1))
 
 
 CHILD = """

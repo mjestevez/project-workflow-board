@@ -293,9 +293,6 @@ def parse_result(text, fields=RESULT_FIELDS):
     raise WorkflowError("Executor did not return a result object")
 
 
-# How often the board relists the ways to try an item's app, and how long it waits for one to answer at its URL.
-TRY_REFRESH = 15
-TRY_WAIT = 180
 # Executor processes by the thread that runs them, so the board can stop them when it closes.
 PROCESSES = {}
 # When each executor stream that is running now started, by its log, so a card can count the running session's time.
@@ -1036,8 +1033,6 @@ class Manifest:
         self.handoffs = data.get("handoffs", {})
         self.nodes, self.roles, self.checks = data.get("nodes"), data.get("roles"), data.get("checks", {})
         self.review, self.repair, self.artifacts = data.get("review", []), data.get("repair"), data.get("artifacts", [])
-        # How the user tries the app by hand at a gate: the stages it shows in and the cli command that lists the ways.
-        self.trial = data.get("try")
         self.ui, self.items, self.cli, self.git = data.get("ui", {}), data.get("items"), data.get("cli"), data.get("git")
         self.close, self.rules = data.get("close"), data.get("rules", "")
         self.protected, self.edits = data.get("protected", []), data.get("edits", {})
@@ -1168,9 +1163,6 @@ class Manifest:
             isinstance(item, dict) and ID.fullmatch(str(item.get("id", ""))) and isinstance(item.get("label"), str)
             and isinstance(item.get("stages"), list) and ("files" in item or "folder" in item) for item in self.artifacts),
              "artifacts is a list of id, label, stages and files or a folder")
-        need(self.trial is None or (isinstance(self.trial, dict) and isinstance(self.trial.get("stages"), list)
-                                    and self.trial.get("run") in commands),
-             "try needs its stages and the cli command that lists the ways to try the app")
         require_spec = self.items.get("require", {})
         need(isinstance(require_spec, dict) and all(isinstance(field, str) for field in require_spec.get("fields", []))
              and ("fields" not in require_spec or isinstance(require_spec.get("message"), str)),
@@ -1842,9 +1834,6 @@ class Board:
         self.slots = threading.BoundedSemaphore(getattr(args, "agents", 4))
         self.closing = None
         self.on_close = None
-        # The app the user is trying by hand, by feature: its target, process and log; and the targets each lists.
-        self.trials = {}
-        self.targets = {}
         self.settings_path = self.store / "board.settings"
         self.settings = {"mode": self.flow.default_mode, "limit": 1, "paused": False, "queue": [],
                          "quota_pause": True,
@@ -2322,7 +2311,7 @@ class Board:
                 "command": state.get("command", "") if status == "blocked" else "",
                 "decisions": self.decisions(state), "review_notes": state.get("review_notes") or {},
                 "unrelated": state.get("unrelated", []),
-                "artifacts": self.artifacts(state), "try": self.try_view(state, status),
+                "artifacts": self.artifacts(state),
                 "updated": state.get("updated", 0), "ended_at": state.get("ended_at"),
                 "trail": self.trail(state), **self.returned(state),
                 "quiet": quiet // 60 if quiet >= QUIET_AFTER else 0, "repairs": self.repairs(state), "editing": editing,
@@ -2678,87 +2667,6 @@ class Board:
                               "images": [image.name for image in images]})
         return found
 
-    # Trying the app by hand
-
-    def try_targets(self, state, fresh=False):
-        """The ways to try the item's app the manifest's cli lists, cached and refreshed in the background."""
-        cached = self.targets.get(state["id"])
-        if fresh or cached is None:
-            output = self.cli(Path(state["path"]), self.flow.trial["run"], self.flow.values(state["id"]))
-            targets = [item for item in (output.get("targets", []) if isinstance(output, dict) else [])
-                       if isinstance(item, dict) and item.get("name") and item.get("run")]
-            self.targets[state["id"]] = {"at": time.time(), "targets": targets}
-            return targets
-        if time.time() - cached["at"] > TRY_REFRESH and not cached.get("refreshing"):
-            cached["refreshing"] = True
-
-            def refresh():
-                try:
-                    self.try_targets(state, fresh=True)
-                except (WorkflowError, OSError, subprocess.SubprocessError, ValueError):
-                    cached["refreshing"] = False
-            threading.Thread(target=refresh, daemon=True).start()
-        return cached["targets"]
-
-    def try_view(self, state, status):
-        if not self.flow.trial or state["stage"] not in self.flow.trial["stages"] or not state.get("path"):
-            return None
-        if status != "approval":
-            return None
-        trial = self.trials.get(state["id"])
-        try:
-            targets = self.try_targets(state)
-        except (WorkflowError, OSError, subprocess.SubprocessError, ValueError):
-            targets = []
-        running = trial["name"] if trial and trial["process"].poll() is None else None
-        if trial and not running and trial["process"].returncode:
-            error = f'«{trial["name"]}» terminó con código {trial["process"].returncode}: mira {trial["log"]}'
-        else:
-            error = ""
-        return {"targets": [{"name": item["name"], "open": item.get("open")} for item in targets],
-                "running": running, "error": error} if targets or trial else None
-
-    def try_app(self, feature, name):
-        """Start one way to try the app in the item's worktree, open its URL when it answers, and keep it running."""
-        require(not self.closing, "El tablero se está cerrando")
-        state = self.load(feature)
-        require(self.flow.trial and state["stage"] in self.flow.trial["stages"] and state.get("path")
-                and state["stage"] in self.flow.gates and not state.get("running")
-                and (self.jobs.get(feature) is None or self.jobs[feature].done()), "Ahora no se puede probar la app")
-        target = next((item for item in self.try_targets(state, fresh=True) if item["name"] == name), None)
-        require(target, f"No hay ninguna forma de probarla llamada «{name}»")
-        self.stop_try(feature)
-        log = self.store / f"{feature}.try.log"
-        with open(log, "w", encoding="utf-8") as output:
-            process = subprocess.Popen(target["run"], shell=True, cwd=state["path"], stdin=subprocess.DEVNULL,
-                                       stdout=output, stderr=subprocess.STDOUT, **GROUP)
-        self.trials[feature] = {"name": name, "process": process, "log": str(log)}
-        if target.get("open"):
-            threading.Thread(target=self.open_when_ready, args=(process, target["open"]), daemon=True).start()
-
-    @staticmethod
-    def open_when_ready(process, url):
-        deadline = time.time() + TRY_WAIT
-        while time.time() < deadline and process.poll() in (None, 0):
-            try:
-                urllib.request.urlopen(url, timeout=3).close()
-            except urllib.error.HTTPError:
-                pass
-            except (OSError, ValueError):
-                time.sleep(1)
-                continue
-            webbrowser.open(url)
-            return
-
-    def stop_try(self, feature):
-        trial = self.trials.pop(feature, None)
-        if trial:
-            kill_tree(trial["process"])
-
-    def stop_trials(self):
-        for feature in list(self.trials):
-            self.stop_try(feature)
-
     def diff(self, feature):
         state = self.load(feature)
         if state["stage"] == "done":
@@ -2851,8 +2759,6 @@ class Board:
     def finish_closing(self):
         while self.closing and self.busy():
             time.sleep(0.3)
-        if self.closing:
-            self.stop_trials()
         if self.closing and self.on_close:
             self.on_close()
 
@@ -2864,8 +2770,6 @@ class Board:
         with self.guard:
             task = self.jobs.get(feature)
             require(task is None or task.done(), f"{feature} ya está trabajando")
-            # Whatever the user decides, the app they were trying stops: the next stage may change it.
-            self.stop_try(feature)
             if action == "start":
                 require(self.has_capacity(), "Se ha alcanzado el límite de tareas simultaneas")
                 require(queued or self.settings["paused"] or not self.ready_queue(),
@@ -4397,7 +4301,7 @@ def handler(board, token):
             url = urlparse(self.path)
             if not self.authorized(url, header=True):
                 return self.reply(403, {"error": "Token no válido"})
-            match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|allow|retry|archive|resume|pause|quota|try|untry|enqueue|dequeue|recover|release|rollback)", url.path)
+            match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|allow|retry|archive|resume|pause|quota|enqueue|dequeue|recover|release|rollback)", url.path)
             bot = re.fullmatch(r"/api/bot/(send|answer|new|stop)", url.path)
             operator = self.headers.get("X-Board-Operator") == "1"
             if url.path not in {"/api/close", "/api/settings", "/api/migrate"} and not bot and (not match or not ID.fullmatch(match[1])):
@@ -4433,10 +4337,6 @@ def handler(board, token):
                     board.resume(match[1], operator)
                 elif match[2] == "pause":
                     board.pause(match[1], str(payload.get("feedback", "")))
-                elif match[2] == "try":
-                    board.try_app(match[1], str(payload.get("feedback", "")))
-                elif match[2] == "untry":
-                    board.stop_try(match[1])
                 elif match[2] == "quota":
                     board.quota_choice(match[1], str(payload.get("feedback", "")))
                 else:
@@ -4515,7 +4415,6 @@ def serve(args):
     try:
         server.serve_forever()
     finally:
-        board.stop_trials()
         if read_json(info_path, {}).get("pid") == os.getpid():
             info_path.unlink(missing_ok=True)
         board.pool.shutdown(wait=False, cancel_futures=True)
