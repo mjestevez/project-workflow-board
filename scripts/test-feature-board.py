@@ -1559,6 +1559,29 @@ class BoardTest(BoardCase):
                          ["Lanza al implementador: Implementer phase 1", "Lanza al validador: Independent validation"])
 
 
+    def test_the_planner_launched_again_shows_on_the_plan(self):
+        self.board.register("example")
+        state = self.board.load("example")
+        state.update(running="start", started=time.time() - 1)
+        self.board.save(state)
+        self.board.args.executor = "claude"
+        log = self.board.store / "example.agent.jsonl"
+
+        def launch(name):
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": name, "name": "Agent", "input": {"subagent_type": name}}]}}) + "\n")
+            time.sleep(0.01)
+            self.board.refresh_feed(state)
+            return self.view()["node"]
+
+        self.assertEqual([launch("planner"), launch("prototyper"), launch("planner")], ["delta", "prototipo", "plan"])
+        # A replan after the implementation goes back to the delta.
+        state.update(started=time.time(), start_node="implementacion")
+        self.board.save(state)
+        self.assertEqual(launch("planner"), "delta")
+
+
 class OrchestratorTest(BoardCase):
     """What the board does around the orchestrator's turns: questions, permits, budgets, corrections, guardrails."""
 

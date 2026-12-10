@@ -1117,6 +1117,8 @@ class Manifest:
             need(isinstance(role, dict) and all(isinstance(role.get(key), str) for key in ("skill", "label", "report")),
                  f"role {name} needs skill, label and report")
             need(role.get("node") in reportable, f"role {name} must show on a work node")
+            need(role.get("then") is None or role["then"] in reportable and ids.index(role["then"]) > ids.index(role["node"]),
+                 f"role {name}: then must be a work node after its node")
             need(role.get("profile") in (None, *self.profiles), f"role {name} names an unknown model profile")
             need(isinstance(role.get("max_read_lines", 0), int) and role.get("max_read_lines", 0) >= 0,
                  f"role {name}: max_read_lines must be a whole number of lines")
@@ -1193,7 +1195,7 @@ class Manifest:
 
     def node_avatar(self, node):
         """The character of the role shown on a node, for a paused item the board no longer remembers."""
-        role = next((role for role in self.roles.values() if role.get("node") == node), None)
+        role = next((role for role in self.roles.values() if node in (role.get("node"), role.get("then"))), None)
         return role.get("avatar", "robot") if role else self.orchestrator.get("avatar", ORCHESTRATOR_AVATAR)
 
     def step_avatar(self, item):
@@ -1204,6 +1206,15 @@ class Manifest:
             name = next((key for key, role in self.roles.items() if role["label"] == item.get("who")), None)
         return (self.roles[name].get("avatar", "robot") if name
                 else self.orchestrator.get("avatar", ORCHESTRATOR_AVATAR))
+
+    def launch_node(self, name, current):
+        """Where a launch of a role places the item: the role's node, or its then node when the item already stands
+        between the two (the planner launched again, for the plan, after its delta and the prototype)."""
+        role = self.roles.get(name) or {}
+        node, then = role.get("node"), role.get("then")
+        if then and current in self.rank and self.rank[node] <= self.rank[current] < self.rank[then]:
+            return then
+        return node
 
     def visible_near(self, node, visible, forward):
         """The node itself when visible, else the nearest visible main-lane node after it (or before it)."""
@@ -2518,6 +2529,8 @@ class Board:
                 for item in items:
                     if item["who"] == "Orquestador" and name in self.roles:
                         item["who"] = self.roles[name]
+                    if item.get("launch") in self.flow.roles and name == state["id"]:
+                        item["node"] = self.flow.launch_node(item["launch"], self.live_node(state)[0])
                     if item.get("launch") and item["node"] in self.flow.reportable:
                         # A launch places the item on its role's node, for the trail as much as for the card.
                         try:
