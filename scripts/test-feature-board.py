@@ -1,3 +1,4 @@
+import contextlib
 import importlib.util
 import json
 import os
@@ -534,6 +535,50 @@ class BoardTest(BoardCase):
         state = self.act("approve")
         self.assertEqual(state["stage"], "done", state.get("error"))
         self.assertEqual((self.root / "app.txt").read_text(), "both")
+
+    def test_a_resolved_merge_keeps_what_the_base_changed_in_other_items_and_specs(self):
+        self.act("start")
+        self.act("approve")
+        (self.root / "app.txt").write_text("base side", encoding="utf-8")
+        self.write_index([entry("example"), {**entry("other"), "title": "Otra"}, entry("later", depends_on=["example"])])
+        (self.root / "docs/specs").mkdir(parents=True)
+        (self.root / "docs/specs/other.md").write_text("# Other\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-m", "chore(other): close other")
+
+        def resolve(state, event, edit=None):
+            path = Path(state["path"])
+            (path / "app.txt").write_text("both", encoding="utf-8")
+            self.git("add", "app.txt", cwd=path)
+            if edit:
+                edit(path)
+            return result("approval", gate="implementation", summary="Revalidada", subject="feat(app): add feature")
+
+        self.script = [resolve]
+        state = self.act("approve")
+        self.assertNotIn("error", state)
+        path = Path(state["path"])
+        self.assertTrue(self.git("rev-list", "--merges", "-1", "HEAD", cwd=path))
+        self.assertEqual((path / "docs/specs/other.md").read_text(), "# Other\n")
+        # An agent's own change during the merge is still refused.
+        before = self.git("rev-parse", "HEAD^1", cwd=path)
+        for change, message in (
+                (lambda path: (path / "docs/specs/other.md").write_text("# Edited\n"), "Solo el cierre puede cambiar"),
+                (lambda path: self.write_index([entry("example", status="implemented"), entry("other", status="planned"),
+                                                entry("later", depends_on=["example"])], path),
+                 "entradas del índice de otras tareas")):
+            with self.subTest(message=message):
+                self.git("reset", "--hard", before, cwd=path)
+                with contextlib.suppress(board_module.WorkflowError):
+                    self.git("merge", "--no-commit", "--no-ff", "main", cwd=path)
+                self.write_index([entry("example", status="implemented"), {**entry("other"), "title": "Otra"},
+                                  entry("later", depends_on=["example"])], path)
+                (path / "app.txt").write_text("both", encoding="utf-8")
+                self.git("add", INDEX, "app.txt", cwd=path)
+                head = self.git("rev-parse", "HEAD", cwd=path)
+                change(path)
+                with self.assertRaisesRegex(board_module.WorkflowError, message):
+                    self.board.checkpoint(self.board.load("example"), path, head)
 
     def test_suggested_answers_are_short_lines_without_markers(self):
         self.assertEqual(board_module.answer_options("1. Sí, con Google\n- No\n\n* Más tarde\n• Otra\nQuinta"),

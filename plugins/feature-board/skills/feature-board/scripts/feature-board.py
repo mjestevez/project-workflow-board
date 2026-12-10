@@ -3406,12 +3406,23 @@ class Board:
                 "Reintentar.")
         values = self.flow.values(state["id"])
         key = self.flow.fields["id"]
-        entries = self.entries((path / values["index"]).read_text(encoding="utf-8"))
-        previous = self.entries(self.git("show", f'{head}:{values["index"]}', cwd=path))
-        require([entry for entry in entries if entry.get(key) != state["id"]]
-                == [entry for entry in previous if entry.get(key) != state["id"]],
-                "Un agente cambió entradas del índice de otras tareas")
         merging = (path / self.git("rev-parse", "--git-path", "MERGE_HEAD", cwd=path)).exists()
+
+        def others(text):
+            return [entry for entry in self.entries(text) if entry.get(key) != state["id"]]
+        entries = others((path / values["index"]).read_text(encoding="utf-8"))
+        previous = others(self.git("show", f'{head}:{values["index"]}', cwd=path))
+        if entries != previous and merging:
+            # A merge of the principal branch brings its own changes to other items' entries: each entry may match
+            # the branch's last commit or the merged commit.
+            incoming = others(self.git("show", f'MERGE_HEAD:{values["index"]}', cwd=path))
+            sources = [{entry.get(key): entry for entry in items} for items in (previous, incoming)]
+            current = {entry.get(key): entry for entry in entries}
+            require(len(current) == len(entries) and all(
+                current.get(name) in [source.get(name) for source in sources]
+                for name in set(current).union(*sources)), "Un agente cambió entradas del índice de otras tareas")
+        else:
+            require(entries == previous, "Un agente cambió entradas del índice de otras tareas")
         if merging:
             unresolved = self.git("diff", "--name-only", "--diff-filter=U", cwd=path).splitlines()
             require(not unresolved, "Quedan conflictos sin resolver: " + ", ".join(unresolved))
@@ -3423,7 +3434,10 @@ class Board:
             state["unrelated"] = plan["unrelated"]
         files = self.git("diff", "--cached", "--no-renames", "--name-only", cwd=path).splitlines()
         untracked = self.git("ls-files", "--others", "--exclude-standard", cwd=path).splitlines()
-        require(not any(name.startswith(tuple(self.flow.protected)) for name in files + untracked),
+        # During a merge, a staged file that matches the merged commit came from the principal branch.
+        own = (set(self.git("diff", "--cached", "--no-renames", "--name-only", "MERGE_HEAD", cwd=path).splitlines())
+               if merging else set(files))
+        require(not any(name.startswith(tuple(self.flow.protected)) for name in [*own.intersection(files), *untracked]),
                 "Solo el cierre puede cambiar " + ", ".join(self.flow.protected))
         if merging:
             self.git("commit", "--no-edit", cwd=path)
