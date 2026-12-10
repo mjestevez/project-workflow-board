@@ -403,6 +403,35 @@ class BoardTest(BoardCase):
         self.board.stop_environment(self.root)
         self.assertFalse((home / "up").exists())
 
+    def test_an_item_waiting_for_the_user_parks_its_backend_until_the_next_role(self):
+        self.fake_backend(" — start_timeout: 20")
+        self.board.flow.cli.setdefault("commands", {})["integration-stop"] = ["integration-stop"]
+        state = self.backend_state()
+        self.assertEqual(self.board.ensure_ready(state, self.root, {"id": "example"})["state"], "ready")
+        home = Path(self.board.environment_records()[0]) / next(
+            path.parent.name for path in self.board.environment_records()[0].glob("*/env.json"))
+        # A role is working on it: the backend stays up.
+        state = self.board.load("example")
+        state["running"] = "approve"
+        self.board.save(state)
+        self.assertFalse(self.board.park_environment("example"))
+        self.assertTrue((home / "up").exists())
+        # The stage ended at a gate: the item waits for the user's approval.
+        state = self.board.load("example")
+        state.pop("running")
+        state.update(stage=next(iter(self.board.flow.gates)), waiting="approval")
+        self.board.save(state)
+        stale = self.board.load("example")
+        self.assertTrue(self.board.park_environment("example"))
+        self.assertFalse((home / "up").exists())
+        self.assertEqual(self.board.load("example")["environment"]["state"], "absent")
+        self.assertFalse(self.board.park_environment("example"))
+        # The user approves: the next role finds it parked and starts it again, without counting a fall.
+        output = self.board.ensure_ready(stale, self.root, {"id": "example"})
+        self.assertEqual((output["state"], output["items"][0]["started"]), ("ready", True))
+        self.assertTrue((home / "up").exists())
+        self.assertFalse(stale["environment"].get("history"))
+
     def test_a_backend_that_never_gets_ready_blocks_the_item_with_its_log(self):
         self.fake_backend(" — start_timeout: 5")
         state = self.backend_state()

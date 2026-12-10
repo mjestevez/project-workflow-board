@@ -1856,6 +1856,8 @@ class Board:
                          "quota_pause": True,
                          **read_json(self.settings_path, {})}
         self.pool = ThreadPoolExecutor(max_workers=sys.maxsize)
+        # One lock per item around its backend: parking it and starting it before a role never overlap.
+        self.env_locks = {}
         self.pause_at = getattr(args, "pause_at", PAUSE_AT)
         self.versions = deployed_versions(("skills", args.workflow), ("board", Path(__file__).parent))
         if getattr(args, "models", None):
@@ -1999,6 +2001,8 @@ class Board:
     def recover(self):
         # Networks of integration backends whose worktrees are gone hold Docker's address pools: free them.
         threading.Thread(target=self.prune_networks, daemon=True).start()
+        # Backends left up by items that already wait for the user, for instance across a restart, are parked too.
+        threading.Thread(target=self.park_waiting, daemon=True).start()
         for state in self.states():
             if state.get("paused") and not state.get("running") and state["paused"].get("until"):
                 self.schedule_resume(state["id"], state["paused"]["until"])
@@ -2878,6 +2882,7 @@ class Board:
                   flush=True)
         self.retry_known_error(feature)
         self.dispatch()
+        self.park_environment(feature)
 
     def retry_known_error(self, feature):
         """Retry, once, an error whose cure the board knows (a stale Git lock); the orchestrator handles the rest."""
@@ -3849,6 +3854,43 @@ class Board:
                                 + "; ".join(f'{item.get("item")}: {item.get("details", "")}'[:400] for item in failed)
                                 + ". Páralo y pulsa Reintentar.")
         self.prune_networks()
+        return failed
+
+    def env_lock(self, feature):
+        return self.env_locks.setdefault(feature, threading.Lock())
+
+    def park_environment(self, feature):
+        """Stop the backend of an item that waits for the user (at a gate, blocked or with a question): no role uses
+        it until the user acts, and ensure_ready starts it again before the next one. Otherwise every waiting item
+        keeps a whole backend up for nobody, and a few of them exhaust the host's memory."""
+        commands = self.flow.cli.get("commands", {})
+        if "integration-stop" not in commands or "integration-ensure" not in commands:
+            return False
+        with self.env_lock(feature):
+            try:
+                state = self.load(feature)
+            except (WorkflowError, OSError, ValueError):
+                return False
+            path = state.get("path")
+            if (not state or state["stage"] == "done" or self.holds_slot(state)
+                    or (state.get("environment") or {}).get("state") != "ready" or not path or not Path(path).is_dir()):
+                return False
+            failed = self.stop_environment(path, strict=False)
+            if failed:
+                print(f"{feature}: no se pudo aparcar el entorno de integración: {failed}", file=sys.stderr, flush=True)
+                return False
+            state = self.load(feature)
+            state["environment"] = {**(state.get("environment") or {}), "state": "absent", "since": None,
+                                    "parked": time.time()}
+            self.save(state, "environment.parked")
+            return True
+
+    def park_waiting(self):
+        for state in self.states():
+            try:
+                self.park_environment(state["id"])
+            except Exception as error:
+                print(f'{state.get("id")}: no se pudo aparcar el entorno: {error!r}', file=sys.stderr, flush=True)
 
     def ensure_ready(self, state, path, values, branch=None):
         """Hand the stage a ready integration backend: the board owns it (state["environment"]: absent, starting,
@@ -3856,7 +3898,16 @@ class Board:
         A slow_start is retried once; any other failure blocks the item with a structured blocker."""
         if "integration-ensure" not in self.flow.cli.get("commands", {}):
             return None
-        record = None if branch else state.setdefault("environment", {"state": "absent"})
+        if branch:
+            return self.start_environment(state, path, values, None)
+        with self.env_lock(state["id"]):
+            # The backend may have been parked since this copy was loaded: start from what the ledger says.
+            current = (self.ledger.read(state["id"]) or {}).get("environment")
+            if current is not None:
+                state["environment"] = current
+            return self.start_environment(state, path, values, state.setdefault("environment", {"state": "absent"}))
+
+    def start_environment(self, state, path, values, record):
         attempts, was = 0, None
         while True:
             if record is not None:
