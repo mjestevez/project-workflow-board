@@ -224,3 +224,6 @@ input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: var(-
 }
 
 .version { position: fixed; right: 12px; bottom: 8px; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted, #8a8fa8); opacity: .75; pointer-events: none; }
+.delete-project { margin-top: 12px; }
+.delete-project summary { cursor: pointer; color: var(--red); font-size: 13px; }
+.delete-project form { margin-top: 10px; }

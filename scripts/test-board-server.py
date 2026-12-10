@@ -127,6 +127,19 @@ class RemoteBoardTest(unittest.TestCase):
                         self.assertEqual(len(self.catalog.checkouts("uno")), 2)
                         self.assertEqual(self.catalog.active("uno")["base"], "release/next")
                         self.assertEqual(self.catalog.active("dos")["base"], "main")
+                        # A project deletes only once its board is closed and its name is typed again.
+                        self.assertEqual(self.request("/projects/dos/delete", form={"confirm": "Dos"})[0], 409)
+                        self.close("dos")
+                        self.assertEqual(self.request("/projects/dos/delete", form={"confirm": "dos"})[0], 409)
+                        checkout = self.catalog.checkouts("dos")[0]
+                        scratch = remote.engine.activity_dir(checkout)
+                        self.assertIn(b"/projects/dos/delete", self.request("/")[1])
+                        self.assertEqual(self.request("/projects/dos/delete", form={"confirm": "Dos"})[0], 303)
+                        self.assertFalse(self.catalog.project("dos").exists())
+                        self.assertFalse(scratch.exists())
+                        self.assertNotIn(b"<h2>Dos</h2>", self.request("/")[1])
+                        self.assertEqual([name for name, _ in self.catalog.projects()], ["uno"])
+                        self.assertFalse([path for path in self.catalog.root.iterdir() if path.name.startswith(".")])
                     finally:
                         try:
                             for name in ("uno", "dos"):

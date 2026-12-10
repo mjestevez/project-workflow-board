@@ -10,6 +10,8 @@ from ipaddress import ip_address, ip_network
 import os
 import re
 import secrets
+import shutil
+import stat
 import ssl
 import subprocess
 import sys
@@ -190,6 +192,35 @@ class Catalog:
             engine.write_json(self.project(name) / "project.json", config)
 
 
+    def delete(self, name, confirm):
+        """Delete a project with every branch checkout, its boards' state and their work in progress."""
+        with self.lock:
+            config = self.config(name)
+            if self.active(name):
+                raise ValueError("Cierra el tablero del proyecto antes de borrarlo.")
+            if confirm.strip() != config.get("name", name):
+                raise ValueError("Escribe el nombre del proyecto para confirmar el borrado.")
+            folder = self.project(name)
+            scratch = []
+            for checkout in self.checkouts(name):
+                try:
+                    scratch.append(engine.activity_dir(checkout))
+                except (engine.WorkflowError, OSError, subprocess.SubprocessError):
+                    pass
+            # Out of the catalog first, so a half-deleted folder never shows as a project.
+            doomed = Path(tempfile.mkdtemp(prefix=".deleting-", dir=self.root)) / name
+            folder.rename(doomed)
+
+            def writable(function, path, _):
+                os.chmod(path, stat.S_IWRITE)
+                function(path)
+            # Git keeps its objects read-only.
+            hook = {"onexc": writable} if sys.version_info >= (3, 12) else {"onerror": writable}
+            shutil.rmtree(doomed.parent, **hook)
+            for path in scratch:
+                shutil.rmtree(path, ignore_errors=True)
+
+
 def dashboard(catalog):
     installed = [executor for executor in EXECUTORS if catalog.agents.available(executor)]
     cards = []
@@ -217,7 +248,14 @@ def dashboard(catalog):
                     <label class="check"><input type="checkbox" name="push" {"checked" if config.get("push") else ""}>
                     Publicar tras integrar</label>
                 </div>
-                </form><form action="/projects/{name}/refresh" method="post">{button("Actualizar ramas", "refresh")}</form>"""
+                </form><form action="/projects/{name}/refresh" method="post">{button("Actualizar ramas", "refresh")}</form>
+                <details class="delete-project"><summary>Borrar proyecto</summary>
+                <form class="form-stack" action="/projects/{name}/delete" method="post">
+                    <p class="metadata">Se borran todas sus ramas descargadas y el trabajo sin publicar. No se puede deshacer.</p>
+                    <label>Escribe <b>{escape(config.get("name", name))}</b> para confirmar
+                    <input name="confirm" required autocomplete="off"></label>
+                    {button("Borrar proyecto", "close", "danger")}
+                </form></details>"""
         title = escape(config.get("name", name))
         status = '<span class="badge ready">Activo</span>' if active else '<span class="badge">Sin arrancar</span>'
         cards.append((not active, f"""<section class="panel project-card{' active' if active else ''}">
@@ -471,7 +509,7 @@ def handler(catalog, origins, password, lan=None, proxies=(), throttle=None):
             if path == "/projects":
                 catalog.add(fields.get("name", ""), fields.get("remote", ""))
             else:
-                match = re.fullmatch(rf"/projects/({PROJECT})/(start|refresh|close)", path)
+                match = re.fullmatch(rf"/projects/({PROJECT})/(start|refresh|close|delete)", path)
                 if not match:
                     return self.reply(404)
                 name, action = match.groups()
@@ -480,6 +518,8 @@ def handler(catalog, origins, password, lan=None, proxies=(), throttle=None):
                                   fields.get("workflow", ""), fields.get("push") == "on")
                 elif action == "refresh":
                     catalog.refresh(name)
+                elif action == "delete":
+                    catalog.delete(name, fields.get("confirm", ""))
                 else:
                     return self.proxy(name, "/api/close", close=True)
             return self.reply(303, Location="/")
