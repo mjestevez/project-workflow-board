@@ -633,6 +633,23 @@ class BoardTest(BoardCase):
         self.board.recover()
         self.assertEqual(self.view()["status"], "error")
 
+    def test_a_launch_keeps_the_node_the_orchestrator_placed_it_on(self):
+        self.board.register("example")
+        state = self.board.load("example")
+        state.update(running="design:approve", started=time.time() - 1, start_node="delta")
+        self.board.save(state)
+        flow = self.board.flow
+        self.assertEqual(flow.launch_node("planner", "prototipo"), "plan")
+        self.assertFalse(self.board.placed(state))
+        with patch.object(board_module.Path, "cwd", return_value=Path(state["path"])):
+            board_module.record_activity("example", "delta", "Revisa el delta", flow.reportable, step=True,
+                                         by="orchestrator")
+        self.assertTrue(self.board.placed(state))
+        self.assertEqual(flow.launch_node("planner", "delta", True), "delta")
+        self.assertEqual(flow.launch_node("planner", "plan", True), "plan")
+        self.assertEqual(flow.launch_node("planner", "implementacion", True), "delta")
+        self.assertEqual(self.view()["node"], "delta")
+
     def test_the_running_step_decides_the_node_not_the_agents_guesses(self):
         self.board.register("example")
         state = self.board.load("example")

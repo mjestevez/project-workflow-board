@@ -1193,6 +1193,9 @@ class Manifest:
             self.models["default"] = data["default"]
         self.models["profiles"] = self.profiles
 
+    def label_of(self, node):
+        return next((item["label"] for item in self.nodes if item["id"] == node), node)
+
     def node_avatar(self, node):
         """The character of the role shown on a node, for a paused item the board no longer remembers."""
         role = next((role for role in self.roles.values() if node in (role.get("node"), role.get("then"))), None)
@@ -1207,11 +1210,14 @@ class Manifest:
         return (self.roles[name].get("avatar", "robot") if name
                 else self.orchestrator.get("avatar", ORCHESTRATOR_AVATAR))
 
-    def launch_node(self, name, current):
-        """Where a launch of a role places the item: the role's node, or its then node when the item already stands
-        between the two (the planner launched again, for the plan, after its delta and the prototype)."""
+    def launch_node(self, name, current, placed=False):
+        """Where a launch of a role places the item: where the orchestrator placed it, when it placed it on one of the
+        role's nodes (placed); else the role's node, or its then node when the item already stands between the two
+        (the planner launched again, for the plan, after its delta and the prototype)."""
         role = self.roles.get(name) or {}
         node, then = role.get("node"), role.get("then")
+        if placed and current in (node, then):
+            return current
         if then and current in self.rank and self.rank[node] <= self.rank[current] < self.rank[then]:
             return then
         return node
@@ -2452,6 +2458,12 @@ class Board:
     def activity_of(self, feature):
         return read_json(self.activity / f"{feature}.json", {})
 
+    def placed(self, state):
+        """Whether the orchestrator placed the item itself (`activity --step`) during the running stage."""
+        started = state.get("started", 0)
+        return any(item.get("by") == "orchestrator" and item["at"] >= started
+                   for item in self.activity_of(state["id"]).get("log", []))
+
     def live_node(self, state):
         live = self.live(state)
         return live["node"], live["text"]
@@ -2530,7 +2542,8 @@ class Board:
                     if item["who"] == "Orquestador" and name in self.roles:
                         item["who"] = self.roles[name]
                     if item.get("launch") in self.flow.roles and name == state["id"]:
-                        item["node"] = self.flow.launch_node(item["launch"], self.live_node(state)[0])
+                        item["node"] = self.flow.launch_node(item["launch"], self.live_node(state)[0],
+                                                             self.placed(state))
                     if item.get("launch") and item["node"] in self.flow.reportable:
                         # A launch places the item on its role's node, for the trail as much as for the card.
                         try:
@@ -3334,7 +3347,11 @@ class Board:
         where = (f"Item {ident}, worktree {path} on branch {state['branch']}; principal branch {self.base}; task "
                  f"baseline commit {state.get('initial_head')}. Workflow skill folder: {flow.folder.as_posix()}. "
                  f"Workflow CLI, run from the worktree: {interpreter()} {(flow.folder / flow.cli['script']).as_posix()}"
-                 f" <command>. Autonomy mode {state.get('mode', flow.default_mode)} ({mode.get('label', '')}); the "
+                 f" <command>. Before each role launch and whenever the work moves to another step, place the item "
+                 f"on the board: {interpreter()} {Path(__file__).resolve().as_posix()} --workflow "
+                 f"{flow.folder.as_posix()} activity {ident} <node> \"<what is happening, in Spanish>\" --step, with "
+                 f"<node> one of {', '.join(f'{node} ({flow.label_of(node)})' for node in flow.reportable)}. "
+                 f"Autonomy mode {state.get('mode', flow.default_mode)} ({mode.get('label', '')}); the "
                  f"board approves these gates itself after its checks: {', '.join(mode.get('auto_gates', ())) or 'none'}.")
         adoption = ("\n\nThis item was started by an earlier board that ran the roles itself. Its last checkpoint: "
                     f'{json.dumps(state.get("checkpoint") or {}, ensure_ascii=False)[:1500]}. Continue the flow from '
@@ -4653,12 +4670,13 @@ def stop_board():
     print(f'Stopped board PID {info["pid"]}.', flush=True)
 
 
-def record_activity(feature, node, text, nodes, cwd=None, step=False):
-    """Record where an item's work is. step: the board itself started a step there, which outranks any guess."""
+def record_activity(feature, node, text, nodes, cwd=None, step=False, by=None):
+    """Record where an item's work is. step: the board or the orchestrator (by) started a step there, which outranks
+    any guess."""
     require(ACTIVITY_ID.fullmatch(feature), "Invalid item ID")
     require(node in nodes, "Report the node of the work in progress: " + ", ".join(nodes))
     path = activity_dir(cwd or Path.cwd()) / f"{feature}.json"
-    entry = {"node": node, "text": text, "at": time.time(), **({"step": True} if step else {})}
+    entry = {"node": node, "text": text, "at": time.time(), **({"step": True} if step else {}), **({"by": by} if by else {})}
     log = (read_json(path, {}) or {}).get("log", [])[-199:] + [entry]
     write_json(path, {**entry, "log": log})
 
@@ -4758,6 +4776,8 @@ def main():
     activity.add_argument("feature")
     activity.add_argument("node")
     activity.add_argument("text")
+    activity.add_argument("--step", action="store_true",
+                          help="The orchestrator starts this step: place the item there, forward or back")
     metrics = actions.add_parser("metrics", help="Summarize the agent metrics of this checkout's board as JSON")
     metrics.add_argument("--since", type=date.fromisoformat, help="Only calls from this date (YYYY-MM-DD)")
     metrics.add_argument("--store", type=Path, help="Board store folder (default: this checkout's)")
@@ -4768,7 +4788,8 @@ def main():
     if args.action == "activity":
         folder = args.workflow or (read_json(git_store(Path.cwd()) / "board.json") or {}).get("workflow")
         require(folder, "Pass --workflow or open the board first")
-        return record_activity(args.feature, args.node, args.text, Manifest(folder).reportable)
+        return record_activity(args.feature, args.node, args.text, Manifest(folder).reportable,
+                               step=args.step, by="orchestrator" if args.step else None)
     if args.action == "stop":
         return stop_board()
     if args.base:
