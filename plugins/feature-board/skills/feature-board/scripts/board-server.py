@@ -17,6 +17,8 @@ import tempfile
 import threading
 import time
 from contextlib import closing
+from email import policy
+from email.parser import BytesParser
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -251,6 +253,9 @@ def agents_page(agents):
         title = agent_tools.LABELS[name]
         version, state = agents.status(name)
         installed = agents.executable(name)
+        config_loaded = name == "opencode" and installed and agents.opencode_config.is_file()
+        if config_loaded:
+            state = "Configuración cargada"
         controls = ""
         if agents.supported and not busy:
             action, label, symbol, tone = ("login", "Conectar", "link", "connect") if installed else (
@@ -264,6 +269,12 @@ def agents_page(agents):
                     <a class="help-link" href="https://opencode.ai/docs/cli/providers/" target="_blank" rel="noopener noreferrer">Métodos de conexión</a>"""
             controls = f'''<form class="form-stack" action="/agents/{name}/{action}" method="post">
                 {fields}<div class="actions">{button(label, symbol, tone)}</div></form>'''
+            if name == "opencode" and installed:
+                label = "Reemplazar configuración" if config_loaded else "Cargar configuración"
+                controls += f'''<form class="form-stack" action="/agents/opencode/config" method="post"
+                    enctype="multipart/form-data">
+                    <label>opencode.json <input name="config" type="file" accept=".json,application/json" required></label>
+                    <div class="actions">{button(label, "send")}</div></form>'''
         if task and task[0] == name:
             _, action, result, link, code, terminal = task
             if result == "running":
@@ -288,7 +299,7 @@ def agents_page(agents):
                     "cancelled": "Operación cancelada.",
                 }
                 controls = f'<p class="feedback {result}" role="status">{messages[result]}</p>' + controls
-        badge = "ready" if state == "Listo" else "waiting" if installed else ""
+        badge = "ready" if state in {"Listo", "Configuración cargada"} else "waiting" if installed else ""
         version_label = f'<span class="version">{escape(version)}</span>' if version else ""
         cards.append(f"""<section class="panel agent-card {name}">
             <header class="panel-head"><span class="panel-mark">{icon("agents")}</span>
@@ -474,6 +485,19 @@ def handler(catalog, origins, password, lan=None, proxies=(), throttle=None):
             return self.reply(303, Location="/")
 
         def agent_action(self, path):
+            if path == "/agents/opencode/config":
+                if self.headers.get_content_type() != "multipart/form-data":
+                    raise ValueError("Selecciona un archivo opencode.json.")
+                content_type = self.headers["Content-Type"].encode("ascii")
+                message = BytesParser(policy=policy.default).parsebytes(
+                    b"Content-Type: " + content_type + b"\r\n\r\n" + self.body())
+                parts = list(message.iter_parts())
+                if (message.defects or len(parts) != 1
+                        or parts[0].get_param("name", header="content-disposition") != "config"
+                        or not parts[0].get_filename() or parts[0].is_multipart()):
+                    raise ValueError("Selecciona un archivo opencode.json.")
+                catalog.agents.save_opencode_config(parts[0].get_payload(decode=True))
+                return self.reply(303, Location="/agents")
             match = re.fullmatch(r"/agents/(codex|claude|opencode)/(install|login|submit|cancel)", path)
             if not match:
                 return self.reply(404)

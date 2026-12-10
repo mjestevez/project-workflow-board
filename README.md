@@ -125,7 +125,8 @@ En **Agentes**, pulsa **Instalar** para descargar Codex, Claude Code u OpenCode 
 
 - **Codex**. Pulsa **Conectar** y abre el enlace que muestra el panel. Introduce el código temporal en ChatGPT. El inicio de sesión por código de dispositivo debe estar habilitado en tu cuenta o en tu espacio de trabajo.
 - **Claude Code**. Pulsa **Conectar** y sigue el enlace de Anthropic. Si el proveedor muestra un código, pégalo en el campo del panel. Si aún no aparece el enlace o el resultado, pulsa **Actualizar estado**.
-- **OpenCode**. Introduce el identificador de tu proveedor y el método de autenticación. Por ejemplo, `anthropic` con `key` solicita una clave de API. Para OAuth, usa el identificador de método de la integración y sigue su enlace o código. El proveedor debe corresponder al modelo que usa tu workflow.
+- **OpenCode**. En **Agentes → OpenCode**, selecciona tu `opencode.json` y pulsa **Cargar configuración**. OpenCode usa el proveedor y el modelo que definas en ese archivo al iniciar sus sesiones. El panel guarda el archivo en `.agent-config/opencode.json` dentro del directorio de datos, con permisos de lectura y escritura para la cuenta del servicio. **Reemplazar configuración** aplica el nuevo archivo a las siguientes sesiones. Si el servicio ya arrancó un tablero con un `OPENCODE_CONFIG` propio, vuelve a abrir ese tablero tras la primera carga. [Configuración de OpenCode 2](https://opencode.ai/docs/config/)
+- **Inicio de sesión de OpenCode**. También puedes pulsar **Conectar** e indicar el proveedor y el método. Por ejemplo, `anthropic` con `key` solicita una clave de API. Para OAuth, usa el identificador de método de la integración y sigue su enlace o código.
 
 Las CLI conservan las credenciales en el entorno de la cuenta del servicio. El panel entrega los códigos y las claves a la sesión interactiva en curso. Puedes cancelar la sesión desde el panel. La página muestra la versión instalada y el estado que comunica cada CLI.
 

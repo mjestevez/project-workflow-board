@@ -26,7 +26,7 @@ AUTH = "Basic " + base64.b64encode(f"board:{PASSWORD}".encode()).decode()
 
 class RemoteBoardTest(unittest.TestCase):
     def request(self, path, *, form=None, authorization=AUTH, origin=ORIGIN, host="board.test", events=False,
-                forwarded=None):
+                forwarded=None, upload=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
         try:
             headers = {"Host": host, "Authorization": authorization}
@@ -34,8 +34,12 @@ class RemoteBoardTest(unittest.TestCase):
                 headers["X-Forwarded-For"] = forwarded
             if origin:
                 headers["Origin"] = origin
-            connection.request("GET" if form is None else "POST", path,
-                               None if form is None else urlencode(form), headers)
+            body = None if form is None else urlencode(form)
+            if upload is not None:
+                headers["Content-Type"] = "multipart/form-data; boundary=board-upload"
+                body = (b'--board-upload\r\nContent-Disposition: form-data; name="config"; filename="opencode.json"\r\n'
+                        b'Content-Type: application/json\r\n\r\n' + upload + b'\r\n--board-upload--\r\n')
+            connection.request("GET" if body is None else "POST", path, body, headers)
             response = connection.getresponse()
             return response.status, response.readline() if events else response.read()
         finally:
@@ -155,6 +159,43 @@ class RemoteBoardTest(unittest.TestCase):
                         self.assertEqual(status, 303)
                         self.assertNotIn(b"test-secret", body)
                         submit.assert_called_once_with("opencode", "test-secret")
+                    finally:
+                        self.server.shutdown()
+                        worker.join()
+
+    def test_opencode_config_upload_is_private_and_replaces_only_valid_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = remote.Catalog(Path(directory), {})
+            agents = catalog.agents
+            route = "/agents/opencode/config"
+            payload = b'{"model":"test/model","providers":{"test":{"settings":{"apiKey":"test-secret"}}}}'
+            with patch.object(type(agents), "supported", new_callable=PropertyMock, return_value=True), \
+                    patch.object(agents, "executable", side_effect=lambda name: name if name == "opencode" else None), \
+                    patch.object(agents, "status", return_value=("2.4.4", "Sin credenciales guardadas")):
+                with remote.ThreadingHTTPServer(("127.0.0.1", 0), remote.handler(catalog, [ORIGIN], PASSWORD)) as self.server:
+                    worker = threading.Thread(target=self.server.serve_forever)
+                    worker.start()
+                    try:
+                        self.assertIn(b'type="file"', self.request("/agents")[1])
+                        self.assertEqual(self.request(route, upload=payload, authorization="")[0], 401)
+                        self.assertEqual(self.request(route, upload=payload, origin="null")[0], 403)
+                        self.assertFalse(agents.opencode_config.exists())
+                        self.assertEqual(self.request(route, upload=payload)[0], 303)
+                        self.assertEqual(json.loads(agents.opencode_config.read_bytes()), json.loads(payload))
+                        if os.name == "posix":
+                            self.assertEqual(agents.opencode_config.stat().st_mode & 0o777, 0o600)
+                        self.assertEqual(agents.environment()["OPENCODE_CONFIG"], str(agents.opencode_config))
+                        status, body = self.request("/agents")
+                        self.assertEqual(status, 200)
+                        self.assertIn("Configuración cargada".encode(), body)
+                        self.assertNotIn(b"test-secret", body)
+                        for invalid in (b"[]", b'{"apiKey":"test-secret",}', b'{"invalid":NaN}'):
+                            status, body = self.request(route, upload=invalid)
+                            self.assertEqual(status, 409)
+                            self.assertNotIn(b"test-secret", body)
+                        self.assertEqual(json.loads(agents.opencode_config.read_bytes()), json.loads(payload))
+                        self.assertEqual(self.request(route, upload=b'{"model":"test/replacement"}')[0], 303)
+                        self.assertEqual(json.loads(agents.opencode_config.read_bytes()), {"model": "test/replacement"})
                     finally:
                         self.server.shutdown()
                         worker.join()

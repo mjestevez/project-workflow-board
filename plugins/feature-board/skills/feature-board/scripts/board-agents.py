@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from tempfile import NamedTemporaryFile
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -50,6 +51,7 @@ def has_opencode_credentials(value):
 class Agents:
     def __init__(self, data):
         self.prefix = data / ".agent-cli"
+        self.opencode_config = data / ".agent-config" / "opencode.json"
         self.lock = threading.RLock()
         self.job = None
         self.cache = {}
@@ -60,7 +62,35 @@ class Agents:
         return sys.platform.startswith("linux") and os.geteuid() != 0
 
     def environment(self):
-        return {**os.environ, "PATH": os.pathsep.join((str(self.prefix / "bin"), os.environ.get("PATH", "")))}
+        env = {**os.environ, "PATH": os.pathsep.join((str(self.prefix / "bin"), os.environ.get("PATH", "")))}
+        if self.opencode_config.is_file() or not env.get("OPENCODE_CONFIG"):
+            env["OPENCODE_CONFIG"] = str(self.opencode_config)
+        return env
+
+    def save_opencode_config(self, content):
+        if not self.supported:
+            raise ValueError("La gestión de agentes requiere Linux y una cuenta sin privilegios.")
+        try:
+            config = json.loads(content)
+            encoded = json.dumps(config, allow_nan=False).encode("utf-8")
+        except (ValueError, RecursionError):
+            raise ValueError("El archivo debe contener JSON válido.") from None
+        if not isinstance(config, dict):
+            raise ValueError("La configuración de OpenCode debe ser un objeto JSON.")
+        with self.lock:
+            if not self.executable("opencode"):
+                raise ValueError("Instala OpenCode antes de cargar su configuración.")
+            if self.job and self.job.state == "running":
+                raise ValueError("Ya hay una operación de agentes en curso.")
+            self.opencode_config.parent.mkdir(exist_ok=True, mode=0o700)
+            pending = NamedTemporaryFile(dir=self.opencode_config.parent, delete=False)
+            try:
+                with pending:
+                    pending.write(encoded)
+                os.replace(pending.name, self.opencode_config)
+            finally:
+                if os.path.exists(pending.name):
+                    os.unlink(pending.name)
 
     def executable(self, agent):
         return shutil.which(agent, path=self.environment()["PATH"])
