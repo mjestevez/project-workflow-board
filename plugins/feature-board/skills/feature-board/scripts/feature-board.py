@@ -2960,6 +2960,8 @@ class Board:
         require(self.at_gate(state), f'{state["id"]} no está esperando una revisión')
         require(action in {"approve", "revise"}, "Acción desconocida")
         require(action == "approve" or feedback, "Describe los cambios que pides")
+        if action == "revise":
+            state.pop("reapprove", None)
         return {"type": action, "gate": state["stage"], "feedback": feedback}
 
     def keep_instruction(self, state, text, action, author="user"):
@@ -3228,9 +3230,11 @@ class Board:
             if gate not in self.flow.gates:
                 raise Correction(f'wait approval needs gate, one of {", ".join(self.flow.gates)}')
             self.request_gate(state, path, gate, result)
-            if gate not in self.mode(state).get("auto_gates", ()) or self.closing == "now":
+            again = state.get("reapprove") == gate
+            if not (again or gate in self.mode(state).get("auto_gates", ())) or self.closing == "now":
                 return None
-            self.record(state, "start", self.flow.rest[gate], "Avance automático", "approve")
+            self.record(state, "start", self.flow.rest[gate], "Ya aprobada: se cierra tras actualizar con "
+                        + self.base if again else "Avance automático", "approve")
             self.save(state)
             return {"type": "approve", "gate": gate, "feedback": ""}
         if wait == "close":
@@ -3371,7 +3375,8 @@ class Board:
                      if conflicts else "")
             return (f"The user approved the implementation, but {self.base} had moved: the board updated the branch "
                     f"with it. {merge}Validate the new candidate as the guide's Base moved section says, then request "
-                    "the implementation approval again.")
+                    "the implementation approval again: the user already gave it, so the board closes the item "
+                    "itself once its checks pass.")
         if kind == "resumed":
             note = f' The user adds: {event["note"]}' if event.get("note") else ""
             return f"The board paused this item and resumes it now.{note} Continue where you left off."
@@ -3496,6 +3501,7 @@ class Board:
         spec = self.flow.gate_actions.get(gate, {})
         state["approved"] = {"gate": gate, "at": time.time()}
         state.pop("waiting", None)
+        state.pop("reapprove", None)
         if spec.get("close"):
             with self.integration:
                 self.avatars[state["id"]] = "archivist"
@@ -3505,6 +3511,8 @@ class Board:
                               set(self.git("diff", "--name-only", fork, self.base, cwd=path).splitlines()))
                     conflicts = self.update_base(state, path)
                     if self.needs_revalidation(state, path, conflicts, shared):
+                        # The user approved it already: once revalidated the board closes it without asking again.
+                        state["reapprove"] = gate
                         return {"type": "base_moved", "conflicts": conflicts}
                 return self.close_item(state, path)
         values = self.flow.values(state["id"])
@@ -4091,7 +4099,7 @@ class Board:
                 # revalidate and ask for the approval again.
                 gate = next(gate for gate, spec in self.flow.gate_actions.items() if spec.get("close"))
                 self.git("reset", "--keep", closing["head"], cwd=path)
-                state.update(stage=gate, head=closing["head"], last={"type": "approve", "gate": gate})
+                state.update(stage=gate, head=closing["head"], last={"type": "approve", "gate": gate}, reapprove=gate)
                 state.pop("closing_candidate", None)
                 state.pop("candidate", None)
                 self.save(state)

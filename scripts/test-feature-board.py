@@ -526,15 +526,13 @@ class BoardTest(BoardCase):
             return result("approval", gate="implementation", summary="Revalidada", subject="feat(app): add feature")
 
         self.script = [resolve]
-        state = self.act("approve")
-        self.assertNotIn("error", state)
-        self.assertEqual((state["stage"], self.view()["status"]), ("implementation", "approval"))
-        path = Path(state["path"])
-        self.assertEqual((path / "app.txt").read_text(), "both")
-        self.assertTrue(self.git("rev-list", "--merges", "-1", "HEAD", cwd=path))
+        # The user approved the final review already: once revalidated, the board closes it without asking again.
         state = self.act("approve")
         self.assertEqual(state["stage"], "done", state.get("error"))
+        self.assertNotIn("reapprove", state)
+        self.assertIn("Ya aprobada: se cierra tras actualizar con main", [item["reason"] for item in state["history"]])
         self.assertEqual((self.root / "app.txt").read_text(), "both")
+        self.assertEqual(self.git("rev-list", "--merges", "main"), "")
 
     def test_a_retry_resumes_the_merge_the_orchestrator_already_resolved(self):
         self.act("start")
@@ -562,8 +560,8 @@ class BoardTest(BoardCase):
         state = self.act("retry")
         self.assertNotIn("error", state)
         self.assertEqual((events[0]["type"], events[0]["conflicts"]), ("base_moved", ["app.txt"]))
-        self.assertTrue(self.git("rev-list", "--merges", "-1", "HEAD", cwd=path))
-        self.assertEqual((state["stage"], self.view()["status"]), ("implementation", "approval"))
+        self.assertEqual(state["stage"], "done", state.get("error"))
+        self.assertEqual((self.root / "app.txt").read_text(), "both")
 
     def test_a_resolved_merge_keeps_what_the_base_changed_in_other_items_and_specs(self):
         self.act("start")
@@ -581,6 +579,8 @@ class BoardTest(BoardCase):
             self.git("add", "app.txt", cwd=path)
             if edit:
                 edit(path)
+            # Stop at the approval, as before the board closed an approved item itself, to look at the merge.
+            state.pop("reapprove", None)
             return result("approval", gate="implementation", summary="Revalidada", subject="feat(app): add feature")
 
         self.script = [resolve]
