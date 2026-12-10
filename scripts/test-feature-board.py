@@ -536,6 +536,35 @@ class BoardTest(BoardCase):
         self.assertEqual(state["stage"], "done", state.get("error"))
         self.assertEqual((self.root / "app.txt").read_text(), "both")
 
+    def test_a_retry_resumes_the_merge_the_orchestrator_already_resolved(self):
+        self.act("start")
+        self.act("approve")
+        (self.root / "app.txt").write_text("base side", encoding="utf-8")
+        self.git("add", "app.txt")
+        self.git("commit", "-m", "feat(base): add app")
+
+        def resolve(state, event, stray=False):
+            path = Path(state["path"])
+            if stray:
+                (path / "docs/specs").mkdir(parents=True)
+                (path / "docs/specs/stray.md").write_text("# Stray\n", encoding="utf-8")
+            (path / "app.txt").write_text("both", encoding="utf-8")
+            self.git("add", "app.txt", cwd=path)
+            return result("approval", gate="implementation", summary="Revalidada", subject="feat(app): add feature")
+
+        self.script = [lambda state, event: resolve(state, event, stray=True)]
+        state = self.act("approve")
+        self.assertIn("Solo el cierre puede cambiar", state["error"])
+        path = Path(state["path"])
+        (path / "docs/specs/stray.md").unlink()
+        events = []
+        self.script = [lambda state, event: events.append(event) or resolve(state, event)]
+        state = self.act("retry")
+        self.assertNotIn("error", state)
+        self.assertEqual((events[0]["type"], events[0]["conflicts"]), ("base_moved", ["app.txt"]))
+        self.assertTrue(self.git("rev-list", "--merges", "-1", "HEAD", cwd=path))
+        self.assertEqual((state["stage"], self.view()["status"]), ("implementation", "approval"))
+
     def test_a_resolved_merge_keeps_what_the_base_changed_in_other_items_and_specs(self):
         self.act("start")
         self.act("approve")

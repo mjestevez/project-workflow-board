@@ -3728,22 +3728,27 @@ class Board:
 
     def update_base(self, state, path):
         """Bring the principal branch into the item's branch. Returns the files a merge left in conflict, with the
-        merge in progress for the orchestrator to resolve; the index's own conflict the board merges itself."""
-        try:
-            self.git("rebase", self.base, cwd=path)
-            state["head"] = self.git("rev-parse", "HEAD", cwd=path)
-            self.save(state)
-            return []
-        except WorkflowError:
-            self.git("rebase", "--abort", cwd=path)
-        try:
-            self.git("merge", "--no-edit", self.base, cwd=path)
-            state["head"] = self.git("rev-parse", "HEAD", cwd=path)
-            self.save(state)
-            return []
-        except WorkflowError:
-            pass
+        merge in progress for the orchestrator to resolve; the index's own conflict the board merges itself. A merge
+        already in progress (a retry after the orchestrator resolved it) is resumed, not started again."""
         index = self.flow.items["index"]
+        resuming = (path / self.git("rev-parse", "--git-path", "MERGE_HEAD", cwd=path)).exists()
+        if not resuming:
+            try:
+                self.git("rebase", self.base, cwd=path)
+                state["head"] = self.git("rev-parse", "HEAD", cwd=path)
+                self.save(state)
+                return []
+            except WorkflowError:
+                if any((path / self.git("rev-parse", "--git-path", name, cwd=path)).exists()
+                       for name in ("rebase-merge", "rebase-apply")):
+                    self.git("rebase", "--abort", cwd=path)
+            try:
+                self.git("merge", "--no-edit", self.base, cwd=path)
+                state["head"] = self.git("rev-parse", "HEAD", cwd=path)
+                self.save(state)
+                return []
+            except WorkflowError:
+                pass
         conflicts = self.git("diff", "--name-only", "--diff-filter=U", cwd=path).splitlines()
         if index in conflicts:
             versions = [self.entries(self.git("show", f":{stage}:{index}", cwd=path)) for stage in (1, 2, 3)]
@@ -3751,6 +3756,12 @@ class Board:
             (path / index).write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             self.git("add", "--", index, cwd=path)
         rest = [name for name in conflicts if name != index]
+        if resuming and not rest:
+            # The files the merge changed against both sides are the ones resolved by hand: the orchestrator
+            # revalidates them before the board commits the merge.
+            ours, theirs = (set(self.git("diff", "--cached", "--no-renames", "--name-only", commit, cwd=path)
+                                .splitlines()) for commit in ("HEAD", "MERGE_HEAD"))
+            rest = sorted(name for name in ours & theirs if name != index)
         if not rest:
             self.git("commit", "--no-edit", cwd=path)
             state["head"] = self.git("rev-parse", "HEAD", cwd=path)
