@@ -29,7 +29,10 @@ SKILL = SCRIPT.parents[1]
 PAGE = SKILL / "assets/board.html"
 # The board runs the flow that a workflow skill, such as Project Workflow's feature-flow, publishes in this manifest.
 MANIFEST = "assets/workflow.json"
-CONTRACT = 9
+CONTRACT = 10
+# Manifests of these contracts load too: contract 9 draws its connections from the lane, branches and repair.
+CONTRACTS = (9, 10)
+EDGE_KINDS = {"next", "optional", "repair"}
 # What an orchestrator turn returns: where the board waits next, and what it shows.
 TURN_FIELDS = ("wait", "gate", "question", "options", "command", "summary", "subject", "details", "node")
 # Per item, when the manifest sets none: role launches, agent minutes, minutes of one turn and tokens.
@@ -1029,9 +1032,12 @@ class Manifest:
         path = self.folder / MANIFEST
         require(path.is_file(), f"{self.folder} publishes no board manifest: missing {MANIFEST}")
         data = json.loads(path.read_text(encoding="utf-8"))
-        require(data.get("contract") == CONTRACT,
-                f'{path} uses contract {data.get("contract")} and this board supports {CONTRACT}: update both plugins')
+        require(data.get("contract") in CONTRACTS,
+                f'{path} uses contract {data.get("contract")} and this board supports {", ".join(map(str, CONTRACTS))}: '
+                "update both plugins")
         self.contract = data["contract"]
+        if self.contract < 10:
+            data = legacy_edges(data)
         self.handoffs = data.get("handoffs", {})
         self.nodes, self.roles, self.checks = data.get("nodes"), data.get("roles"), data.get("checks", {})
         self.review, self.repair, self.artifacts = data.get("review", []), data.get("repair"), data.get("artifacts", [])
@@ -1044,9 +1050,16 @@ class Manifest:
         # Model profiles: a model and an effort per executor, chosen by each role and by the orchestrator.
         self.models = data.get("models") or {}
         self.profiles = self.models.get("profiles", {})
-        source = (self.repair or {}).get("from")
-        # The nodes a repair can start from: one, or several when more than one validator can ask for changes.
-        self.repair_from = set(source) if isinstance(source, list) else {source} if source else set()
+        self.edges = data.get("edges")
+        self.check_edges(path)
+        # The repair loop: its edges go back from each validator that can ask for changes to the repaired node.
+        loops = [edge for edge in self.edges if edge.get("kind") == "repair"]
+        self.repair_from = set()
+        if self.repair is not None:
+            targets = {edge["to"] for edge in loops}
+            to = self.repair.get("to") or (next(iter(targets)) if len(targets) == 1 else None)
+            self.repair = {**self.repair, "to": to, "node": self.repair.get("node") or to}
+            self.repair_from = {edge["from"] for edge in loops if edge["to"] in (to, self.repair["node"])}
         self.check_manifest(path)
         self.order = tuple(node["id"] for node in self.nodes)
         # Nodes stacked in one lane share the position of the lane's first node.
@@ -1077,6 +1090,31 @@ class Manifest:
         # Subagent names, as the executors report them, and their labels and nodes.
         self.matchers = [(key, role["label"], role.get("node")) for key, role in self.roles.items()]
 
+    def check_edges(self, path):
+        ids = {node["id"] for node in self.nodes} if isinstance(self.nodes, list) else set()
+        require(isinstance(self.edges, list) and all(
+            isinstance(edge, dict) and edge.get("from") in ids and edge.get("to") in ids and edge["from"] != edge["to"]
+            and edge.get("kind", "next") in EDGE_KINDS for edge in self.edges),
+                f"{path}: edges is a list of from and to node ids with a kind in {sorted(EDGE_KINDS)}")
+        pairs = [(edge["from"], edge["to"]) for edge in self.edges]
+        require(len(set(pairs)) == len(pairs), f"{path}: each edge appears once")
+
+    def visible_edges(self, visible):
+        """The edges the page draws while some nodes are hidden: a hidden node's incoming edges join its outgoing
+        ones, taking the weaker kind (a repair stays a repair, optional beats next)."""
+        weight = {"next": 0, "optional": 1, "repair": 2}
+        edges = [{"kind": "next", **edge} for edge in self.edges]
+        for hidden in [node for node in self.order if node not in visible]:
+            into = [edge for edge in edges if edge["to"] == hidden]
+            out = [edge for edge in edges if edge["from"] == hidden]
+            edges = [edge for edge in edges if hidden not in (edge["from"], edge["to"])]
+            for a in into:
+                for b in out:
+                    if a["from"] != b["to"] and not any(e["from"] == a["from"] and e["to"] == b["to"] for e in edges):
+                        edges.append({"from": a["from"], "to": b["to"],
+                                      "kind": max(a["kind"], b["kind"], key=weight.get)})
+        return edges
+
     def check_manifest(self, path):
         def need(condition, message):
             require(condition, f"{path}: {message}")
@@ -1092,17 +1130,19 @@ class Manifest:
         main = [node["id"] for node in self.nodes if "branch" not in node]
         for node in self.nodes:
             branch = node.get("branch")
-            need(branch is None or (isinstance(branch, dict) and branch.get("after") in main and all(
-                isinstance(branch.get(key), list) and branch[key] and set(branch[key]) <= set(ids) for key in ("from", "to"))),
-                 f'branch {node["id"]} needs after, a node of the main lane, and the from and to nodes it joins')
+            need(branch is None or (isinstance(branch, dict) and branch.get("after") in main),
+                 f'branch {node["id"]} needs after, the node of the main lane it is drawn above')
+        linked = {edge[key] for edge in self.edges for key in ("from", "to")}
+        need(len(ids) == 1 or set(ids) <= linked, "every node needs an edge: "
+             + ", ".join(sorted(set(ids) - linked)))
         stages = [stage for node in self.nodes for stage in node.get("stages", [])]
         gates = [stage for node in self.nodes if node["kind"] == "gate" for stage in node["stages"]]
         need(len(set(stages)) == len(stages) and set(stages) == set(BOARD_STAGES) | set(gates),
              f"every stage ({', '.join(BOARD_STAGES)} and each gate's) must rest on exactly one node")
-        need(not self.repair or (self.repair_from and self.repair_from <= set(ids) and self.repair.get("to") in ids
-                                 and isinstance(self.repair.get("node"), str)
+        need(not self.repair or (self.repair_from and self.repair.get("to") in ids
+                                 and isinstance(self.repair.get("reason"), str)
                                  and (self.repair["node"] not in ids or kinds[self.repair["node"]] == "work")),
-             "repair needs a node of its own, a pseudo-node or a work node, and the from and to nodes")
+             "repair needs its reason, repair edges to one node (or its to) and, if it names one, a work node")
         reportable = {node["id"] for node in self.nodes if node["kind"] == "work"} | (
             {self.repair["node"]} if self.repair else set())
         need(isinstance(self.profiles, dict) and all(
@@ -1222,16 +1262,6 @@ class Manifest:
             return then
         return node
 
-    def visible_near(self, node, visible, forward):
-        """The node itself when visible, else the nearest visible main-lane node after it (or before it)."""
-        if node in visible:
-            return node
-        branched = {item["id"] for item in self.nodes if item.get("branch")}
-        main = [ident for ident in self.order if ident in visible and ident not in branched]
-        index = self.order.index(node)
-        side = [ident for ident in main if (self.order.index(ident) > index) == forward and ident != node]
-        return (side[0] if forward else side[-1]) if side else None
-
     def values(self, ident, **extra):
         """The placeholders every template of the manifest can use for one item."""
         return {"id": ident, "folder": fill(self.items["folder"], id=ident), "index": self.items["index"], **extra}
@@ -1294,6 +1324,41 @@ class Manifest:
             earlier = [node for node in gates if main.index(node) < main.index(self.rest[gate])]
             start = main.index(earlier[-1]) if earlier else -1
         return next((node for node in main[start + 1:] if node in self.work), self.rest.get(gate or "new"))
+
+
+def legacy_edges(data):
+    """A contract 9 manifest with the edges contract 10 states: consecutive main-lane columns (stacked lanes join and
+    split), each branch's from and to, and the repair's from and to."""
+    data, nodes = dict(data), [dict(node) for node in data.get("nodes") or []]
+    columns = []
+    for node in (node for node in nodes if "branch" not in node):
+        if node.get("lane") and columns and columns[-1][0].get("lane") == node["lane"]:
+            columns[-1].append(node)
+        else:
+            columns.append([node])
+    edges = [{"from": a["id"], "to": b["id"], "kind": "next"}
+             for left, right in zip(columns, columns[1:]) for a in left for b in right]
+    for node in nodes:
+        branch = node.get("branch")
+        if isinstance(branch, dict):
+            kind = "repair" if branch.get("tone") == "repair" else "optional"
+            edges += [{"from": ref, "to": node["id"], "kind": kind} for ref in branch.get("from", [])]
+            edges += [{"from": node["id"], "to": ref, "kind": kind} for ref in branch.get("to", [])]
+            node["branch"] = {key: value for key, value in branch.items() if key not in ("from", "to")}
+    repair = data.get("repair")
+    if isinstance(repair, dict):
+        source = repair.get("from")
+        if repair.get("node") not in {node["id"] for node in nodes if "branch" in node}:
+            edges += [{"from": ref, "to": repair.get("to"), "kind": "repair"}
+                      for ref in (source if isinstance(source, list) else [source] if source else [])]
+        else:
+            edges = [edge if edge["to"] != repair["node"] else {**edge, "kind": "repair"} for edge in edges]
+    seen, unique = set(), []
+    for edge in edges:
+        if (edge["from"], edge["to"]) not in seen and edge["from"] != edge["to"]:
+            seen.add((edge["from"], edge["to"]))
+            unique.append(edge)
+    return {**data, "nodes": nodes, "edges": unique}
 
 
 def interpreter():
@@ -2288,14 +2353,7 @@ class Board:
         for source in self.flow.nodes:
             if source["id"] not in visible:
                 continue
-            node = dict(source)
-            if "branch" in node:
-                branch = node["branch"]
-                # A hidden end moves to the nearest visible node on that side, so the wire still reaches the lane.
-                node["branch"] = {**branch, **{key: list(dict.fromkeys(
-                    filter(None, (self.flow.visible_near(ref, visible, key == "to") for ref in branch.get(key, [])))))
-                    for key in ("from", "to")}}
-            nodes.append(node)
+            nodes.append(dict(source))
         raw = self.index()
         entries = [self.item(entry) for entry in raw]
         lacking = {entry["id"]: self.lacking(source) for entry, source in zip(entries, raw)}
@@ -2373,7 +2431,8 @@ class Board:
                 for dep in by_id.get(feature["id"], {}).get("depends_on", [])]
             feature["blocks"] = [entry["id"] for entry in entries
                                  if feature["id"] in entry["depends_on"] and entry["status"] not in self.flow.items["done"]]
-        return {"base": self.base, "executor": self.args.executor,  "nodes": nodes, "ui": self.flow.ui,
+        return {"base": self.base, "executor": self.args.executor,  "nodes": nodes,
+                "edges": self.flow.visible_edges(visible), "ui": self.flow.ui,
                 "versions": {"board": BOARD_VERSION, "workflow": plugin_version(self.flow.folder),
                              "workflow_name": self.flow.folder.name},
                 "node_labels": {node["id"]: node["label"] for node in self.flow.nodes},

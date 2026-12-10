@@ -1479,18 +1479,43 @@ class BoardTest(BoardCase):
                                 (lambda data: data["nodes"][2]["branch"].update(after="prototipo"), "branch prototipo needs after"),
                                 (lambda data: data["roles"]["planner"].update(profile="cheap"), "role planner names an unknown model profile"),
                                 (lambda data: data["models"]["profiles"]["light"]["codex"].update(effort="huge"), "model profiles need"),
-                                (lambda data: data["roles"]["planner"].update(avatar="pirate"), "unknown avatar")):
+                                (lambda data: data["roles"]["planner"].update(avatar="pirate"), "unknown avatar"),
+                                (lambda data: data["edges"].append({"from": "delta", "to": "nada"}), "edges is a list"),
+                                (lambda data: data["edges"].append(dict(data["edges"][0])), "each edge appears once"),
+                                (lambda data: data.update(edges=[e for e in data["edges"] if "cierre" not in e.values()]),
+                                 "every node needs an edge: cierre")):
             data = json.loads(json.dumps(manifest))
             change(data)
             (flow / "assets/workflow.json").write_text(json.dumps(data), encoding="utf-8")
             with self.assertRaisesRegex(board_module.WorkflowError, message):
                 board_module.Manifest(flow)
 
+    def test_a_contract_9_manifest_gets_its_edges_from_the_lane_branches_and_repair(self):
+        legacy = board_module.legacy_edges({
+            "nodes": [{"id": "a"}, {"id": "b"}, {"id": "x", "branch": {"after": "a", "from": ["a"], "to": ["b"]}},
+                      {"id": "c"}],
+            "repair": {"node": "b", "from": ["c"], "to": "b"}})
+        self.assertEqual(legacy["nodes"][2]["branch"], {"after": "a"})
+        self.assertEqual([(edge["from"], edge["to"], edge["kind"]) for edge in legacy["edges"]],
+                         [("a", "b", "next"), ("b", "c", "next"), ("a", "x", "optional"), ("x", "b", "optional"),
+                          ("c", "b", "repair")])
+
     def test_optional_nodes_branch_off_the_main_lane(self):
         nodes = {node["id"]: node for node in self.board.snapshot()["nodes"]}
         self.assertEqual([ident for ident, node in nodes.items() if "branch" not in node],
                          ["propuesta", "delta", "plan", "aprobacion", "implementacion", "validacion", "revision", "cierre"])
-        self.assertEqual(nodes["prototipo"]["branch"], {"after": "delta", "from": ["delta"], "to": ["plan"]})
+        self.assertEqual(nodes["prototipo"]["branch"], {"after": "delta"})
+        edges = {(edge["from"], edge["to"]): edge["kind"] for edge in self.board.snapshot()["edges"]}
+        self.assertEqual((edges[("delta", "prototipo")], edges[("validacion", "implementacion")],
+                          edges[("visual", "implementacion")]), ("optional", "repair", "repair"))
+        self.assertEqual(self.board.flow.repair_from, {"validacion", "visual"})
+        # A hidden node's edges join its neighbours: the delta goes straight to the plan, the visual review's repair
+        # disappears with it.
+        hidden = self.board.flow.visible_edges(set(self.board.flow.order) - {"prototipo", "visual"})
+        self.assertEqual(sorted((edge["from"], edge["to"], edge["kind"]) for edge in hidden
+                                if "visual" in (edge["from"], edge["to"]) or edge["from"] == "delta"),
+                         [("delta", "plan", "next")])
+        self.assertIn({"from": "validacion", "to": "implementacion", "kind": "repair"}, hidden)
         # A repair shows on the implementation itself: there is no node of its own.
         self.assertNotIn("reparacion", nodes)
         self.assertEqual((self.board.flow.node_avatar("implementacion"), self.board.flow.repair_shown),

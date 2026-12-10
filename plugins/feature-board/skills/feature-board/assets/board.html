@@ -463,8 +463,7 @@ function renderBoard() {
     : '<div class="empty">Sin agentes trabajando.</div>');
 }
 
-// Wires between the orbs of consecutive columns: one orb to a stack splits into parallel lanes, a stack to one orb
-// joins them, with a dot where they part and where they meet.
+// Wires between the orbs, one per edge of the manifest.
 function drawWires() {
   const track = $("track");
   // Keep the main lane on one axis: shift each column so its orb, or the middle of its parallel orbs, lines up.
@@ -478,27 +477,39 @@ function drawWires() {
   groups.forEach((group, i) => { if (axis > anchors[i]) group.style.marginTop = `${axis - anchors[i]}px`; });
   const box = track.getBoundingClientRect();
   const centre = (orb) => { const r = orb.getBoundingClientRect(); return [r.left + r.width / 2 - box.left, r.top + r.height / 2 - box.top]; };
-  const columns = groups.map((column) => [...column.querySelectorAll(".orb")].map(centre));
-  let paths = "", dots = "";
-  for (let i = 0; i + 1 < columns.length; i++) {
-    const from = columns[i], to = columns[i + 1];
-    for (const [x1, y1] of from) for (const [x2, y2] of to) {
-      const a = x1 + (x2 - x1) * .3, b = x2 - (x2 - x1) * .3, m = (a + b) / 2;
-      paths += `<path d="M${x1} ${y1} H${a} C${m} ${y1} ${m} ${y2} ${b} ${y2} H${x2}"/>`;
-    }
-    if (to.length > 1) from.forEach(([x1, y1]) => { dots += `<circle cx="${x1 + (to[0][0] - x1) * .3}" cy="${y1}" r="4"/>`; });
-    if (from.length > 1) to.forEach(([x2, y2]) => { dots += `<circle cx="${x2 - (x2 - from[0][0]) * .3}" cy="${y2}" r="4"/>`; });
-  }
-  // A branch leaves its source going up and comes back down onto the lane, so a loop such as the repair reads as one.
+  // The manifest's edges, and only them: next between lane nodes (one to several splits into parallel lanes, several
+  // to one joins them, with a dot where they part and meet), optional into and out of the nodes above the lane, and
+  // repair as a loop over the lane back to the repaired node.
   const orbs = Object.fromEntries([...track.querySelectorAll("[data-node]")].map((node) => [node.dataset.node, centre(node.querySelector(".orb"))]));
+  const above = new Set(state.nodes.filter((node) => node.branch).map((node) => node.id));
+  const tones = Object.fromEntries(state.nodes.filter((node) => node.branch?.tone).map((node) => [node.id, node.branch.tone]));
   const elbow = ([x1, y1], [x2, y2]) => {
     const r = Math.min(14, Math.abs(x2 - x1) / 2, Math.abs(y2 - y1) / 2), sx = Math.sign(x2 - x1) || 1, sy = Math.sign(y2 - y1) || 1;
     return r ? `M${x1} ${y1} V${y2 - sy * r} Q${x1} ${y2} ${x1 + sx * r} ${y2} H${x2}` : `M${x1} ${y1} H${x2}`;
   };
-  state.nodes.filter((node) => node.branch).forEach((node) => {
-    const tone = node.branch.tone ? ` class="${node.branch.tone}"` : ` class="side"`;
-    node.branch.from.forEach((id) => { if (orbs[id]) paths += `<path${tone} d="${elbow(orbs[id], orbs[node.id])}"/>`; });
-    node.branch.to.forEach((id) => { if (orbs[id]) paths += `<path${tone} d="${elbow(orbs[node.id], orbs[id])}"/>`; });
+  const curve = ([x1, y1], [x2, y2]) => {
+    const a = x1 + (x2 - x1) * .3, b = x2 - (x2 - x1) * .3, m = (a + b) / 2;
+    return `M${x1} ${y1} H${a} C${m} ${y1} ${m} ${y2} ${b} ${y2} H${x2}`;
+  };
+  const loop = ([x1, y1], [x2, y2]) => {
+    const top = Math.min(y1, y2) - 34, r = 12, s = Math.sign(x2 - x1) || -1;
+    return `M${x1} ${y1} V${top + r} Q${x1} ${top} ${x1 + s * r} ${top} H${x2 - s * r} Q${x2} ${top} ${x2} ${top + r} V${y2}`;
+  };
+  let paths = "", dots = "";
+  const lane = (state.edges || []).filter((edge) => edge.kind === "next" && !above.has(edge.from) && !above.has(edge.to));
+  const count = (key, id) => lane.filter((edge) => edge[key] === id).length;
+  (state.edges || []).forEach((edge) => {
+    const from = orbs[edge.from], to = orbs[edge.to];
+    if (!from || !to) return;
+    if (edge.kind === "repair") paths += `<path class="repair" d="${loop(from, to)}"/>`;
+    else if (above.has(edge.from) || above.has(edge.to)) {
+      const tone = tones[edge.from] || tones[edge.to] || (edge.kind === "optional" ? "side" : "");
+      paths += `<path${tone ? ` class="${tone}"` : ""} d="${elbow(from, to)}"/>`;
+    } else {
+      paths += `<path${edge.kind === "optional" ? ' class="side"' : ""} d="${curve(from, to)}"/>`;
+      if (edge.kind === "next" && count("from", edge.from) > 1) dots += `<circle cx="${from[0] + (to[0] - from[0]) * .3}" cy="${from[1]}" r="4"/>`;
+      if (edge.kind === "next" && count("to", edge.to) > 1) dots += `<circle cx="${to[0] - (to[0] - from[0]) * .3}" cy="${to[1]}" r="4"/>`;
+    }
   });
   // Rewriting the same wires would restart their flow; only touch them when a path moved.
   const wires = track.querySelector(".wires");
