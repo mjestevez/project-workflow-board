@@ -246,11 +246,13 @@ def require_accept(text):
     require(verdict == "accept", f"validation.md, línea {number}: «{line}»; se esperaba {expected}")
 
 
-def command(*args, cwd, stdin=None, timeout=120, env=None):
+def command(*args, cwd, stdin=None, timeout=120, env=None, check=True):
     result = subprocess.run(
         args, cwd=cwd, input=stdin, capture_output=True, encoding="utf-8",
         errors="replace", timeout=timeout, creationflags=BACKGROUND_FLAGS, env=env,
     )
+    if not check:
+        return result.returncode
     require(result.returncode == 0, f"{args[0]} {args[1]}: {result.stderr.strip() or result.stdout.strip()}")
     return result.stdout.rstrip("\r\n")
 
@@ -1676,6 +1678,7 @@ except ImportError:  # Windows
 LEASE_TTL = 120
 BEAT_EVERY = 10
 WATCH_EVERY = 30
+SYNC_EVERY = 60
 # What a stage attempt ended in.
 ATTEMPT_OUTCOMES = {"passed", "failed", "cancelled", "interrupted", "contract_rejected"}
 # Renews the lease of the stage running in each thread, while its agent streams.
@@ -2326,13 +2329,55 @@ class Board:
         stop = threading.Event()
 
         def loop():
+            last_sync = 0.0
             while not stop.wait(every):
                 try:
                     self.reconcile()
                 except Exception as error:
                     print(f"vigilante: {error}", file=sys.stderr, flush=True)
+                if time.monotonic() - last_sync >= SYNC_EVERY:
+                    last_sync = time.monotonic()
+                    self.sync_base()
         threading.Thread(target=loop, daemon=True, name="board-watch").start()
         return stop
+
+    def sync_base(self):
+        """Fetch origin's base branch and fast-forward the local one, so new or removed items show up and the
+        next item starts from the current base. Never rewrites: a diverged or dirty base is left as it is.
+
+        Returns True when the base moved. Skipped while an integration is running, which owns the base."""
+        if not self.integration.acquire(blocking=False):
+            return False
+        try:
+            try:
+                self.git("remote", "get-url", "origin")
+            except WorkflowError:
+                return False
+            try:
+                self.git("fetch", "origin", f"refs/heads/{self.base}")
+                incoming = self.git("rev-parse", "FETCH_HEAD^{commit}")
+                current = self.git("rev-parse", f"refs/heads/{self.base}")
+                if incoming == current or command("git", "merge-base", "--is-ancestor", incoming, current,
+                                                  cwd=self.root, check=False) == 0:
+                    return False
+                if command("git", "merge-base", "--is-ancestor", current, incoming, cwd=self.root, check=False):
+                    print(f"base: {self.base} divergió de origin; no se actualiza", file=sys.stderr, flush=True)
+                    return False
+                checked_out = {line.split(" ", 1)[1]: Path(worktree) for worktree, line in self.worktree_branches()}
+                target = checked_out.get(f"refs/heads/{self.base}")
+                if target is None:
+                    self.git("update-ref", f"refs/heads/{self.base}", incoming, current)
+                elif self.git("status", "--porcelain", "--untracked-files=no", cwd=target) == "":
+                    self.git("merge", "--ff-only", incoming, cwd=target)
+                else:
+                    print(f"base: el checkout de {self.base} tiene cambios; no se actualiza", file=sys.stderr, flush=True)
+                    return False
+                return True
+            except Exception as error:
+                print(f"base: no se pudo actualizar: {error}", file=sys.stderr, flush=True)
+                return False
+        finally:
+            self.integration.release()
 
     # Snapshot for the page
 
@@ -3129,6 +3174,7 @@ class Board:
         return index[feature]
 
     def register(self, feature):
+        self.sync_base()
         entry = self.startable(feature)
         branch = fill(self.flow.git["branch"], id=feature)
         path = self.worktrees / feature

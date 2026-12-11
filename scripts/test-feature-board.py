@@ -206,6 +206,46 @@ class BoardCase(unittest.TestCase):
 
 
 
+class BaseSyncTest(BoardCase):
+    def remote(self):
+        bare = Path(self.temporary.name) / "remote.git"
+        board_module.command("git", "init", "--bare", "--initial-branch=main", str(bare), cwd=self.root)
+        self.git("remote", "add", "origin", str(bare))
+        self.git("push", "origin", "main")
+        other = Path(self.temporary.name) / "other"
+        board_module.command("git", "clone", str(bare), str(other), cwd=self.root)
+        for key, value in (("user.name", "Other"), ("user.email", "other@example.invalid")):
+            self.git("config", key, value, cwd=other)
+        return other
+
+    def publish(self, other, entries):
+        self.write_index(entries, other)
+        self.git("commit", "-am", "docs(features): change the index", cwd=other)
+        self.git("push", "origin", "main", cwd=other)
+
+    def test_the_board_picks_up_items_added_and_removed_on_origin(self):
+        other = self.remote()
+        self.assertFalse(self.board.sync_base())
+        self.publish(other, [entry("example"), entry("brand-new")])
+        self.assertTrue(self.board.sync_base())
+        self.assertEqual({item["id"] for item in self.board.snapshot()["features"]}, {"example", "brand-new"})
+        self.assertFalse(self.board.sync_base())
+
+    def test_a_dirty_or_diverged_base_is_left_alone(self):
+        other = self.remote()
+        self.publish(other, [entry("example")])
+        (self.root / "docs/features/example/feature.md").write_text("# Edited\n", encoding="utf-8")
+        before = self.git("rev-parse", "main")
+        self.assertFalse(self.board.sync_base())
+        self.assertEqual(self.git("rev-parse", "main"), before)
+        self.git("checkout", "--", ".")
+        self.git("commit", "--allow-empty", "-m", "chore: local only")
+        self.assertFalse(self.board.sync_base())
+
+    def test_a_board_without_origin_syncs_nothing(self):
+        self.assertFalse(self.board.sync_base())
+
+
 class BoardTest(BoardCase):
     def test_feature_goes_through_the_board_and_integrates_linearly(self):
         self.assertEqual(self.view()["status"], "ready")
