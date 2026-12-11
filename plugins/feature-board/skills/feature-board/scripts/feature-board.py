@@ -685,6 +685,34 @@ def claude_usage(token, timeout=10):
     return windows or None
 
 
+RESET_TIME = re.compile(r"resets\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)?\s*\(([^)]+)\)", re.I)
+
+
+def reset_from_message(text, now=None):
+    """The reset time an executor's quota message states, such as Claude's «resets 5:50pm (UTC)», as the next such
+    moment in that time zone; None when the message states none or names an unknown zone."""
+    match = RESET_TIME.search(str(text))
+    if not match:
+        return None
+    hour, minute, meridiem, zone = int(match[1]), int(match[2] or 0), (match[3] or "").lower(), match[4].strip()
+    if meridiem:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if meridiem == "pm" else 0)
+    if hour > 23 or minute > 59:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("UTC" if zone.upper() in {"UTC", "GMT", "Z"} else zone)
+    except (ImportError, ValueError, KeyError, OSError):
+        return None
+    now = time.time() if now is None else now
+    moment = datetime.fromtimestamp(now, tz).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if moment.timestamp() <= now:
+        moment = datetime.fromtimestamp(moment.timestamp() + 86400, tz).replace(hour=hour, minute=minute)
+    return moment.timestamp()
+
+
 def claude_limits(text, threshold):
     """The quota in the last rate_limit_event of a Claude stream. Its utilization is optional, so a warning counts as
     the threshold and a rejection as exhausted; resetsAt may come in seconds or milliseconds."""
@@ -3053,6 +3081,14 @@ class Board:
             if last.get("type") in {"approve", "integrate"}:
                 # The board's own part of an approval (its commands, the close) failed: it runs again.
                 return {**last, "feedback": last.get("feedback", "")}
+            if last.get("type") == "base_moved":
+                # The revalidation after updating with the base stopped: it starts again, never the approval, whose
+                # update is done. The merge the orchestrator was resolving may have conflicts left or none.
+                conflicts = self.git("diff", "--name-only", "--diff-filter=U", cwd=state["path"]).splitlines()
+                event = {**last, "conflicts": conflicts or last.get("conflicts", [])}
+                if feedback:
+                    event["note"] = feedback
+                return event
             if state.get("paused") and not state.get("error"):
                 return {"type": "resumed", "note": feedback}
             return {"type": "retry", "error": state.get("error") or (state.get("paused") or {}).get("reason", ""),
@@ -3495,10 +3531,19 @@ class Board:
             merge = (f'The merge left conflicts in: {", ".join(conflicts)}. Launch an implementer to resolve them '
                      "keeping both sides' intent and stage them (no commit: the board commits the merge). "
                      if conflicts else "")
+            reason = event.get("reason", "")
+            files = ", ".join(event.get("files") or [])
+            why = {"conflicts": f"Revalidation reason: conflicts (files: {files}). ",
+                   "shared": f"Revalidation reason: shared (the update changed files the item changes too: {files}). ",
+                   "static_gate": "Revalidation reason: static_gate (the static gate fails on the updated branch). ",
+                   "verification": "Revalidation reason: verification (the board's own verification of the updated "
+                                   "candidate failed). "}.get(reason, "")
+            details = f'Details: {event["details"]} ' if event.get("details") else ""
+            note = f'The user adds: {event["note"]} ' if event.get("note") else ""
             return (f"The user approved the implementation, but {self.base} had moved: the board updated the branch "
-                    f"with it. {merge}Validate the new candidate as the guide's Base moved section says, then request "
-                    "the implementation approval again: the user already gave it, so the board closes the item "
-                    "itself once its checks pass.")
+                    f"with it. {merge}{why}{details}{note}Revalidate the new candidate as the guide's Base moved "
+                    "section says for this reason, then request the implementation approval again: the user already "
+                    "gave it, so the board closes the item itself once its checks pass.")
         if kind == "resumed":
             note = f' The user adds: {event["note"]}' if event.get("note") else ""
             return f"The board paused this item and resumes it now.{note} Continue where you left off."
@@ -3590,13 +3635,8 @@ class Board:
 
     def request_gate(self, state, path, gate, result):
         """Run the manifest's checks of a gate the orchestrator requests; on success the item rests there."""
-        values = self.flow.values(state["id"])
-        fork = self.git("merge-base", "HEAD", self.base, cwd=path)
-        files = self.git("diff", "--name-only", "--no-renames", fork, "HEAD", cwd=path).splitlines()
-        records = {}
         try:
-            for item in self.flow.checks.get(gate, []):
-                records.update(self.check(state, path, item, files))
+            records = self.gate_records(state, path, gate)
         except WorkflowError as problem:
             raise Correction(f"the board's checks of the {gate} gate failed: {problem}. Resolve it with the roles as "
                              "the guide says, then request the approval again.") from problem
@@ -3605,17 +3645,31 @@ class Board:
         if closing and not subject:
             raise Correction(f'the {gate} gate needs the commit subject in subject: '
                              f'{self.flow.subject.get("rule", SUBJECT_RULE)}')
-        head = self.git("rev-parse", "HEAD", cwd=path)
         if closing and self.flow.handoffs:
-            evidence = self.cli(path, self.flow.handoffs["evidence"], values)
-            state["candidate"] = {"head": head, "tree": self.git("rev-parse", "HEAD^{tree}", cwd=path),
-                                  "base": fork, "revision": records.get("validation"), "contract": self.flow.contract,
-                                  "code_tree": records.get("candidate_tree"), "references": records.get("evidence")}
-            state["review_notes"] = {key: evidence.get(key) or [] for key in ("known_failures", "deferred", "manual")}
-        state.update(stage=gate, records=records, subject=subject, waiting="approval", head=head,
-                     summary=result["summary"] or state.get("summary", ""))
+            self.record_candidate(state, path, records)
+        state.update(stage=gate, records=records, subject=subject, waiting="approval",
+                     head=self.git("rev-parse", "HEAD", cwd=path), summary=result["summary"] or state.get("summary", ""))
         state.pop("approved", None)
         self.save(state)
+
+    def gate_records(self, state, path, gate):
+        """Run the manifest's checks of a gate on the worktree as it is; return the values they record."""
+        fork = self.git("merge-base", "HEAD", self.base, cwd=path)
+        files = self.git("diff", "--name-only", "--no-renames", fork, "HEAD", cwd=path).splitlines()
+        records = {}
+        for item in self.flow.checks.get(gate, []):
+            records.update(self.check(state, path, item, files))
+        return records
+
+    def record_candidate(self, state, path, records):
+        """Bind the candidate the user approves to the worktree's head, its base and the evidence the checks read."""
+        evidence = self.cli(path, self.flow.handoffs["evidence"], self.flow.values(state["id"]))
+        state["candidate"] = {"head": self.git("rev-parse", "HEAD", cwd=path),
+                              "tree": self.git("rev-parse", "HEAD^{tree}", cwd=path),
+                              "base": self.git("merge-base", "HEAD", self.base, cwd=path),
+                              "revision": records.get("validation"), "contract": self.flow.contract,
+                              "code_tree": records.get("candidate_tree"), "references": records.get("evidence")}
+        state["review_notes"] = {key: evidence.get(key) or [] for key in ("known_failures", "deferred", "manual")}
 
     def approve(self, state, path, gate, feedback=""):
         """The board's part of a gate approval: its commands, or updating the branch and closing the item.
@@ -3627,15 +3681,10 @@ class Board:
         if spec.get("close"):
             with self.integration:
                 self.avatars[state["id"]] = "archivist"
-                if spec.get("update_base") and not state.get("closing_candidate") and self.behind(path):
-                    fork = self.git("merge-base", "HEAD", self.base, cwd=path)
-                    shared = (set(self.git("diff", "--name-only", fork, "HEAD", cwd=path).splitlines()) &
-                              set(self.git("diff", "--name-only", fork, self.base, cwd=path).splitlines()))
-                    conflicts = self.update_base(state, path)
-                    if self.needs_revalidation(state, path, conflicts, shared):
-                        # The user approved it already: once revalidated the board closes it without asking again.
-                        state["reapprove"] = gate
-                        return {"type": "base_moved", "conflicts": conflicts}
+                if spec.get("update_base") and not state.get("closing_candidate"):
+                    event = self.follow_base(state, path, gate)
+                    if event:
+                        return event
                 return self.close_item(state, path)
         values = self.flow.values(state["id"])
         head = self.git("rev-parse", "HEAD", cwd=path)
@@ -3644,6 +3693,64 @@ class Board:
             values.update({name: output[field] for name, field in item.get("save", {}).items()})
         self.checkpoint(state, path, head)
         return {"type": "approve", "gate": gate, "feedback": feedback}
+
+    def follow_base(self, state, path, gate):
+        """Bring an approved item up to date with the principal branch before closing it. Returns the base_moved
+        event when the orchestrator must revalidate, or None when the item can close: the base did not move, or it
+        moved without touching the item and the board verified the updated candidate itself."""
+        candidate = state.get("candidate") or {}
+        index = self.flow.items["index"]
+        if self.behind(path):
+            fork = self.git("merge-base", "HEAD", self.base, cwd=path)
+            own = self.git("diff", "--name-only", fork, "HEAD", cwd=path)
+            theirs = self.git("diff", "--name-only", fork, self.base, cwd=path)
+            conflicts = self.update_base(state, path)
+        elif self.flow.handoffs and candidate.get("base") and candidate["base"] != self.git("rev-parse", self.base):
+            # Updated before and never revalidated (the revalidation stopped): what the update brought still counts.
+            try:
+                own = self.git("diff", "--name-only", candidate["base"], candidate["head"], cwd=path)
+                theirs = self.git("diff", "--name-only", candidate["base"], self.base, cwd=path)
+            except WorkflowError:
+                # The old candidate is gone: what the update shared with it is unknown, so it counts as shared.
+                own = theirs = self.git("diff", "--name-only", candidate["base"], "HEAD", cwd=path)
+            conflicts = self.git("diff", "--name-only", "--diff-filter=U", cwd=path).splitlines()
+        else:
+            return None
+        # Every item records itself in the index and the board merges it: sharing it says nothing about the item.
+        shared = (set(own.splitlines()) & set(theirs.splitlines())) - {index}
+        reason = self.needs_revalidation(state, path, conflicts, shared)
+        if not reason and self.flow.handoffs:
+            reason = self.reverify(state, path, gate)
+        if not reason:
+            return None
+        # The user approved it already: once revalidated the board closes it without asking again. A retry or the
+        # resume after a pause repeats this event, not the approval, whose update is already done.
+        state["reapprove"] = gate
+        event = {"type": "base_moved", "conflicts": conflicts, **reason}
+        state["last"] = event
+        self.save(state)
+        return event
+
+    def reverify(self, state, path, gate):
+        """Verify the updated candidate without agents: the workflow's own verification of each role that accepted
+        it, then the gate's checks, which bind the candidate to the new base. Returns None when it holds, else the
+        reason the orchestrator revalidates it."""
+        if "verify-candidate" not in self.flow.cli.get("commands", {}):
+            return {"reason": "verification", "files": [], "details": "the workflow cannot verify it without agents"}
+        values = self.flow.values(state["id"])
+        head = self.git("rev-parse", "HEAD", cwd=path)
+        try:
+            self.ensure_ready(state, path, values)
+            for actor in ("validator", "visual") if state.get("visual") else ("validator",):
+                self.cli(path, "verify-candidate", {**values, "actor": actor}, timeout=1800)
+            self.checkpoint(state, path, head, f'chore(board): verify {state["id"]} on {self.base}')
+            records = self.gate_records(state, path, gate)
+            self.record_candidate(state, path, records)
+            state["records"] = records
+        except WorkflowError as problem:
+            return {"reason": "verification", "files": [], "details": str(problem)[-1500:]}
+        self.save(state)
+        return None
 
     def check(self, state, path, item, files=()):
         """Run one check the manifest declares; return the values it records, if any."""
@@ -3792,7 +3899,9 @@ class Board:
         if not stopped and kind != "quota" and (kind is not None or not LIMIT_ERROR.search(str(error))):
             return None
         self.read_quota()
-        until, reason = self.over_quota() or (time.time() + PAUSE_FALLBACK, "Cuota agotada")
+        # Without a quota reading, the reset the message states (plus a margin) beats the fixed fallback.
+        stated = reset_from_message(getattr(error, "message", None) or str(error))
+        until, reason = self.over_quota() or (stated + 60 if stated else time.time() + PAUSE_FALLBACK, "Cuota agotada")
         return {"until": until, "reason": ("Detenida por cuota: " if stopped else "") + reason}
 
     def schedule_resume(self, feature, until):
@@ -3913,16 +4022,22 @@ class Board:
 
     def needs_revalidation(self, state, path, conflicts, shared):
         """After updating with the principal branch, the orchestrator revalidates only when the merge left conflicts,
-        the update touched the item's own files or the static gate fails on the merged tree."""
-        if conflicts or shared:
-            return True
+        the update touched the item's own files or the static gate fails on the merged tree. Returns the reason, with
+        the files it concerns, or None."""
+        if conflicts:
+            return {"reason": "conflicts", "files": sorted(conflicts)}
+        if shared:
+            return {"reason": "shared", "files": sorted(shared)}
         if "gate-static" not in self.flow.cli.get("commands", {}):
-            return False
+            return None
         try:
             output = self.cli(path, "gate-static", self.flow.values(state["id"]), timeout=900)
-        except WorkflowError:
-            return True
-        return not (isinstance(output, dict) and output.get("passed"))
+        except WorkflowError as problem:
+            return {"reason": "static_gate", "files": [], "details": str(problem)[-1500:]}
+        if isinstance(output, dict) and output.get("passed"):
+            return None
+        return {"reason": "static_gate", "files": [],
+                "details": str(output.get("details", "") if isinstance(output, dict) else output)[-1500:]}
 
     def behind(self, path):
         base = self.git("rev-parse", self.base)
@@ -4217,20 +4332,23 @@ class Board:
         if self.flow.handoffs and closing.get("base") != merged_from:
             require(closing.get("head"), "Falta el candidato del cierre interrumpido")
             if not self.merged(state["branch"]):
-                # The base moved while closing: back to the approved candidate, updated, for the orchestrator to
-                # revalidate and ask for the approval again.
+                # The base moved while closing: back to the approved candidate, for the approval to update it and
+                # revalidate it only as far as the update can affect it.
                 gate = next(gate for gate, spec in self.flow.gate_actions.items() if spec.get("close"))
                 self.git("reset", "--keep", closing["head"], cwd=path)
-                state.update(stage=gate, head=closing["head"], last={"type": "approve", "gate": gate}, reapprove=gate)
+                event = {"type": "approve", "gate": gate, "feedback": ""}
+                state.update(stage=gate, head=closing["head"], last=event, candidate=closing)
                 state.pop("closing_candidate", None)
-                state.pop("candidate", None)
                 self.save(state)
-                return {"type": "base_moved", "conflicts": self.update_base(state, path)}
+                return event
         self.stop_environment(path)
         if not self.flow.handoffs and self.behind(path):
             conflicts = self.update_base(state, path)
             if conflicts:
-                return {"type": "base_moved", "conflicts": conflicts}
+                event = {"type": "base_moved", "conflicts": conflicts, "reason": "conflicts", "files": conflicts}
+                state["last"] = event
+                self.save(state)
+                return event
             merged_from = self.git("rev-parse", self.base)
         closed_tree = self.git("rev-parse", "HEAD^{tree}", cwd=path)
         git = self.flow.git
