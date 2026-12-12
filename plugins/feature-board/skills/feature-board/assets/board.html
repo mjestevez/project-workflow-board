@@ -940,35 +940,6 @@ const BUDDIES = {
       edit: [1.5, stamp], run: [1.5, stamp], think: [1.5, stamp],
     },
   },
-  // Doctor with a head mirror and stethoscope.
-  doctor: {
-    rows: [
-      "......gIIgI.......",
-      "....gWgIIIIIl.....",
-      "...IgIIWggIIIl....",
-      "...LFFFgKlFFFL....",
-      "...IlSSgIIsslI....",
-      "...IlSSSSSSSlI....",
-      "...IlSSSSSSSlI....",
-      "...lsSSSSSSSSsl...",
-      "....ssSSSSSSss....",
-      ".....sSShhSSs.....",
-      "....gWssssssWg....",
-      "...gWLWCCCCWLWg...",
-      "..gWWLWWccWWLWWg..",
-      ".gWWLWLWcCWLWLWWg.",
-      ".gWWLWWLCCLWWLWWg.",
-      ".gWWlWWWLLWWWlWWg.",
-      "..ggFIWWCCWWIFgg..",
-      "...gWWWWccWWWWg...",
-    ],
-    acts: {
-      ...expressions(),
-      edit: [1, ["R", "p"].map((c) => [...gaze(0, true), [14, 13, c], ...line(13, 14, 3, c), [14, 15, c]])],
-      read: [2, [-1, 0, 1, 0].map((dx) => [...gaze(dx, true), [8 + dx, 2, "W"]])],
-      run: [.9, [[...gaze(), [15, 1, "R"], [17, 1, "R"], ...line(15, 2, 3, "R"), [16, 3, "R"]], gaze()]],
-    },
-  },
 };
 
 function activityOf(status, agent, avatar) {

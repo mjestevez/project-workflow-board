@@ -2796,7 +2796,7 @@ GUARD = SCRIPT.parent / "read_guard.py"
 
 
 class KnownErrorTest(unittest.TestCase):
-    """Errors the board handles without a diagnostician session."""
+    """Known errors classified directly by the board."""
 
     def test_TECH_known_errors_are_classified(self):
         known = board_module.known_error

@@ -134,8 +134,7 @@ STRING_RULE = ("Every field is a single JSON string, never a list, object, numbe
 # Without a subject rule in the manifest, any one-line subject is valid.
 SUBJECT_RULE = "a one-line commit subject that summarizes the change"
 # Pixel characters the board can draw for a role's agent; a role without avatar gets the robot.
-AVATARS = ("developer", "planner", "designer", "inspector", "photographer", "doctor", "archivist", "mechanic", "robot",
-           "conductor")
+AVATARS = ("developer", "planner", "designer", "inspector", "photographer", "archivist", "mechanic", "robot", "conductor")
 # The orchestrator's character when the manifest names none; the robot is the operator's.
 ORCHESTRATOR_AVATAR = "conductor"
 # The board's operator: a chat with an agent of the board's executor that fixes what blocks the board.
