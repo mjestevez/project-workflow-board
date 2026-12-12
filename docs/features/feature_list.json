@@ -11,5 +11,18 @@
     "path": "docs/features/archive/sesion-persistente-portal",
     "created": "2026-12-12",
     "closed": "2026-12-12"
+  },
+  {
+    "id": "cerrar-sesion-rojo",
+    "title": "Cerrar sesión en rojo en la navegación del portal",
+    "areas": [
+      "operacion-local-y-remota"
+    ],
+    "depends_on": [],
+    "status": "draft",
+    "visual": true,
+    "path": "docs/features/cerrar-sesion-rojo",
+    "created": "2026-12-12",
+    "closed": null
   }
 ]
