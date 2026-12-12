@@ -707,18 +707,22 @@ function takePhoto(shot, i) {
 
 const photoLooks = expressions(() => []);
 
-// Four teeth repeat every quarter turn. Offset the second wheel by half a tooth.
-function gear(x, phase) {
-  const rim = paint([".III.", "IFKFI", "IKYKl", "lFKFl", ".lll."], x - 2, 12);
-  return rim.concat([0, 1, 2, 3].map((tooth) => {
-    const angle = tooth * Math.PI / 2 + phase * Math.PI / 8;
-    const dx = Math.round(3 * Math.cos(angle)), dy = Math.round(3 * Math.sin(angle));
-    return [x + dx, 14 + dy, dy < 0 ? "g" : "I"];
-  }));
-}
-
 const grip = (x, y) => paint(["SS", "ss"], x, y);
-const workbench = paint(Array(7).fill("FFFFFFFFFFFFF"), 2, 11);
+const hub = paint(["...g...", "..III..", ".IFKFI.", "IIKYKlI", ".lFKFl.", "..lll..", "...I..."], 2, 11);
+
+// A raised open jaw, a diagonal stroke and a horizontal finish.
+const spanner = [
+  paint([".W..I.", "WW..II", "gW..Il", ".gIIl.", "..Wl..", "..Rk..", "..Rk..", "..Rk..", "..Rk..", "..kk.."], 12, 6),
+  paint(["..WI...", ".WI...I", ".WI..Il", ".gIIIl.", ".Il....", "Rk.....", "Rk.....", "k......"], 11, 8),
+  paint(["......II.", ".....IWII", "....II...", "RRRgII...", "kkkILl...", ".....lIIl", "......ll."], 9, 10),
+];
+function turnSpanner(step) {
+  return [
+    ...gaze(1, true), ...grip(2, 15), ...spanner[step],
+    ...grip([14, 11, 10][step], [13, 13, 14][step]),
+    ...paint([".Y.", "YFY", ".B."], 15, 12),
+  ];
+}
 
 // The jaws stay on the hub while the wrist swings down and back.
 function tighten(step) {
@@ -729,7 +733,7 @@ function tighten(step) {
     [".........", ".........", ".........", ".........", "..WWWWRRR"],
   ];
   return [
-    ...gaze(-1, true), ...gear(5, 0), ...paint([".WW", "lYW", ".ll"], 4, 13),
+    ...gaze(-1, true), ...hub, ...paint([".WW", "lYW", ".ll"], 4, 13),
     ...paint(shaft[step], 5, 10), ...grip(2, 14),
     ...paint([".SS.", "SssJ", ".JOo"], 12, y),
   ];
@@ -956,13 +960,15 @@ const BUDDIES = {
           ...grip(2, 14), ...grip(14, 14)]),
       ]],
       search: [2.4, [0, 1, 2, 3].map(findTool)],
-      run: [1.4, [0, 1, 2, 3].map((n) => [...gaze(0, true), ...workbench, ...gear(5, n), ...gear(11, 2 - n),
-        ...(n === 3 ? [[8, 11, "W"], [7, 10, "Y"], [9, 10, "Y"], [7, 9, "T"], [10, 9, "T"]] : [])])],
+      run: [1.4, [0, 1, 2, 1].map(turnSpanner)],
       think: [2.4, workshop.think[1].map((dots, i) => [...dots, ...grip(2, 15),
         [7, 6, "K"], [12, 6, "K"], ...paint(["RR.", ".R.", ".l.", ".I.", ".SS", ".ss", "I.I", "lIl"], 14, 5 + i % 2)])],
-      blocked: [1.4, workshop.blocked[1].map((patch) => [...patch, ...gaze(0, true), ...workbench, ...grip(2, 14), ...grip(14, 14),
-        [7, 6, "h"], [10, 6, "h"],
-        ...paint(["..I....I..", ".III..III.", "IFKI..lKFl", "IKYl...YKL", "lFK..l.KFL", ".lL...lLL."], 4, 12)])],
+      blocked: [1.4, workshop.blocked[1].map((patch, i) => [
+        ...patch, ...gaze(i ? 1 : -1, true), [7, 6, "h"], [10, 6, "h"],
+        ...spanner[0], ...grip(14, 12 + i), ...grip(2, 14),
+        ...paint([".YY.", "YFFB", ".BB."], 1, 11),
+        ...paint(["R.R", ".R.", "R.R"], 0, 7), [3, 6 + i, "A"],
+      ])],
       sleep: [2.4, workshop.sleep[1].map((patch) => [...patch, ...line(3, 5, 12, "O"),
         ...line(3, 6, 13, "o"), ...crossedArms])],
     },
