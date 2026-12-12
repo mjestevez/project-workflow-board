@@ -577,6 +577,21 @@ const baton = [[[15, 11, "Y"], [15, 12, "W"], [15, 13, "W"]],
   [[17, 11, "Y"], [16, 12, "W"], [15, 13, "W"]], [[17, 13, "Y"], [16, 13, "W"], [15, 13, "W"]]];
 const stamp = [11, 12, 11].map((y, i) => [...gaze(0, true), ...line(10, y, 2, "R"),
   ...line(9, y + 1, 4, "F"), ...(i === 2 ? line(9, 14, 4, "R") : [])]);
+// Keep the grip and cuff attached to the pencil as it writes, then lift them for the return stroke.
+function writeNote(x, lifted = false) {
+  const y = lifted ? 14 : 15;
+  const ink = lifted ? 4 : x - 8;
+  return [
+    ...gaze(x < 10 ? -1 : 0, true),
+    ...line(8, 15, 5, "W"), ...line(8, 15, ink, "L"),
+    ...line(14, 15, 2, "v"), ...line(14, 16, 2, "."),
+    ...line(x + 4, y, 12 - x, "V"), ...line(x + 3, y + 1, 13 - x, "v"),
+    [x + 4, y, "X"], [x + 3, y, "S"], [x + 2, y, "s"], [x + 1, y, "S"],
+    [x + 2, y - 1, "S"], [x + 3, y - 1, "S"], [x + 2, y + 1, "s"],
+    [x, y, "K"], [x + 1, y - 1, "U"], [x + 2, y - 2, "U"], [x + 3, y - 3, "R"],
+  ];
+}
+
 const BUDDIES = {
   // 18×18 doubles cleanly at 36px. Green headphones, hoodie and a terminal prompt.
   developer: {
@@ -630,7 +645,7 @@ const BUDDIES = {
     ],
     acts: {
       ...expressions(),
-      edit: [1.6, [1, 2, 3, 4].map((n) => [...gaze(0, true), ...line(8, 15, n, "L"), [8 + n, 15, "h"], [9 + n, 14, "O"], [10 + n, 13, "Y"]])],
+      edit: [1.2, [writeNote(8), writeNote(10), writeNote(11), writeNote(9, true)]],
       run: [1.2, [1, 2, 3, 4].map((n) => [...gaze(0, true), ...line(8, 13, n, "c"), [6, 15, n > 2 ? "C" : "I"]])],
     },
   },
