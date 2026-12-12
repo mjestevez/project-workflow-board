@@ -133,6 +133,10 @@ El tablero permite iniciar una conversación nueva con el operador para definir 
 
 Todas las tarjetas muestran **Reparaciones** entre **Decisiones** e **Historial** cuando ambas están disponibles, con el número de rondas. La pestaña sigue disponible en pantallas estrechas.
 
+- **Scenario: Reparación activa en Implementación**
+  - Dado un rol con `repair_avatar` que atiende una devolución funcional o visual,
+  - cuando trabaja en el nodo de destino de la reparación,
+  - entonces la tarjeta muestra ese personaje, «Reparando» y el número de ronda. Las fases ordinarias recuperan el avatar habitual aunque haya reparaciones anteriores. Sin `repair_avatar` se conserva la presentación habitual.
 - **Scenario: Consulta de una devolución**
   - Dadas devoluciones funcionales (`revise`) o visuales (`polish`),
   - cuando la persona abre **Reparaciones**,

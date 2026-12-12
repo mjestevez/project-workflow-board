@@ -1331,6 +1331,8 @@ class Manifest:
                                                                      for item in role.get("deny_read", [])),
                  f"role {name}: deny_read must be a list of file patterns")
             need(role.get("avatar", "robot") in AVATARS, f"role {name} has an unknown avatar; use one of {', '.join(AVATARS)}")
+            need("repair_avatar" not in role or role["repair_avatar"] in AVATARS,
+                 f"role {name} has an unknown repair_avatar; use one of {', '.join(AVATARS)}")
         need(self.models.get("operator") in (None, *self.profiles), "models.operator must name a profile")
         variants = self.models.get("variants", {})
         need(isinstance(variants, dict), "models.variants must be an object")
@@ -1900,6 +1902,18 @@ def repair_history(state, ledger):
 
 def repair_rounds(events):
     return [event for event in events if event.get("kind") not in ("invalid", "repeat")]
+
+
+def pending_repair(ledger, fallback):
+    """A valid return stays open across turns until the next delivery. Older flows only have graph events."""
+    for item in reversed(ledger.get("handoffs", [])):
+        if not isinstance(item, dict) or item.get("problems") or item.get("duplicate_of"):
+            continue
+        if item.get("outcome") in ("revise", "polish"):
+            return isinstance(item.get("findings", []), list)
+        if item.get("role") == "implementer" or item.get("outcome") == "accept":
+            return False
+    return fallback
 
 
 def verification_attempts(folder):
@@ -2695,8 +2709,9 @@ class Board:
         for state in states.values():
             running = state.get("running")
             quiet, editing, options = 0, None, []
+            live = self.live(state) if running else None
             if running:
-                node, detail = self.live_node(state)
+                node, detail = live["node"], live["text"]
                 status = "working"
                 if state.get("paused"):
                     status, detail = "paused", state["paused"]["reason"]
@@ -2726,6 +2741,19 @@ class Board:
             folder = self.flow.values(state["id"])["folder"]
             ledger = workflow_ledger(state, self.root, folder)
             history = repair_history(state, ledger)
+            repairs = len(repair_rounds(history)) if history else (live["repairs"] if live else self.repairs(state))
+            avatar = self.avatars.get(state["id"]) if running or status in ("blocked", "paused") else None
+            if status == "paused" and not avatar:
+                avatar = self.flow.node_avatar(node)
+            repairing = False
+            if avatar and node == self.flow.repair_shown and repairs:
+                steps = (self.feeds.get(state["id"]) or {}).get("steps", [])
+                role = self.flow.step_role(steps[-1]) if steps else next(
+                    (r for r in self.flow.roles.values() if r["node"] == self.flow.repair["to"]), {})
+                if (role.get("repair_avatar") and avatar == role.get("avatar", "robot")
+                        and pending_repair(ledger, bool(live and live["repairing"]))):
+                    avatar = role["repair_avatar"]
+                    repairing = True
             review = None
             if status == "approval" and state["stage"] == "design" and state.get("path"):
                 review = proposal_review(Path(state["path"]).resolve() / folder, state.get("summary", ""))
@@ -2743,10 +2771,8 @@ class Board:
                 "updated": state.get("updated", 0), "ended_at": state.get("ended_at"),
                 "trail": self.trail(state), **self.returned(state),
                 "quiet": quiet // 60 if quiet >= QUIET_AFTER else 0, "editing": editing,
-                "repairs": len(repair_rounds(history)) if history else self.repairs(state),
+                "repairs": repairs, "repairing": repairing, "avatar": avatar,
                 **self.agent_view(state),
-                "avatar": (self.avatars.get(state["id"]) or self.flow.node_avatar(node)) if status == "paused"
-                else self.avatars.get(state["id"]) if running or status == "blocked" else None,
                 "options": options, "paused_until": (state.get("paused") or {}).get("until"),
                 "queue_position": queue.get(state["id"]),
                 "paused_by_user": bool((state.get("paused") or {}).get("manual")),
@@ -2869,10 +2895,10 @@ class Board:
         # Within a stage the board only moves forward, except for implementer-validator repairs.
         started = state.get("started", 0)
         self.observe_status(state)
-        node, _, repairs = self.flow.walk(state.get("start_node") or self.rest_node(state),
+        node, steps, repairs = self.flow.walk(state.get("start_node") or self.rest_node(state),
                                           self.job_events(state, started, float("inf")))
         activity = self.activity_of(state["id"])
-        return {"node": node, "repairs": repairs,
+        return {"node": node, "repairs": repairs, "repairing": bool(steps and steps[-1]["event"] == "repair"),
                 "text": activity.get("text", "") if activity.get("at", 0) >= started else ""}
 
     def observe_status(self, state):

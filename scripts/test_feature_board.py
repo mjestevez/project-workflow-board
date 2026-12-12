@@ -866,6 +866,51 @@ class BoardTest(HttpBoard, BoardCase):
         self.assertEqual(len(closed), board_module.CLOSED_SHOWN)
         self.assertEqual({item["id"]: item["status"] for item in self.board.snapshot()["features"]}["example"], "ready")
 
+    def test_EJE_005_only_the_current_repair_changes_the_implementer(self):
+        self.board.register("example")
+        state = self.board.load("example")
+        state.update(running="approve", started=time.time(), start_node="implementacion")
+        self.board.save(state)
+        ledger = Path(state["path"]) / "docs/features/example/handoff-ledger.json"
+        handoffs = []
+
+        def deliver(role, outcome, **extra):
+            handoffs.append(dict(role=role, outcome=outcome, **extra))
+            ledger.write_text(json.dumps({"handoffs": handoffs}), encoding="utf-8")
+
+        def actor(role):
+            spec = self.board.flow.roles.get(role, self.board.flow.orchestrator)
+            self.board.show_actor("example", spec, state)
+            self.board.add_step(self.board.feed(state), dict(at=time.time(), who=spec["label"], what="Lee", node=None))
+
+        actor("implementer")
+        deliver("validator", "revise", problems=["invalid"])
+        self.assertFalse(self.view()["repairing"])
+        deliver("validator", "revise")
+        view = self.view()
+        self.assertEqual((view["avatar"], view["repairing"], view["repairs"]), ("mechanic", True, 1))
+        actor("orchestrator")
+        self.assertEqual(self.view()["avatar"], "conductor")
+        actor("implementer")
+        deliver("implementer", "implemented")
+        deliver("validator", "accept")
+        deliver("visual", "polish")
+        actor("recurring-implementer")
+        view = self.view()
+        self.assertEqual((view["avatar"], view["repairing"], view["repairs"]), ("mechanic", True, 2))
+        actor("implementer")
+        with patch.dict(self.board.flow.roles["implementer"]) as role:
+            del role["repair_avatar"]
+            self.assertEqual(self.view()["avatar"], "developer")
+        state["paused"] = {"reason": "Pausa"}
+        self.board.save(state)
+        self.assertEqual(self.view()["avatar"], "mechanic")
+        state.pop("paused")
+        self.board.save(state)
+        deliver("implementer", "phase")
+        view = self.view()
+        self.assertEqual((view["avatar"], view["repairing"], view["repairs"]), ("developer", False, 2))
+
     def test_TECH_repair_loops_are_shown(self):
         self.board.register("example")
         state = self.board.load("example")
@@ -1982,6 +2027,7 @@ class BoardTest(HttpBoard, BoardCase):
                                 (lambda data: data["roles"]["planner"].update(profile="cheap"), "role planner names an unknown model profile"),
                                 (lambda data: data["models"]["profiles"]["light"]["codex"].update(effort="huge"), "model profiles need"),
                                 (lambda data: data["roles"]["planner"].update(avatar="pirate"), "unknown avatar"),
+                                (lambda data: data["roles"]["implementer"].update(repair_avatar="pirate"), "unknown repair_avatar"),
                                 (lambda data: data["edges"].append({"from": "delta", "to": "nada"}), "edges is a list"),
                                 (lambda data: data["edges"].append(dict(data["edges"][0])), "each edge appears once"),
                                 (lambda data: data.update(edges=[e for e in data["edges"] if "cierre" not in e.values()]),
@@ -2137,6 +2183,7 @@ class BoardTest(HttpBoard, BoardCase):
             self.board.refresh_feed(state)
         view = self.view()
         self.assertEqual((view["node"], view["repairs"]), ("implementacion", 1))
+        self.assertEqual((view["avatar"], view["repairing"]), ("mechanic", True))
         self.assertEqual((view["agent"]["who"], view["agent"]["what"]), ("Implementador", "Edita Exportador.swift"))
         self.assertEqual([item["what"] for item in view["feed"]][:2],
                          ["Lanza al implementador: Implementer phase 1", "Lanza al validador: Independent validation"])
