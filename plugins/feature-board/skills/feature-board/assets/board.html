@@ -204,6 +204,12 @@ iframe { width: 100%; height: 70vh; border: 1px solid var(--line); border-radius
   51%, 100% { opacity: 0; }
 }
 @keyframes lean { 54% { transform: translateX(-.5px); } 73% { transform: none; } }
+/* Inherit the frame clock and its phase for a brief flash at shutter close. */
+.buddy .shutter-flash { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .buddy .shutter-flash { animation: inherit; animation-name: shutter-flash; }
+}
+@keyframes shutter-flash { 0% { opacity: 1; } 5% { opacity: 0; } }
 /* The operator: a chat with the robot that fixes what blocks the board. */
 .bot-open { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 6px; font-size: var(--label); }
 .bot-open .buddy, .bot h2 .buddy { position: static; display: block; width: 26px; height: 26px; }
@@ -572,14 +578,6 @@ const PALETTE = { K: "#14101f", H: "#6b3f2a", B: "#e8b84a", S: "#f4c39a", C: "#3
   N: "#2a3f9e", U: "#3d5afe", u: "#2536a8",
   h: "#392338", T: "#ae6040", s: "#d78367", D: "#12605a", M: "#acffde", F: "#282940", I: "#acb6da",
   J: "#fff1a3", X: "#d1a5ff", p: "#bf266d", E: "#659fff" };
-const CAP = [
-  "......UUUUUU......",
-  "....UUEEUEUUUu....",
-  "...UEUUUYYUUUUu...",
-  "..UUUUUYWWYUUUu...",
-  "...NNNNNYYNNNN....",
-  "...hKFFFFFFFFKh...",
-];
 const gaze = (dx = 0, down = false, colour = "K") => [6, 11].flatMap((x) =>
   [[x + dx, 7, colour], ...(down ? [] : [[x + dx, 6, colour]])]);
 const visor = (dx, down) => gaze(dx, down, "A");
@@ -666,6 +664,47 @@ function inspectNote(x, lifted = false) {
     ...drawingHand(x, lifted ? 14 : 15, { sleeve: "U", shadow: "N", cuff: "E", pen: "o", cap: "Y" }),
   ];
 }
+
+// The viewfinder, hands and lens move as one unit. The camera can hang from the strap in sleep.
+function camera(y, { dx = 0, flash = false, review = false, hanging = false } = {}) {
+  const x = 2 + dx;
+  const body = [
+    ".........FFF..",
+    "..II.LLLLggLF.",
+    ".LggLFFFFFLFF.",
+    ".FFFFFKKKFFRF.",
+    ".FKFFKKKKKFKF.",
+    ".FFLFFKKKFLFF.",
+    "..FFFFFFFFFF..",
+  ];
+  const lens = flash
+    ? [".lll.", "lVVVl", "lVKVl", "lVVVl", ".lll."]
+    : [".III.", "lWAAE", "lAKUE", "LVUuV", ".LVL."];
+  const screen = ["ggggggg", "gYgggUg", "gggUUNN", "gUcNNcc", "ccccDDD"];
+  const paint = (rows, left, top) => rows.flatMap((row, j) =>
+    [...row].flatMap((c, i) => c === "." ? [] : [[left + i, top + j, c]]));
+  return [
+    ...paint(hanging ? body.slice(1) : body, x, y),
+    ...paint(review ? screen : lens, x + (review ? 3 : 5), y + (hanging ? 1 : 2)),
+    ...(hanging ? [] : [0, 12].flatMap((i) => [
+      ...line(x + i, y + 3, 2, "S"), ...line(x + i, y + 4, 2, "s"),
+      ...line(x + i, y + 5, 2, "E"), ...line(x + i, y + 6, 2, "U"),
+    ])),
+  ];
+}
+
+// A null shot leaves the camera below eye level.
+const shots = {
+  edit: [null, { dx: 0 }, { dx: 0, flash: true }, null],
+  search: scan.map((dx) => ({ dx })),
+  run: [{ dx: 0 }, { dx: 0, flash: true }, { dx: 1 }, { dx: 1, flash: true }],
+};
+function takePhoto(shot, i) {
+  if (!shot) return [...gaze(0, i === 0), ...camera(i === 0 ? 11 : 9)];
+  return [...line(5, 7, 3, "h"), [11 + shot.dx, 6, "K"], ...camera(7, shot)];
+}
+
+const photoLooks = expressions(() => []);
 
 const BUDDIES = {
   // 18×18 doubles cleanly at 36px. Green headphones, hoodie and a terminal prompt.
@@ -806,27 +845,39 @@ const BUDDIES = {
         ...line(4, 6, 10, "s"), ...patch])],
     },
   },
-  // Photographer with a large glass lens and a flash.
+  // Photographer with a side ponytail, a neck strap and a reflex camera.
   photographer: {
     rows: [
-      ...CAP,
-      "..hHTSSSSSSSSTHh..",
-      "..HHsSSSSSSSSsHH..",
-      "..THssSSSSSSssHT..",
-      "..HhHsSSRRSSsHhH..",
-      "..HHUEssssssEUHH..",
-      "..YYUUWFFFFWUUYY..",
-      ".uUFIILLllLLLFFUu.",
-      ".UUFWWFKAAKFFFFUU.",
-      ".USSKFKAgEAKFKSSU.",
-      ".uSSFFKEUuUKFFSSu.",
-      "..uuFFFKAAKFFFuu..",
-      "...NNFFFFFFFNNN...",
+      "........UUUU......",
+      ".....UEEEUUUUu....",
+      "....UEUYJJYUUUu...",
+      "...UUUUBYYBNNNu...",
+      "..NFFLLLLFFFTTH...",
+      ".KFFTHHSSSSSHTH...",
+      "...HTSSSSSSSSTHY..",
+      "...HSSSSSSSSSsHHT.",
+      "...TsRSSSSSSRsHTTH",
+      "...hHsSSRRSSshhHTH",
+      "....UEssssssEU.HT.",
+      "..YYUFgWWWWgFUYYh.",
+      ".uUEUFUgNNgUFUEUu.",
+      ".UUUUKUUUUUUKUUUu.",
+      ".uUUUFKUUUUKFUUUu.",
+      ".uUUUUFKKKKFUUUUu.",
+      "..uuuuuuuuuuuuuu..",
+      "...NNNNNYYNNNNN...",
     ],
     acts: {
-      ...expressions(),
-      edit: [1.6, ["A", "C", "M", "C"].map((c) => [...gaze(0, true), [8, 14, c], [9, 15, c]])],
-      run: [1.2, [gaze(), [...gaze(), [4, 11, "W"], ...line(3, 12, 3, "W"), [4, 13, "Y"], [8, 14, "W"]], gaze()]],
+      edit: [2, shots.edit.map(takePhoto)],
+      read: [2.4, [-1, 0, 1, 0].map((dx) => [...gaze(dx, true), ...camera(10, { review: true })])],
+      search: [2, shots.search.map(takePhoto)],
+      run: [1.6, shots.run.map(takePhoto)],
+      think: [2.4, photoLooks.think[1].map((patch) => [...patch, ...gaze(1, true), ...camera(11),
+        ...line(5, 7, 3, "h"), [5, 5, "T"]])],
+      blocked: [1.4, photoLooks.blocked[1].map((patch, i) => [...patch, ...gaze(i ? 1 : -1, true),
+        [6, 5, "H"], [10, 5, "H"], ...camera(11 - i)])],
+      sleep: [2.4, photoLooks.sleep[1].map((patch) => [...patch, ...camera(12, { hanging: true }),
+        ...line(1, 16, 2, "S"), ...line(15, 16, 2, "S")])],
     },
   },
   // Mechanic in denim overalls with a raised spanner.
@@ -973,8 +1024,16 @@ function faceTiming(key) {
 }
 
 function expressiveFace(rows, avatar, activity, frame) {
+  // Keep the viewfinder still and the photographer’s wink visible while aiming.
+  const shot = avatar === "photographer" && shots[activity]?.[frame];
+  if (shot) {
+    const flash = shot.flash ? `<g class="shutter-flash" transform="translate(${4 + shot.dx} 9)">
+      <path fill="${PALETTE.Y}" d="M0 -2h1v4H0zM-2 0h5v1h-5z"/>
+      <path fill="white" d="M0 -1h1v2H0zM-1 0h3v1h-3z"/></g>` : "";
+    return `<g class="head">${pixels(rows.slice(0, 7))}</g>` + pixels(rows.slice(7), 7) + flash;
+  }
   const glasses = avatar === "developer";
-  const lean = (avatar === "planner" && activity === "edit") || (avatar === "designer" && activity === "think");
+  const lean = (avatar === "planner" && activity === "edit") || (["designer", "photographer"].includes(avatar) && activity === "think");
   const magnified = avatar === "inspector" && (activity === "read" || activity === "search");
   const lensX = 10 + (activity === "search" ? scan[frame] : 0);
   const lids = (magnified ? [5] : [5, 10]).map((x) =>
@@ -990,7 +1049,7 @@ function expressiveFace(rows, avatar, activity, frame) {
 function buddy(avatar, activity, id = "") {
   const sprite = BUDDIES[avatar] || BUDDIES.robot;
   if (!sprite) return "";
-  const expressive = ["developer", "planner", "designer", "inspector"].includes(avatar) && !["sleep", "success"].includes(activity);
+  const expressive = ["developer", "planner", "designer", "inspector", "photographer"].includes(avatar) && !["sleep", "success"].includes(activity);
   const [seconds, frames] = sprite.acts[activity];
   const groups = frames.map((patch, i) => {
     const rows = sprite.rows.map((row) => row.split(""));
