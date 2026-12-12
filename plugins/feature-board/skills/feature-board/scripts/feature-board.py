@@ -3115,9 +3115,9 @@ class Board:
             require(feedback, "Escribe una respuesta")
             self.keep_instruction(state, feedback, action, author)
             if state.get("budget_exhausted"):
+                # The orchestrator asked with the budget spent: the user's answer to it extends the budget.
                 state["budget_extensions"] = state.get("budget_extensions", 0) + 1
                 state.pop("budget_exhausted")
-                return {"type": "budget", "answer": feedback}
             return {"type": "answer", "question": question, "answer": feedback, "command": state.get("command", "")}
         require(self.at_gate(state), f'{state["id"]} no está esperando una revisión')
         require(action in {"approve", "revise"}, "Acción desconocida")
@@ -3502,6 +3502,9 @@ class Board:
         left = self.budget_left(state)
         budget = (f'Budget left for this item: {left["role_launches"]} role launches, {left["feature_minutes"]} '
                   f'agent minutes and {left["feature_tokens"]} tokens.')
+        if state.get("budget_exhausted"):
+            budget += (f' Spent: {", ".join(state["budget_exhausted"])}. Ask the user whether to extend the budget '
+                       "before launching another role; their answer extends it.")
         if not fresh:
             return f"Event: {event['type']}. {text}\n\n{budget}"
         guide = (flow.folder / flow.orchestrator["guide"]).as_posix()
@@ -3607,16 +3610,15 @@ class Board:
         return {key: max(0, self.flow.budgets[key] * scale - spent[key]) for key in spent}
 
     def check_budget(self, state):
-        """Stop and ask the user before a turn when the item has spent one of its budgets."""
+        """Note before a turn which budgets the item has spent. The board does not stop it: the turn's prompt states
+        the fact and the orchestrator asks the user whether to extend them; the answer extends them."""
         left = self.budget_left(state)
-        over = [label for key, label in (("role_launches", "lanzamientos de roles"), ("feature_minutes", "minutos"),
-                                         ("feature_tokens", "tokens")) if left[key] <= 0]
-        if not over:
-            return
-        state["budget_exhausted"] = True
+        over = [key for key in ("role_launches", "feature_minutes", "feature_tokens") if left[key] <= 0]
+        if over:
+            state["budget_exhausted"] = over
+        else:
+            state.pop("budget_exhausted", None)
         self.save(state)
-        raise Blocked(f'La tarea ha agotado su presupuesto de {" y ".join(over)}. ¿Lo amplío y sigo?',
-                      ["Ampliar el presupuesto y seguir"])
 
     def setup_commands(self, state, path):
         """The project-local install commands ENVIRONMENT.md lists under ## Setup, which agents may run."""
@@ -3718,7 +3720,7 @@ class Board:
                               "base": self.git("merge-base", "HEAD", self.base, cwd=path),
                               "revision": records.get("validation"), "contract": self.flow.contract,
                               "code_tree": records.get("candidate_tree"), "references": records.get("evidence")}
-        state["review_notes"] = {key: evidence.get(key) or [] for key in ("known_failures", "deferred", "manual")}
+        state["review_notes"] = {key: evidence.get(key) or [] for key in ("problems", "known_failures", "deferred", "manual")}
 
     def approve(self, state, path, gate, feedback=""):
         """The board's part of a gate approval: its commands, or updating the branch and closing the item.

@@ -425,8 +425,8 @@ class BoardTest(BoardCase):
         self.assertEqual(self.board.ensure_ready(state, self.root, values)["state"], "ready")
         self.assertEqual(state["environment"]["state"], "ready")
         self.assertTrue(state["environment"]["projects"][0].startswith(state["environment"]["prefixes"][0]))
-        # The implementer tries to stop it: the guard blocks the command, and the workflow refuses without the
-        # board's variable even when the board's own process has it.
+        # The implementer tries to stop it: the guard blocks the command. The workflow's stop without the board's
+        # variable (stripped even when the board's own process has it) still runs, and says so as a warning.
         guard = subprocess.run([sys.executable, str(board_module.GUARD)], input=json.dumps(
             {"tool_name": "Bash", "tool_input": {"command": "bash web/tools/worktree-integration.sh stop"},
              "session_id": "s", "cwd": str(self.root)}), capture_output=True, encoding="utf-8",
@@ -434,13 +434,13 @@ class BoardTest(BoardCase):
         self.assertEqual(guard.returncode, 2)
         self.assertIn("board owns", guard.stderr)
         with patch.dict(os.environ, {board_module.ENV_OWNER: "1"}):
-            refused = json.loads(self.board.workflow(self.root, "integration-stop"))
-        self.assertTrue(refused["refused"])
+            outside = json.loads(self.board.workflow(self.root, "integration-stop"))
+        self.assertIn(board_module.ENV_OWNER, outside["warnings"][0])
         self.assertIn("integration-stop", " ".join(board_module.BOARD_RULES.split()))
         # It falls anyway between stages: ensure_ready brings it back before the validator.
         home = Path(self.board.environment_records()[0]) / next(
             path.parent.name for path in self.board.environment_records()[0].glob("*/env.json"))
-        (home / "up").unlink()
+        (home / "up").unlink(missing_ok=True)
         output = self.board.ensure_ready(state, self.root, values)
         self.assertEqual((output["state"], output["items"][0]["started"]), ("ready", True))
         self.assertEqual(state["environment"]["history"][-1]["state"], "degraded")
@@ -1809,18 +1809,22 @@ class OrchestratorTest(BoardCase):
         with self.assertRaises(board_module.WorkflowError):
             self.board.act("example", "allow")
 
-    def test_TECH_an_exhausted_budget_asks_before_the_next_turn(self):
+    def test_TECH_an_exhausted_budget_is_a_fact_for_the_orchestrator_and_the_answer_extends_it(self):
         self.act("start")
         state = self.board.load("example")
         state["launches"] = self.board.flow.budgets["role_launches"]
         self.board.save(state)
         calls = len(self.calls)
+        self.script = [lambda state, event: result("user", question="¿Amplío el presupuesto?",
+                                                   options="Ampliar\nParar")]
         state = self.act("revise", "Otro enfoque")
-        self.assertEqual(len(self.calls), calls)
-        self.assertIn("agotado su presupuesto de lanzamientos de roles", state["blocked"])
+        self.assertEqual(len(self.calls), calls + 1)
+        self.assertEqual(state["budget_exhausted"], ["role_launches"])
+        self.assertIn("Spent: role_launches", self.board.turn_prompt(state, {"type": "answer", "question": "q",
+                                                                            "answer": "a"}, fresh=False))
         self.script = [self.approval()]
-        state = self.act("answer", "Ampliar el presupuesto y seguir")
-        self.assertEqual(self.calls[-1][0], "budget")
+        state = self.act("answer", "Ampliar")
+        self.assertEqual(self.calls[-1][0], "answer")
         self.assertEqual((state["budget_extensions"], self.board.budget_left(state)["role_launches"]),
                          (1, self.board.flow.budgets["role_launches"]))
 
@@ -2228,7 +2232,7 @@ class KillTreeTest(unittest.TestCase):
 
 
 class AmendTest(unittest.TestCase):
-    def test_TECH_only_an_approved_contract_can_be_amended(self):
+    def test_TECH_an_amendment_states_when_the_user_never_approved_the_contract(self):
         workflow = FLOW / "scripts/workflow.py"
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -2241,12 +2245,14 @@ class AmendTest(unittest.TestCase):
                 return subprocess.run([sys.executable, str(workflow), "--root", str(root), "revision", "demo", *args],
                                       capture_output=True, text=True)
 
-            self.assertIn("approved can be amended", revision("--amend", "Wording").stderr)
+            unapproved = json.loads(revision("--amend", "Wording").stdout)
+            self.assertIn("never approved", unapproved["problems"][0])
             digest = json.loads(revision().stdout)["revision"]
             self.assertTrue(json.loads(revision("--confirm", digest).stdout)["confirmed"])
             (folder / "feature.md").write_text("# Demo\n\nClearer.\n", encoding="utf-8")
             self.assertFalse(json.loads(revision().stdout)["confirmed"])
-            self.assertTrue(json.loads(revision("--amend", "Clarify   the wording").stdout)["confirmed"])
+            amended = json.loads(revision("--amend", "Clarify   the wording").stdout)
+            self.assertEqual((amended["confirmed"], amended["problems"]), (True, []))
             self.assertTrue(json.loads(revision().stdout)["confirmed"])
             self.assertIn("— Clarify the wording", (folder / "progress.md").read_text(encoding="utf-8"))
 
