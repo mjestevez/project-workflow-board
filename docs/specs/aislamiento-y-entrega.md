@@ -25,7 +25,7 @@ El Board crea una rama y un worktree a partir de la base.
   - Dado un elemento admitido sin ejecución previa,
   - cuando se registra su ejecución,
   - entonces sus etapas disponen de una rama y un checkout propios.
-- Evidence: `plugins/feature-board/skills/feature-board/scripts/feature-board.py:3212`
+- Evidence: [feature-board.py](../../plugins/feature-board/skills/feature-board/scripts/feature-board.py) — `Board.register`.
 
 ### GIT-002 — Control de los cambios antes del checkpoint
 
@@ -35,7 +35,7 @@ El Board controla el estado Git y el alcance de los cambios antes de incorporarl
   - Dado un turno que ha dejado cambios,
   - cuando se intenta guardar su resultado,
   - entonces el Board comprueba los cambios antes de crear el checkpoint.
-- Evidence: `plugins/feature-board/skills/feature-board/scripts/feature-board.py:3585`
+- Evidence: [feature-board.py](../../plugins/feature-board/skills/feature-board/scripts/feature-board.py) — `Board.checkpoint`.
 
 ### GIT-003 — Integración del cierre
 
@@ -45,7 +45,7 @@ El Board integra el resultado conforme a la política Git del manifiesto.
   - Dado un candidato cerrado y una política de integración con squash,
   - cuando el Board integra el candidato,
   - entonces agrupa los cambios en un commit y comprueba que el árbol integrado corresponde al verificado.
-- Evidence: `plugins/feature-board/skills/feature-board/scripts/feature-board.py:4320`
+- Evidence: [feature-board.py](../../plugins/feature-board/skills/feature-board/scripts/feature-board.py) — `Board.integrate`.
 
 ## Related Areas
 
@@ -57,3 +57,4 @@ El Board integra el resultado conforme a la política Git del manifiesto.
 | Fecha | Origen | Cambio |
 | --- | --- | --- |
 | 2026-12-12 | spec-baseline | Línea base del comportamiento existente |
+| 2026-12-12 | Revisión de referencias | GIT-001 a GIT-003 · Referencias por símbolo, sin cambio de comportamiento |

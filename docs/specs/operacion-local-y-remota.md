@@ -25,7 +25,7 @@ El comando del Board publica la interfaz en loopback.
   - Dado un checkout y un manifiesto compatible,
   - cuando se inicia el Board en modo local,
   - entonces abre un servidor HTTP en 127.0.0.1 y protege las operaciones con un token.
-- Evidence: `plugins/feature-board/skills/feature-board/scripts/feature-board.py:4796`
+- Evidence: [feature-board.py](../../plugins/feature-board/skills/feature-board/scripts/feature-board.py) — `serve`, `handler`.
 
 ### OPE-002 — Apertura desde el portal
 
@@ -35,7 +35,7 @@ El portal prepara una instancia por proyecto con la configuración seleccionada.
   - Dado un proyecto registrado sin tablero activo,
   - cuando la persona elige su rama, ejecutor y workflow y lo levanta,
   - entonces el portal prepara o reutiliza el clon de la rama y arranca la instancia.
-- Evidence: `plugins/feature-board/skills/feature-board/scripts/board-server.py:163`
+- Evidence: [board-server.py](../../plugins/feature-board/skills/feature-board/scripts/board-server.py) — `Catalog.start`.
 
 ### OPE-003 — Acceso al portal
 
@@ -45,7 +45,7 @@ El portal con autenticación protege el panel, las operaciones y los tableros qu
   - Dada una persona sin sesión válida en el portal con autenticación,
   - cuando abre el panel,
   - entonces el portal muestra su pantalla de inicio de sesión con campos de usuario y contraseña.
-- Evidence: `plugins/feature-board/skills/feature-board/scripts/board-server.py:406`
+- Evidence: [board-server.py](../../plugins/feature-board/skills/feature-board/scripts/board-server.py) — `SessionStore`, `handler`.
 - **Scenario: Inicio de sesión válido**
   - Dada la pantalla de acceso del portal,
   - cuando la persona envía las credenciales de la única cuenta configurada,
@@ -103,3 +103,4 @@ El portal con autenticación protege el panel, las operaciones y los tableros qu
 | 2026-12-12 | spec-baseline | Línea base del comportamiento existente |
 | 2026-12-12 | sesion-persistente-portal | ~OPE-003 |
 | 2026-12-12 | cerrar-sesion-rojo | ~OPE-003 |
+| 2026-12-12 | Revisión de referencias | OPE-001 a OPE-003 · Referencias por símbolo, sin cambio de comportamiento |

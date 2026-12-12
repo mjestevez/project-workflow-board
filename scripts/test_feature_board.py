@@ -248,6 +248,30 @@ class BaseSyncTest(BoardCase):
 
 
 class BoardTest(BoardCase):
+    def test_EJE_006_decisions_keep_the_last_twenty_choices_in_full(self):
+        state = {"id": "example", "path": str(self.root)}
+        rows = [{"at": i, "kind": "repair", "trigger": "Nuevo fallo",
+                 "choice": f"Ronda {i}\n" + "ruta/" * 100, "approval": "Una ronda más"} for i in range(22)]
+        log = self.root / "docs/features/example/decisions.jsonl"
+        log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        self.assertEqual(self.board.decisions(state), rows[-20:])
+
+    def test_EJE_007_geometry_precheck_reports_overflow_without_a_verdict(self):
+        self.write_index([entry("example", visual=True)])
+        folder = self.root / "docs/features/example"
+        (folder / "feature.md").write_text("# Example\n\n## Visual states\n\n- `portal/home`\n", encoding="utf-8")
+        shots = folder / "screenshots"
+        shots.mkdir()
+        for size, width in (("default", 300), ("stress", 400)):
+            screen = {"screen": "portal", "state": "home", "size": size, "viewport": {"width": 360, "height": 800},
+                      "elements": [{"id": "portal.action", "frame": [10, 10, width, 40]}]}
+            (shots / f"{size}.json").write_text(json.dumps(screen), encoding="utf-8")
+        result = json.loads(self.board.workflow(self.root, "check-visual", "example", "--stage", "precheck"))
+        self.assertEqual(result["dumps"], 2)
+        self.assertTrue(any("stress.json" in item and "portal.action" in item for item in result["findings"]))
+        self.assertIsNone(result["fingerprint"])
+        self.assertNotIn("verdict", result)
+
     def test_GIT_003_GIT_001_CON_003_feature_goes_through_the_board_and_integrates_linearly(self):
         self.assertEqual(self.view()["status"], "ready")
         self.assertEqual(self.view("later")["status"], "waiting")
@@ -2517,6 +2541,28 @@ class StoreAndRunTest(HttpBoard, BoardCase):
 
 
 class VerificationAttemptsTest(unittest.TestCase):
+    def test_CON_005_report_records_case_results_without_inheriting_the_outer_report(self):
+        suite = """
+import gate_report, os, unittest
+class Cases(unittest.TestCase):
+    def passed(self):
+        self.assertNotIn("PROJECT_WORKFLOW_GATE_REPORT", os.environ)
+    def skipped(self):
+        self.skipTest("not available")
+    def failed(self):
+        self.fail("expected failure")
+gate_report.main()
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder) / "cases.jsonl"
+            run = subprocess.run([sys.executable, "-B", "-c", suite, "Cases.passed", "Cases.skipped", "Cases.failed"],
+                                 cwd=Path(__file__).parent, capture_output=True, text=True,
+                                 env={**os.environ, "PROJECT_WORKFLOW_GATE_REPORT": str(report)})
+            self.assertEqual(run.returncode, 1, run.stderr)
+            self.assertEqual([json.loads(line) for line in report.read_text().splitlines()],
+                             [{"environment": "python", "test": name, "status": name}
+                              for name in ("passed", "skipped", "failed")])
+
     def test_TECH_old_partial_and_jsonl_attempts_get_an_explicit_outcome(self):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
@@ -2660,7 +2706,7 @@ class KnownErrorTest(unittest.TestCase):
             os.utime(outside, (old, old))
             self.assertFalse(board_module.remove_stale_lock(f"Unable to create '{outside}': File exists", Path(folder)))
 
-    def test_TECH_repair_history_survives_cleanup_and_separates_resubmissions(self):
+    def test_EJE_005_repair_history_survives_cleanup_and_separates_resubmissions(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             folder = Path("docs/features/x")
