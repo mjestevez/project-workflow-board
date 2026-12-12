@@ -384,20 +384,48 @@ def activity_file(value):
     if not isinstance(value, str) or "://" in value:
         return ""
     name = Path(value).name
-    return name if re.fullmatch(r"[\w.-]{1,90}\.(?:py|js|ts|tsx|vue|html|css|md|swift|java|kt|sh|json|yaml|yml)", name) else ""
+    return name if re.fullmatch(r"[\w.-]{1,90}\.(?:py|js|ts|tsx|vue|html|css|md|swift|java|kt|sh|json|jsonl|yaml|yml|png|jpg|webp|toml|sql|txt|jsx|mjs|go|rs|ktx|kts)", name) else ""
+
+
+def python_files(source):
+    """Report only literal file operands of inline Python, never its source or printed strings."""
+    import ast
+    try:
+        tree = ast.parse(source[:32000])
+    except (SyntaxError, ValueError, RecursionError):
+        return ""
+    names = []
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call) or not call.args:
+            continue
+        func = call.func
+        name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+        if name in {"Path", "open"} and isinstance(call.args[0], ast.Constant):
+            filename = activity_file(call.args[0].value)
+            if filename and filename not in names:
+                names.append(filename)
+    return ", ".join(names[:3])
 
 
 def activity(tool, data):
     """Describe a tool request without persisting commands, prompts, search terms or patch contents."""
     tool = str(tool).lower()
+    if isinstance(data, str) and tool == "apply_patch":
+        data = {"patch": data}
     data = data if isinstance(data, dict) else {}
+    target = activity_file(data.get("file_path") or data.get("filePath") or data.get("path"))
     if tool in READ_TOOLS:
-        return "Lee una captura" if tool == "view_image" else "Lee un fichero"
-    if tool in {"apply_patch", "edit", "write"}:
-        patch = data.get("patch") or data.get("input")
-        match = re.search(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$", patch, re.M) if isinstance(patch, str) else None
-        target = activity_file(match[1] if match else data.get("file_path"))
-        return "Edita " + (target or "ficheros")
+        return "Lee " + (target or ("una captura" if tool == "view_image" else "un fichero"))
+    if tool in WRITE_TOOLS:
+        patch = data.get("patch") or data.get("input") or data.get("patchText") or data.get("command")
+        paths = re.findall(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$", patch, re.M) if isinstance(patch, str) else []
+        changes = data.get("changes")
+        if isinstance(changes, dict):
+            paths.extend(changes)
+        elif isinstance(changes, list):
+            paths.extend(change.get("path") for change in changes if isinstance(change, dict))
+        names = list(dict.fromkeys(filter(None, map(activity_file, paths))))
+        return "Edita " + (", ".join(names[:3]) or target or "ficheros")
     if tool not in SHELL_TOOLS:
         return "Usa una herramienta"
     command = data.get("command") or data.get("cmd")
@@ -408,7 +436,9 @@ def activity(tool, data):
     try:
         # Unwrap the executor's shell and skip setup such as cd before the actual operation.
         for _ in range(2):
-            lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>")
+            header, _, body = command.partition("\n")
+            heredoc = re.search(r"<<-?\s*['\"]?(\w+)['\"]?\s*$", header)
+            lexer = shlex.shlex(header if heredoc else command, posix=True, punctuation_chars=";&|<>")
             lexer.whitespace_split = True
             words = next((w for w, _ in split(lexer) if w and w[0] not in {"cd", "export", "set"}), [])
             while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
@@ -422,19 +452,39 @@ def activity(tool, data):
     except ValueError:
         return "Ejecuta un comando"
     if exe in {"rg", "grep", "find", "ls", "fd"}:
-        return "Busca archivos" if exe in {"find", "ls", "fd"} or "--files" in words else "Busca en el código"
+        if exe in {"find", "ls", "fd"} or "--files" in words:
+            return "Busca archivos"
+        # Only identify a trailing file after a simple pattern, never the pattern itself.
+        args = [word for word in words[1:] if not word.startswith("-")]
+        target = activity_file(args[-1]) if len(args) > 1 and not any(
+            word.startswith("-") and word not in {"-n", "-i", "-l", "-F", "-r", "--"} for word in words[1:]) else ""
+        return "Busca en " + (target or "el código")
     if exe in WHOLE_FILE | {"head", "tail", "sed"}:
-        return "Lee " + (activity_file(words[-1]) or "un fichero")
+        names = [name for word in words[2 if exe == "sed" else 1:] if (name := activity_file(word))]
+        return "Lee " + (", ".join(names[:3]) or "un fichero")
     if exe == "git" and len(words) > 1 and words[1] in {"diff", "status", "log", "show", "ls-files"}:
         return "Consulta git " + words[1]
-    if re.fullmatch(r"python(?:3(?:\.\d+)?)?", exe):
-        for index, word in enumerate(words[:-1]):
-            if Path(word).name == "workflow.py" and words[index + 1] in {
-                    "context", "gate", "verify-handoff", "check-visual", "check-tests", "check-delta",
-                    "handoff", "status", "log", "evidence", "revision", "check-role", "close"}:
-                return "Ejecuta workflow " + words[index + 1]
-    if any(Path(word).name == "dump_portal_screens.py" for word in words):
-        return "Ejecuta la captura de pantallas"
+    if re.fullmatch(r"python(?:3(?:\.\d+)?)?", exe) or exe in {"bash", "sh", "node", "${VISUAL_PYTHON:-python}"}:
+        args = words[1:]
+        while args and args[0] in {"-B", "-u", "-I", "-O", "-E", "-s", "-x", "-euo", "pipefail"}:
+            args.pop(0)
+        script = activity_file(args[0]) if args else ""
+        if script == "workflow.py" and len(args) > 1 and args[1] in {
+                "context", "gate", "verify-handoff", "check-visual", "check-tests", "check-delta",
+                "handoff", "status", "log", "evidence", "revision", "check-role", "close"}:
+            return "Ejecuta workflow " + args[1]
+        if script == "dump_portal_screens.py":
+            return "Ejecuta dump_portal_screens.py para medir y capturar pantallas"
+        if script:
+            return "Ejecuta " + exe + " " + script
+        if args[:1] == ["-m"] and len(args) > 1 and args[1] in {"pytest", "unittest", "compileall", "py_compile", "json.tool"}:
+            return "Ejecuta " + exe + " -m " + args[1]
+        if not args or args[0] in {"-c", "-", "-e"}:
+            source = body.split("\n" + heredoc[1], 1)[0] if heredoc else ""
+            if args[:1] == ["-c"] and len(args) > 1:
+                source = args[1]
+            files = python_files(source) if source and exe.startswith("python") else ""
+            return "Ejecuta código en " + exe + (" sobre " + files if files else "")
     if exe in {"apply_patch", "patch"}:
         return "Edita ficheros"
     if any(Path(word).name == "init.sh" or Path(word).name.startswith("test_") or

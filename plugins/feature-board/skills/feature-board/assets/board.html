@@ -203,8 +203,8 @@ main { padding: 8px 24px 32px; position: relative; }
 .review .outside b { display: block; margin-bottom: 4px; }
 .review .spec { margin-top: 10px; padding: 10px 12px; background: var(--panel-2); border-radius: 8px; }
 .review .spec > code { font: 12px var(--mono); color: var(--cyan); }
-.review .spec ul { list-style: none; padding: 0; }
-.review .spec li { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px; }
+.review .spec > ul { list-style: none; padding: 0; }
+.review .spec > ul > li { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px; }
 .review .operation { color: var(--muted); font: 12px/1.8 var(--mono); }
 .review summary { padding: 9px 0; color: var(--cyan); cursor: pointer; }
 .review summary:focus-visible { outline: 2px solid currentColor; }
@@ -1055,11 +1055,12 @@ function renderPanel(full) {
   if (!f) { $("panel").classList.remove("open"); selected = null; return; }
   $("p-title").textContent = f.title;
   $("p-sub").textContent = `${f.id} · ${LABELS[f.node]} · ${BADGES[f.status] || f.status}${f.branch ? " · " + f.branch : ""}${f.external ? " · fuera del tablero" : ""}`;
-  const tabs = [["summary", "Resumen"], ["repairs", `Reparaciones (${f.repairs ?? 0})`]];
+  const tabs = [["summary", "Resumen"]];
   (f.artifacts || []).forEach((a) => tabs.push(["art:" + a.id, a.label]));
   if (f.branch) tabs.push(["diff", "Diff"]);
   if (f.feed && f.feed.length) tabs.push(["agent", "Agente"]);
   if ((f.decisions || []).length) tabs.push(["decisions", `Decisiones (${f.decisions.length})`]);
+  tabs.push(["repairs", `Reparaciones (${f.repairs ?? 0})`]);
   if (f.trail && f.trail.length) tabs.push(["trail", "Historial"]);
   if (!tabs.some(([key]) => key === tab)) tab = "summary";
   $("tabs").innerHTML = tabs.map(([key, label]) => `<button class="tab${key === tab ? " on" : ""}" data-tab="${key}">${label}</button>`).join("");
@@ -1115,6 +1116,27 @@ function reviewContent(f) {
       + more("try", "Cómo probarlo", r.try);
   }
   return `<div class="review">${html}${more("report", "Informe completo", f.summary)}</div>`;
+}
+
+// The sandboxed gallery cannot send the panel's SameSite session cookie.
+// Fetch only listed images in the parent and keep the iframe origin opaque.
+async function galleryImages(base, names) {
+  const sources = new Map();
+  await Promise.all(names.map(async name => {
+    try {
+      const response = await fetch(api(`${base}/${encodeURIComponent(name)}`));
+      if (!response.ok || !response.headers.get("Content-Type")?.startsWith("image/")) return;
+      const blob = await response.blob();
+      const url = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      sources.set(name, url);
+    } catch { /* Leave the original link available if one image fails. */ }
+  }));
+  return sources;
 }
 
 async function renderBody(f) {
@@ -1192,7 +1214,10 @@ async function renderBody(f) {
     if (tab !== "art:" + a.id || selected !== f.id) return;
     if ((response.headers.get("Content-Type") || "").startsWith("text/html")) {
       // An interactive prototype runs its own script in an opaque origin, with its relative assets served by the board.
-      const local = (path) => /^(?:[a-z][a-z0-9+.-]*:|#|\/)/i.test(path) ? path : api(`${base}/${path.split("/").map(encodeURIComponent).join("/")}`);
+      const sources = HOSTED && a.id === "captures" ? await galleryImages(base, a.images) : new Map();
+      if (tab !== "art:" + a.id || selected !== f.id) return;
+      const local = (path) => sources.get(path) || relative(path);
+      const relative = (path) => /^(?:[a-z][a-z0-9+.-]*:|#|\/)/i.test(path) ? path : api(`${base}/${path.split("/").map(encodeURIComponent).join("/")}`);
       const page = text.replace(/(\s(?:src|href)=)(["'])([^"']+)\2/gi, (all, attr, quote, path) => `${attr}${quote}${esc(local(path))}${quote}`)
         .replace(/url\((["']?)([^"')]+)\1\)/gi, (all, quote, path) => `url(${quote}${local(path)}${quote})`);
       body.insertAdjacentHTML("beforeend", `<iframe sandbox="allow-scripts" title="${esc(a.label)}"></iframe>`);

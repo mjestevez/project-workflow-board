@@ -131,7 +131,7 @@ El tablero permite iniciar una conversación nueva con el operador para definir 
 
 ### EJE-005 — Historial de reparaciones
 
-Todas las tarjetas muestran **Reparaciones** junto a **Resumen**, con el número de rondas. La pestaña sigue disponible en pantallas estrechas.
+Todas las tarjetas muestran **Reparaciones** entre **Decisiones** e **Historial** cuando ambas están disponibles, con el número de rondas. La pestaña sigue disponible en pantallas estrechas.
 
 - **Scenario: Consulta de una devolución**
   - Dadas devoluciones funcionales (`revise`) o visuales (`polish`),
