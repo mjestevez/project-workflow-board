@@ -69,14 +69,12 @@
   {
     "id": "restaurar-scroll-conversacion-propuesta",
     "title": "Restaurar el scroll interno de la conversación de propuesta",
-    "areas": [
-      "ejecucion-y-revision"
-    ],
+    "areas": [],
     "depends_on": [],
     "visual": true,
-    "status": "draft",
-    "path": "docs/features/restaurar-scroll-conversacion-propuesta",
+    "status": "done",
+    "path": "docs/features/archive/restaurar-scroll-conversacion-propuesta",
     "created": "2026-12-12",
-    "closed": null
+    "closed": "2026-12-12"
   }
 ]

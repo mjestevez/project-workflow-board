@@ -39,12 +39,28 @@ ELEMENTS = """nodes => nodes.filter((node, index, all) => {
     return !node.closest("details:not([open])") && node.getClientRects().length && style.visibility !== "hidden" && all.findIndex(other => other.dataset.testid === node.dataset.testid && other.getClientRects().length && getComputedStyle(other).visibility !== "hidden") === index;
 }).map(node => {
     const rect = node.getBoundingClientRect();
+    let left = rect.left, top = rect.top, right = rect.right, bottom = rect.bottom;
+    // Measure what is painted through each clipping ancestor, including nested scrollers.
+    // Keep unclipped axes intact so real off-screen content remains detectable.
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        const style = getComputedStyle(parent);
+        const clipX = ['auto', 'scroll', 'hidden', 'clip', 'overlay'].includes(style.overflowX);
+        const clipY = ['auto', 'scroll', 'hidden', 'clip', 'overlay'].includes(style.overflowY);
+        if (!clipX && !clipY) continue;
+        const box = parent.getBoundingClientRect();
+        const scaleX = parent.offsetWidth ? box.width / parent.offsetWidth : 1;
+        const scaleY = parent.offsetHeight ? box.height / parent.offsetHeight : 1;
+        const x = box.left + parent.clientLeft * scaleX;
+        const y = box.top + parent.clientTop * scaleY;
+        if (clipX) { left = Math.max(left, x); right = Math.min(right, x + parent.clientWidth * scaleX); }
+        if (clipY) { top = Math.max(top, y); bottom = Math.min(bottom, y + parent.clientHeight * scaleY); }
+    }
     const text = node.innerText.trim();
     const clipsVertically = getComputedStyle(node).overflowY !== 'visible';
     return {
         id: node.dataset.testid,
         label: text,
-        frame: [rect.x, rect.y, rect.width, rect.height],
+        frame: [left, top, Math.max(0, right - left), Math.max(0, bottom - top)],
         truncated: node.scrollWidth > node.clientWidth + 1 ||
                    (clipsVertically && node.scrollHeight > node.clientHeight + 1)
     };

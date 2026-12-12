@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from playwright.sync_api import sync_playwright
 
 from render_ui_catalog import portal, render
+from dump_portal_screens import ELEMENTS
 
 sys.argv.insert(1, os.environ.get("FEATURE_FLOW_DIR", "../project-workflow-skills/plugins/project-workflow/skills/feature-flow"))
 from test_feature_board import BoardCase, HttpBoard
@@ -19,6 +20,28 @@ from dump_portal_screens import openssl
 
 
 class VisualSystem(HttpBoard, BoardCase):
+    def test_TECH_dump_measures_visible_clipped_geometry(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 400, "height": 400})
+            page.set_content('''<style>body { margin: 0 } #outer { position: absolute; left: 20px;
+                top: 20px; width: 100px; height: 100px; overflow: hidden }
+                #inner { width: 200px; height: 200px; overflow: auto }
+                #content { width: 180px; height: 180px }
+                #control { position: absolute; left: 80px; top: 80px; width: 60px; height: 60px }</style>
+                <div id="outer"><div id="inner"><div id="content" data-testid="content"></div></div></div>
+                <div id="control" data-testid="control"></div>''')
+            boxes = {item['id']: item['frame'] for item in page.locator('[data-testid]').evaluate_all(ELEMENTS)}
+            self.assertEqual(boxes['content'], [20, 20, 100, 100])
+            self.assertEqual(boxes['control'], [80, 80, 60, 60])
+            # A real overlap remains in the measured visible rectangles.
+            self.assertGreater(min(boxes['content'][0] + boxes['content'][2], boxes['control'][0] + boxes['control'][2]) - max(boxes['content'][0], boxes['control'][0]), 1)
+            self.assertGreater(min(boxes['content'][1] + boxes['content'][3], boxes['control'][1] + boxes['control'][3]) - max(boxes['content'][1], boxes['control'][1]), 1)
+            page.evaluate("document.querySelector('#content').style.transform = 'translateY(-300px)'")
+            hidden = page.locator('[data-testid="content"]').evaluate_all(ELEMENTS)[0]['frame']
+            self.assertEqual(hidden[3], 0)
+            browser.close()
+
     def test_OPE_004_OPE_002_local_project_creation_and_open(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

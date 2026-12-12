@@ -240,14 +240,22 @@ body:has(#panel.open) .proposal-add { visibility: hidden; }
 .proposal-history { margin-bottom: 12px; font-size: var(--label); color: var(--muted); }
 .proposal-history summary { cursor: pointer; color: var(--cyan); }
 .proposal-history[open] summary { margin-bottom: 12px; }
-/* Let proposal content grow in one scroll area, with the heading remaining in view. */
+/* Keep the proposal history scrollable and its response controls in view. */
+body:has(.bot.open[data-testid="conversacion.panel.propuesta"]) .board-setting { max-width: 100%; flex-wrap: wrap; }
+body:has(.bot.open[data-testid="conversacion.panel.propuesta"]) > header button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .bot .proposal-scroll { display: contents; }
 .bot[data-testid="conversacion.panel.propuesta"] .proposal-scroll {
-  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
 }
-.bot[data-testid="conversacion.panel.propuesta"] .proposal-scroll > .body,
+.bot[data-testid="conversacion.panel.propuesta"] .proposal-scroll > .body { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .bot[data-testid="conversacion.panel.propuesta"] .proposal-scroll > .foot { flex: 0 0 auto; }
-.bot[data-testid="conversacion.panel.propuesta"] .proposal-scroll > .body { overflow: visible; }
+@media (max-width: 400px) {
+  .bot[data-testid="conversacion.panel.propuesta"] > header { padding: 10px 12px; }
+  .bot[data-testid="conversacion.panel.propuesta"] h2 { flex-wrap: wrap; }
+  .bot[data-testid="conversacion.panel.propuesta"] #bot-title { flex-basis: 100%; }
+  .bot[data-testid="conversacion.panel.propuesta"] .foot { padding: 8px 12px; gap: 6px; }
+  .bot[data-testid="conversacion.panel.propuesta"] .foot textarea { min-height: 48px; }
+}
 @media (max-width: 640px) {
   body > header, main { padding-left: 16px; padding-right: 16px; }
   .steps li { grid-template-columns: 70px minmax(0, 1fr); gap: 4px 8px; }

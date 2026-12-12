@@ -13,6 +13,174 @@ from test_feature_board import BoardCase, HttpBoard, board_module, INDEX
 
 
 class ProposalBrowser(HttpBoard, BoardCase):
+    LONG = "Contenido de la propuesta con suficiente detalle para recorrer el historial. " * 35
+
+    def scroll_fixture(self, error=False):
+        proposal = {"id": "scroll-example", "title": "Propuesta extensa", "summary": "Resumen",
+                    "motivation": "Motivo", "scope": self.LONG, "impact": "Impacto",
+                    "areas": ["activity"], "depends_on": [], "visual": True}
+        calls = 0
+        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), **kwargs):
+            nonlocal calls
+            if "Inicia la conversación" in prompt:
+                calls = 0
+                return {"reply": self.LONG, "state": "decision", "options": "", "proposal": ""}, "s1"
+            calls += 1
+            if error:
+                raise board_module.WorkflowError("Fallo al continuar " + self.LONG)
+            if calls == 1:
+                return {"reply": self.LONG, "state": "decision", "options": "Primera opción\nSegunda opción", "proposal": ""}, "s1"
+            return {"reply": self.LONG, "state": "confirm", "options": "", "proposal": json.dumps(proposal)}, "s1"
+        return fake
+
+    def open_scroll_page(self, browser, width=960, large_text=False):
+        page = browser.new_page(viewport={"width": width, "height": 800})
+        page.set_default_timeout(5000)
+        page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(status=200, content_type="application/javascript", body="window.marked={parse:s=>s};window.DOMPurify={sanitize:s=>s};"))
+        page.goto(self.base + "/?t=t")
+        if large_text:
+            page.evaluate("document.documentElement.style.zoom = 2")
+        page.get_by_test_id("propuestas.lista.agregar").click()
+        page.get_by_test_id("conversacion.mensaje.idea").wait_for()
+        page.wait_for_timeout(400)
+        return page
+
+    def assert_scroll_and_controls(self, page, response=True):
+        body = page.locator("#bot-body")
+        panel = page.get_by_test_id("conversacion.panel.propuesta")
+        footer = page.locator("#bot .foot")
+        before = footer.bounding_box()
+        self.assertGreater(body.evaluate("e => e.scrollHeight - e.clientHeight"), 50)
+        body.evaluate("e => e.scrollTop = 0")
+        self.assertEqual(body.evaluate("e => e.scrollTop"), 0)
+        body.evaluate("e => e.scrollTop = e.scrollHeight")
+        self.assertLessEqual(body.evaluate("e => e.scrollHeight - e.clientHeight - e.scrollTop"), 1)
+        after = footer.bounding_box()
+        self.assertAlmostEqual(before["y"], after["y"], delta=1)
+        box = panel.bounding_box()
+        self.assertGreaterEqual(after["y"], box["y"])
+        self.assertLessEqual(after["y"] + after["height"], box["y"] + box["height"] + 1)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), page.viewport_size["width"])
+        if response:
+            for id in ("conversacion.respuesta.texto", "conversacion.respuesta.enviar", "conversacion.acciones.cancelar"):
+                control = page.get_by_test_id(id)
+                self.assertTrue(control.is_visible())
+                rect = control.bounding_box()
+                self.assertGreaterEqual(rect["y"], after["y"])
+                self.assertLessEqual(rect["y"] + rect["height"], after["y"] + after["height"] + 1)
+
+    def advance_decision(self, page):
+        page.get_by_test_id("conversacion.respuesta.texto").fill("idea")
+        page.get_by_test_id("conversacion.respuesta.enviar").click()
+        page.get_by_test_id("conversacion.decision.opcion").first.wait_for()
+
+    def test_EJE_004_scroll_start(self):
+        self.serve()
+        with patch.object(board_module, "execute", side_effect=self.scroll_fixture()), sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = self.open_scroll_page(browser)
+            self.assert_scroll_and_controls(page)
+            page.get_by_test_id("conversacion.respuesta.texto").fill("idea")
+            page.get_by_test_id("conversacion.respuesta.enviar").click()
+            page.get_by_test_id("conversacion.decision.opcion").first.wait_for()
+            browser.close()
+
+    def test_EJE_004_scroll_decision(self):
+        self.serve()
+        with patch.object(board_module, "execute", side_effect=self.scroll_fixture()), sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = self.open_scroll_page(browser)
+            self.advance_decision(page)
+            self.assert_scroll_and_controls(page)
+            page.get_by_test_id("conversacion.decision.opcion").first.click()
+            page.get_by_test_id("conversacion.confirmacion.alcance").wait_for()
+            browser.close()
+
+    def test_EJE_004_scroll_confirm(self):
+        self.serve()
+        with patch.object(board_module, "execute", side_effect=self.scroll_fixture()), sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            for action in ("cancelar", "confirmar"):
+                page = self.open_scroll_page(browser)
+                self.advance_decision(page)
+                page.get_by_test_id("conversacion.decision.opcion").first.click()
+                page.get_by_test_id("conversacion.confirmacion.alcance").wait_for()
+                self.assert_scroll_and_controls(page, response=False)
+                page.get_by_test_id("conversacion.confirmacion." + action).click()
+                page.get_by_test_id("conversacion.panel.propuesta").wait_for(state="hidden")
+                page.close()
+            self.assertIn("scroll-example", (self.root / INDEX).read_text())
+            browser.close()
+
+    def test_EJE_004_scroll_error(self):
+        self.serve()
+        with patch.object(board_module, "execute", side_effect=self.scroll_fixture(error=True)), sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = self.open_scroll_page(browser)
+            page.get_by_test_id("conversacion.respuesta.texto").fill("idea")
+            page.get_by_test_id("conversacion.respuesta.enviar").click()
+            error = page.get_by_test_id("conversacion.error.mensaje")
+            error.wait_for()
+            self.assertIn("Fallo al continuar", error.inner_text())
+            self.assert_scroll_and_controls(page, response=False)
+            page.get_by_test_id("conversacion.acciones.cancelar").click()
+            page.get_by_test_id("conversacion.panel.propuesta").wait_for(state="hidden")
+            browser.close()
+
+    def test_EJE_004_scroll_access(self):
+        self.serve()
+        with patch.object(board_module, "execute", side_effect=self.scroll_fixture()) as execute, sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            for width in (320, 390):
+                execute.side_effect = self.scroll_fixture()
+                page = self.open_scroll_page(browser, width, large_text=True)
+                self.assert_scroll_and_controls(page)
+                text = page.get_by_test_id("conversacion.respuesta.texto")
+                text.focus()
+                self.assertTrue(text.evaluate("e => e.matches(':focus-visible')"))
+                text.fill("idea")
+                page.wait_for_function("!document.querySelector('#bot-send').disabled")
+                page.get_by_test_id("conversacion.respuesta.enviar").focus()
+                page.keyboard.press("Enter")
+                option = page.get_by_test_id("conversacion.decision.opcion").first
+                option.wait_for()
+                self.assert_scroll_and_controls(page)
+                page.wait_for_function("!document.querySelector('[data-testid=\"conversacion.decision.opcion\"]').disabled")
+                for _ in range(20):
+                    page.keyboard.press("Shift+Tab")
+                    if option.evaluate("e => e === document.activeElement"):
+                        break
+                self.assertTrue(option.evaluate("e => e.matches(':focus-visible')"))
+                page.keyboard.press("Enter")
+                confirm = page.get_by_test_id("conversacion.confirmacion.cancelar")
+                confirm.wait_for()
+                self.assert_scroll_and_controls(page, response=False)
+                for _ in range(20):
+                    page.keyboard.press("Tab")
+                    if confirm.evaluate("e => e === document.activeElement"):
+                        break
+                self.assertTrue(confirm.evaluate("e => e.matches(':focus-visible')"))
+                page.keyboard.press("Enter")
+                page.get_by_test_id("conversacion.panel.propuesta").wait_for(state="hidden")
+                page.close()
+                execute.side_effect = self.scroll_fixture(error=True)
+                page = self.open_scroll_page(browser, width, large_text=True)
+                page.get_by_test_id("conversacion.respuesta.texto").fill("idea")
+                page.get_by_test_id("conversacion.respuesta.enviar").click()
+                page.get_by_test_id("conversacion.error.mensaje").wait_for()
+                self.assert_scroll_and_controls(page, response=False)
+                cancel = page.get_by_test_id("conversacion.acciones.cancelar")
+                page.wait_for_function("!document.querySelector('#bot-cancel').disabled")
+                for _ in range(20):
+                    page.keyboard.press("Tab")
+                    if cancel.evaluate("e => e === document.activeElement"):
+                        break
+                self.assertTrue(cancel.evaluate("e => e.matches(':focus-visible')"))
+                page.keyboard.press("Enter")
+                page.get_by_test_id("conversacion.panel.propuesta").wait_for(state="hidden")
+                page.close()
+            browser.close()
+
     def test_EJE_004_empty_list_has_proposal_entry(self):
         self.write_index([])
         self.git("add", INDEX)
