@@ -95,7 +95,7 @@ El tablero rechaza un manifiesto de otro contrato o incoherente y dice qué falt
 
 Instala el board en una VM dedicada de Proxmox con Git, Python 3.9 o posterior y los workflows que uses. Para instalar las CLI desde el panel, añade Node.js 22 o posterior con npm 10 u 11 al `PATH` del servicio. Configura Git con esa misma cuenta. Las etapas pueden ejecutar comandos con los permisos de la cuenta del servicio. Dale acceso a los repositorios de confianza que quieras gestionar y arranca el servicio con una cuenta sin privilegios de administración.
 
-El panel pide el usuario `board` y la contraseña de `WORKFLOW_BOARD_PASSWORD`. Guárdala fuera del repositorio y usa una contraseña aleatoria de al menos 16 caracteres. Elige un nombre que resuelva en tu LAN, como `board.home.arpa`, e instala en tus dispositivos la confianza necesaria para el certificado HTTPS de ese nombre.
+En la instalación, configura la contraseña de la única cuenta con `WORKFLOW_BOARD_PASSWORD`. Usa `WORKFLOW_BOARD_USER` para elegir el nombre, o conserva el valor predeterminado `board`. Guarda la configuración fuera del repositorio y usa una contraseña aleatoria de al menos 16 caracteres. Para cambiar el usuario o la contraseña, edita la configuración del servicio en la máquina y reinícialo. El cambio invalida las sesiones anteriores. Elige un nombre que resuelva en tu LAN, como `board.home.arpa`, e instala en tus dispositivos la confianza necesaria para el certificado HTTPS de ese nombre.
 
 Este ejemplo usa HTTPS directamente en la VM. Sustituye el nombre, las rutas y el puerto por los de tu instalación.
 
@@ -113,7 +113,9 @@ Para dejarlo en marcha tras reiniciar la VM, ejecuta el comando con systemd. Una
 
 Limita el puerto HTTPS del panel en el firewall de la VM a tu LAN. Para acceder desde fuera de casa, permite también el acceso desde tus dispositivos autorizados por VPN y deja el puerto del panel sin redirigir en el router.
 
-Tras cinco claves erróneas seguidas desde una misma dirección, el panel responde 429 a esa dirección durante quince minutos, aunque luego llegue la clave correcta. Una petición sin clave, como la primera del navegador, no cuenta. Si publicas el panel en internet a través de un proxy inverso en otra máquina, añade `--origin` con su dirección pública y `--trusted-proxy IP` con la IP desde la que llega el proxy: el panel toma entonces la dirección del cliente de la última entrada de `X-Forwarded-For`, la que añade el proxy. Sin esa opción, todos los clientes compartirían el bloqueo del proxy.
+Después de iniciar sesión en el formulario del portal, el mismo navegador mantiene el acceso durante 30 días, incluso al cerrar el navegador o reiniciar el servicio. Usa **Cerrar sesión** en la navegación para terminar la sesión de ese navegador. Configura la cuenta y sus credenciales en la máquina.
+
+Tras cinco intentos fallidos desde una misma dirección en un intervalo de quince minutos, el formulario pide esperar hasta que termine ese intervalo. Abrir la pantalla de acceso no consume intentos. Si publicas el panel en internet a través de un proxy inverso en otra máquina, añade `--origin` con su dirección pública y `--trusted-proxy IP` con la IP desde la que llega el proxy: el panel toma entonces la dirección del cliente de la última entrada de `X-Forwarded-For`, la que añade el proxy. Sin esa opción, todos los clientes compartirían el bloqueo del proxy.
 
 Para una instalación privada sin contraseña, añade `--allow-unauthenticated-from CIDR` al comando con TLS directo y sustituye `CIDR` por la subred autorizada. El panel verifica la dirección IP del cliente y exige que cada petición de escritura provenga del mismo origen HTTPS. En este modo puedes omitir `WORKFLOW_BOARD_PASSWORD`. Todos los dispositivos de la subred autorizada podrán gestionar los tableros y agentes.
 

@@ -1,17 +1,17 @@
 """Host private workflow boards behind a single HTTPS entry point."""
 
 import argparse
-import base64
-import binascii
 import hashlib
 import http.client
 import importlib
+import json
 from ipaddress import ip_address, ip_network
 import os
 import re
 import secrets
 import shutil
 import stat
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -22,6 +22,7 @@ from contextlib import closing
 from email import policy
 from email.parser import BytesParser
 from html import escape
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -35,6 +36,9 @@ MAX_BODY = 128 * 1024
 # Wrong passwords one address may send before it waits, and how long it waits: the portal may face the internet.
 FAILURES_ALLOWED = 5
 LOCKOUT = 15 * 60
+SESSION_LENGTH = 30 * 24 * 60 * 60
+SESSION_COOKIE = "__Host-workflow-board"
+PORTAL_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 PORTAL_STYLE = engine.PAGE.with_name("portal.css").read_text(encoding="utf-8")
 ICONS = {
     "grid": "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
@@ -221,7 +225,7 @@ class Catalog:
                 shutil.rmtree(path, ignore_errors=True)
 
 
-def dashboard(catalog):
+def dashboard(catalog, signed_in=False):
     installed = [executor for executor in EXECUTORS if catalog.agents.available(executor)]
     cards = []
     for name, config in catalog.projects():
@@ -279,10 +283,10 @@ def dashboard(catalog):
                     {button("Añadir proyecto", "plus", "primary")}
                 </form>
             </section>
-        </div>""", current="/", summary=summary)
+        </div>""", current="/", summary=summary, signed_in=signed_in)
 
 
-def agents_page(agents):
+def agents_page(agents, signed_in=False):
     task = agents.view()
     busy = task and task[2] == "running"
     cards = []
@@ -346,31 +350,108 @@ def agents_page(agents):
                 </div></div>
             </header>{controls}</section>""")
     availability = "" if agents.supported else '<p class="feedback">La gestión de agentes requiere Linux y una cuenta sin privilegios.</p>'
-    return page("Agentes", f'{availability}<div class="agent-grid">{"".join(cards)}</div>', current="/agents", refresh=refresh)
+    return page("Agentes", f'{availability}<div class="agent-grid">{"".join(cards)}</div>', current="/agents", refresh=refresh, signed_in=signed_in)
 
 
-def page(title, content, current=None, summary="", refresh=False):
+def page(title, content, current=None, summary="", refresh=False, signed_in=False, access=False):
     reload = '<meta http-equiv="refresh" content="2;url=/agents">' if refresh else ""
     links = "".join(
         f'<a class="nav-item" href="{href}"{" aria-current=page" if href == current else ""}>{icon(symbol)}{label}</a>'
         for href, label, symbol in (("/", "Tableros", "grid"), ("/agents", "Agentes", "agents"))
     )
+    if signed_in:
+        links += f'''<form action="/logout" method="post">
+            <button type="submit" class="nav-item nav-logout" data-testid="portal.navegacion.cerrar-sesion">
+                {icon("power")}Cerrar sesión</button></form>'''
+    navigation = "" if access else f'<nav class="navigation" aria-label="Navegación principal">{links}</nav>'
     subtitle = f'<p class="summary">{escape(summary)}</p>' if summary else ""
-    return f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
+    heading = "" if access else f'<div class="page-title"><h1>{escape(title)}</h1>{subtitle}</div>'
+    main_class = "shell access" if access else "shell"
+    brand = f'<span class="brand-mark">{icon("grid")}</span><span>Workflow <strong>Board</strong></span>'
+    brand = f'<div class="brand">{brand}</div>' if access else f'<a class="brand" href="/">{brand}</a>'
+    return f'''<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">{reload}<title>{escape(title)} · Workflow Board</title>
     <style>{PORTAL_STYLE}</style></head>
-    <body><header class="topbar"><div class="shell">
-        <a class="brand" href="/"><span class="brand-mark">{icon("grid")}</span><span>Workflow <strong>Board</strong></span></a>
-        <nav class="navigation" aria-label="Navegación principal">{links}</nav>
-    </div></header>
-    <main class="shell"><div class="page-title"><h1>{escape(title)}</h1>{subtitle}</div>{content}</main>
-    <footer class="version">Workflow Board {escape(engine.BOARD_VERSION)}</footer></body></html>"""
+    <body><header class="topbar"><div class="shell">{brand}{navigation}</div></header>
+    <main class="{main_class}">{heading}{content}</main>
+    <footer class="version">Workflow Board {escape(engine.BOARD_VERSION)}</footer></body></html>'''
 
 
-def message_page(title, message=""):
+def message_page(title, message="", signed_in=False):
     details = f"<pre>{escape(message)}</pre>" if message else ""
     return page(title, f'<section class="panel error-panel">{details}'
-                f'{action_link("/", "Volver a tableros", "back", "primary")}</section>')
+                f'{action_link("/", "Volver a tableros", "back", "primary")}</section>', signed_in=signed_in)
+
+
+def login_page(status):
+    feedback = {
+        401: '<p class="feedback failed" role="alert" data-testid="acceso.formulario.error">Usuario o contraseña incorrectos.</p>',
+        429: '<p class="feedback waiting" role="alert" data-testid="acceso.formulario.espera">Demasiados intentos. Espera antes de volver a intentarlo.</p>',
+    }
+    return page("Iniciar sesión", f'''<section class="panel access-panel">
+        <h1 data-testid="acceso.formulario.titulo">Iniciar sesión</h1>
+        {feedback.get(status, "")}
+        <form class="form-stack" action="/login" method="post">
+            <label for="username" data-testid="acceso.formulario.usuario">Usuario</label>
+            <input id="username" name="username" required autocomplete="username">
+            <label for="password" data-testid="acceso.formulario.contrasena">Contraseña</label>
+            <input id="password" name="password" type="password" required autocomplete="current-password">
+            <button type="submit" class="action primary" data-testid="acceso.formulario.entrar">Iniciar sesión</button>
+        </form></section>''', access=True)
+
+
+class SessionStore:
+    def __init__(self, root, credentials, clock):
+        directory = root / ".portal"
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if os.name == "posix":
+            directory.chmod(0o700)
+        self.path = directory / "sessions.sqlite3"
+        self.clock = clock
+        with closing(sqlite3.connect(self.path)) as db, db:
+            if os.name == "posix":
+                self.path.chmod(0o600)
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS credential (id INTEGER PRIMARY KEY, salt BLOB, verifier BLOB)")
+            db.execute("CREATE TABLE IF NOT EXISTS sessions (digest BLOB PRIMARY KEY, expires REAL NOT NULL)")
+            db.execute("CREATE INDEX IF NOT EXISTS sessions_expires ON sessions (expires)")
+            row = db.execute("SELECT salt, verifier FROM credential WHERE id = 1").fetchone()
+            if row is None or not secrets.compare_digest(self.derive(credentials, row[0]), row[1]):
+                salt = secrets.token_bytes(16)
+                db.execute("REPLACE INTO credential VALUES (1, ?, ?)", (salt, self.derive(credentials, salt)))
+                db.execute("DELETE FROM sessions")
+            db.execute("DELETE FROM sessions WHERE expires <= ?", (self.clock(),))
+
+    @staticmethod
+    def derive(credentials, salt):
+        return hashlib.scrypt(credentials, salt=salt, n=2**14, r=8, p=1, dklen=32)
+
+    @staticmethod
+    def digest(token):
+        return hashlib.sha256(token.encode()).digest()
+
+    def issue(self):
+        token = secrets.token_urlsafe(32)
+        now = self.clock()
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DELETE FROM sessions WHERE expires <= ?", (now,))
+            db.execute("INSERT INTO sessions VALUES (?, ?)", (self.digest(token), now + SESSION_LENGTH))
+        return token
+
+    def valid(self, token):
+        if not token:
+            return False
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT expires FROM sessions WHERE digest = ?", (self.digest(token),)).fetchone()
+        return row is not None and row[0] > self.clock()
+
+    def revoke(self, token):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DELETE FROM sessions WHERE digest = ?", (self.digest(token),))
+
+
+def session_cookie(token="", max_age=SESSION_LENGTH):
+    return f"{SESSION_COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={max_age}"
 
 
 class Throttle:
@@ -380,33 +461,32 @@ class Throttle:
         self.allowed, self.lockout, self.clock = allowed, lockout, clock
         self.failures, self.lock = {}, threading.Lock()
 
-    def wait(self, address):
-        """Seconds the address still has to wait, or 0."""
-        with self.lock:
-            count, since = self.failures.get(address, (0, 0))
-            left = since + self.lockout - self.clock()
-            if left <= 0:
-                self.failures.pop(address, None)
-                return 0
-            return int(left) + 1 if count >= self.allowed else 0
-
-    def fail(self, address):
+    def attempt(self, address, valid):
         with self.lock:
             now = self.clock()
             if len(self.failures) > 10_000:
                 self.failures = {key: value for key, value in self.failures.items() if value[1] + self.lockout > now}
             count, since = self.failures.get(address, (0, now))
-            self.failures[address] = (count + 1, since) if since + self.lockout > now else (1, now)
+            left = since + self.lockout - now
+            if left > 0 and count >= self.allowed:
+                return int(left) + 1
+            if valid:
+                self.failures.pop(address, None)
+            else:
+                self.failures[address] = (count + 1, since) if left > 0 else (1, now)
+            return 0
 
-    def succeed(self, address):
-        with self.lock:
-            self.failures.pop(address, None)
+
+def credential_bytes(username, password):
+    return json.dumps([username, password]).encode()
 
 
-def handler(catalog, origins, password, lan=None, proxies=(), throttle=None):
+def handler(catalog, origins, password, lan=None, proxies=(), throttle=None, *, username="board", clock=time.time):
     throttle = throttle or Throttle()
     proxies = {ip_address(item) for item in proxies}
-    expected = hashlib.sha256(f"board:{password}".encode()).digest()
+    credentials = credential_bytes(username, password)
+    sessions = SessionStore(catalog.root, credentials, clock) if lan is None else None
+    expected = hashlib.sha256(credentials).digest()
     origins_by_host = {urlsplit(origin).netloc.lower(): origin for origin in origins}
 
     class Handler(BaseHTTPRequestHandler):
@@ -441,25 +521,31 @@ def handler(catalog, origins, password, lan=None, proxies=(), throttle=None):
                     pass
             return address
 
-        def authenticated(self):
-            address = self.client()
-            if wait := throttle.wait(address):
-                self.reply(429, message_page("Demasiados intentos", "Espera unos minutos antes de volver a probar la clave."),
-                           Retry_After=str(wait))
-                return False
-            header = self.headers.get("Authorization", "")
-            scheme, _, value = header.partition(" ")
+        def session_token(self):
             try:
-                supplied = hashlib.sha256(base64.b64decode(value, validate=True)).digest()
-            except (ValueError, binascii.Error):
-                supplied = b""
-            if scheme.lower() == "basic" and secrets.compare_digest(expected, supplied):
-                throttle.succeed(address)
-                return True
-            if header:
-                throttle.fail(address)
-            self.reply(401, WWW_Authenticate='Basic realm="Workflow Board", charset="UTF-8"')
-            return False
+                cookie = SimpleCookie(self.headers.get("Cookie", ""))
+            except CookieError:
+                return ""
+            if SESSION_COOKIE in cookie:
+                token = cookie[SESSION_COOKIE].value
+                if re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+                    return token
+            return ""
+
+        def show_login(self, status=200, **headers):
+            self.reply(status, login_page(status), Content_Security_Policy=PORTAL_CSP, **headers)
+
+        def login(self):
+            if self.headers.get_content_type() != "application/x-www-form-urlencoded":
+                return self.reply(415)
+            fields = parse_qs(self.body().decode("utf-8"), max_num_fields=2)
+            supplied = credential_bytes(fields.get("username", [""])[0], fields.get("password", [""])[0])
+            valid = secrets.compare_digest(expected, hashlib.sha256(supplied).digest())
+            if wait := throttle.attempt(self.client(), valid):
+                return self.show_login(429, Retry_After=str(wait))
+            if not valid:
+                return self.show_login(401)
+            return self.reply(303, Location="/", Set_Cookie=session_cookie(sessions.issue()))
 
         def do_GET(self):
             self.dispatch()
@@ -471,31 +557,51 @@ def handler(catalog, origins, password, lan=None, proxies=(), throttle=None):
             origin = origins_by_host.get(self.headers.get("Host", "").lower())
             if origin is None:
                 return self.reply(421)
-            if lan is not None:
-                if ip_address(self.client_address[0]) not in lan:
-                    return self.reply(403)
-            elif not self.authenticated():
-                return
             if self.command == "POST" and self.headers.get("Origin") != origin:
                 return self.reply(403)
+            if lan is not None and ip_address(self.client_address[0]) not in lan:
+                return self.reply(403)
             path = urlsplit(self.path).path
+            signed_in = False
             try:
                 match = re.fullmatch(rf"/boards/({PROJECT})(/.*)", path)
+                if sessions is not None:
+                    token = self.session_token()
+                    signed_in = sessions.valid(token)
+                    if path == "/login":
+                        if signed_in:
+                            return self.reply(303, Location="/")
+                        if self.command == "POST":
+                            return self.login()
+                        return self.show_login()
+                    if not signed_in:
+                        if self.command == "GET" and path == "/":
+                            return self.show_login()
+                        if self.command == "GET" and (path == "/agents" or match and match[2] == "/"):
+                            return self.reply(303, Location="/login")
+                        return self.reply(401)
+                    if self.command == "POST" and path == "/logout":
+                        sessions.revoke(token)
+                        return self.reply(303, Location="/login", Set_Cookie=session_cookie(max_age=0))
                 if match:
                     return self.proxy(match[1], match[2])
                 if self.command == "GET" and path == "/":
-                    return self.reply(200, dashboard(catalog))
+                    return self.reply(200, dashboard(catalog, signed_in=signed_in))
                 if path == "/agents" and self.command == "GET":
-                    return self.reply(200, agents_page(catalog.agents), Content_Security_Policy=(
-                        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
-                        "base-uri 'none'; frame-ancestors 'none'"))
+                    return self.reply(200, agents_page(catalog.agents, signed_in=signed_in),
+                                      Content_Security_Policy=PORTAL_CSP)
                 if self.command == "POST" and path.startswith("/agents/"):
                     return self.agent_action(path)
                 if self.command == "POST":
                     return self.project_action(path)
                 return self.reply(404)
+            except sqlite3.Error:
+                return self.reply(503)
             except (ValueError, engine.WorkflowError, subprocess.SubprocessError, OSError) as error:
-                return self.reply(409, message_page("No se pudo completar la operación", str(error)))
+                if path == "/login":
+                    return self.reply(400)
+                return self.reply(409, message_page("No se pudo completar la operación", str(error),
+                                                    signed_in=signed_in))
 
         def body(self):
             length = int(self.headers.get("Content-Length", "0"))
@@ -611,11 +717,14 @@ def main():
         origins.append(f"https://{origin.netloc.lower()}")
     if bool(args.cert) != bool(args.key) or (not args.cert and args.bind != "127.0.0.1"):
         parser.error("Provide --cert and --key together. Without TLS, only loopback is supported behind an HTTPS proxy.")
+    username = os.environ.pop("WORKFLOW_BOARD_USER", "board")
     password = os.environ.pop("WORKFLOW_BOARD_PASSWORD", "")
     if args.allow_unauthenticated_from is not None and not args.cert:
         parser.error("--allow-unauthenticated-from requires direct HTTPS with --cert and --key")
     if args.allow_unauthenticated_from is None and len(password) < 16:
         parser.error("Set WORKFLOW_BOARD_PASSWORD to a strong password of at least 16 characters")
+    if args.allow_unauthenticated_from is None and (not username.strip() or "\n" in username or "\r" in username):
+        parser.error("Set WORKFLOW_BOARD_USER to a non-empty user name on a single line")
     workflows = {}
     for folder in args.workflow:
         if folder.name in workflows:
@@ -625,7 +734,7 @@ def main():
     catalog = Catalog(args.data, workflows)
     with ThreadingHTTPServer((args.bind, args.port),
                              handler(catalog, origins, password, args.allow_unauthenticated_from,
-                                     args.trusted_proxy)) as server:
+                                     args.trusted_proxy, username=username)) as server:
         if args.cert:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -643,5 +752,5 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         sys.exit(130)
-    except (engine.WorkflowError, OSError, ValueError) as error:
+    except (engine.WorkflowError, OSError, ValueError, sqlite3.Error) as error:
         sys.exit(str(error))

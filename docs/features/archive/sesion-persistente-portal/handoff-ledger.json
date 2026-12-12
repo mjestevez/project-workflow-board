@@ -1,0 +1,229 @@
+{
+  "schema": 1,
+  "findings": {
+    "functional:portal-http-state-clock": {
+      "id": "portal-http-state-clock",
+      "category": "functional",
+      "state": "closed",
+      "evidence": "El gate fresco falla en test_OPE_002_OPE_003_register_clone_open_stream_and_reopen al comparar dos snapshots de GET y SSE. La marca temporal difiere entre 124120 y 124121. Comparar contenido estable sin eliminar las comprobaciones del acceso y del evento.",
+      "opened": {
+        "handoff": "h-2",
+        "candidate": "e3d72a612dd8e9c5bc367521f83c42510ae74e4c"
+      },
+      "closed": {
+        "handoff": "h-4",
+        "candidate": "32103fa8d72d0d892a67577919db73a4fc9591d3"
+      },
+      "closure": "La prueba focal pasa con su invocación HTTP documentada. Asegura HTTP 200 y prefijo data: en el evento SSE, valida el formato de bot.id por respuesta y compara íntegramente el resto. El gate fresco del validador volvió a pasar superficie-protegida."
+    },
+    "visual:portal-salida-texto-ampliado": {
+      "id": "portal-salida-texto-ampliado",
+      "category": "visual",
+      "state": "closed",
+      "evidence": "check-visual: 04-portal-instancias-con-sesion-large-text.json y 05-portal-agentes-con-sesion-large-text.json muestran portal.navegacion.cerrar-sesion fuera del viewport a texto al 200 %. Hacer que la navegación salte de fila según espacio disponible.",
+      "opened": {
+        "handoff": "h-5",
+        "candidate": "32103fa8d72d0d892a67577919db73a4fc9591d3"
+      },
+      "closed": {
+        "handoff": "h-7",
+        "candidate": "6777582e7ddfb8b3b02a68c85c16c3aeeebaf76c"
+      },
+      "closure": "Los dos volcados autenticados large-text sitúan el extremo derecho de Cerrar sesión en x 788,75 de 960 px. check-visual devuelve cero hallazgos."
+    },
+    "visual:acceso-borde-campos": {
+      "id": "acceso-borde-campos",
+      "category": "visual",
+      "state": "closed",
+      "evidence": "Las capturas de acceso muestran bordes de ambos campos difíciles de distinguir: #282841 frente a #121623 o #10131E da 1,26–1,30:1 y frente al interior #090912 da 1,39:1. Reforzar los bordes de los campos Usuario y Contraseña hasta 3:1, preservando el foco visible.",
+      "opened": {
+        "handoff": "h-5",
+        "candidate": "32103fa8d72d0d892a67577919db73a4fc9591d3"
+      },
+      "closed": {
+        "handoff": "h-7",
+        "candidate": "6777582e7ddfb8b3b02a68c85c16c3aeeebaf76c"
+      },
+      "closure": "Los píxeles de los dos bordes #686882 de la captura de acceso inicial dan entre 3,28:1 y 3,67:1 frente al interior y la tarjeta. El foco mantiene su aspecto diferenciado."
+    }
+  },
+  "handoffs": [
+    {
+      "id": "h-1",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "e3d72a612dd8e9c5bc367521f83c42510ae74e4c",
+      "at": 1797075324.6142244,
+      "summary": "OPE-003 implementado. Seis escenarios de gate pasan. Los 15 fallos preexistentes coinciden con el baseline. Captura focal en tres tamaños sin recortes.",
+      "legacy_markdown": false,
+      "evidence_record": "b1ad01765033a5d200419ffeb446bc27c3704b71c22b3f0fa0fe4deed4b83a6a",
+      "seal": "d738cd6da9294fd1edea430a67d9320ca4688bc704874b2eb267b934905b63a3"
+    },
+    {
+      "id": "h-2",
+      "role": "validator",
+      "outcome": "revise",
+      "candidate": "e3d72a612dd8e9c5bc367521f83c42510ae74e4c",
+      "at": 1797076014.021393,
+      "summary": "",
+      "legacy_markdown": false,
+      "findings": [
+        {
+          "evidence": "El gate fresco falla en test_OPE_002_OPE_003_register_clone_open_stream_and_reopen al comparar dos snapshots de GET y SSE. La marca temporal difiere entre 124120 y 124121. Comparar contenido estable sin eliminar las comprobaciones del acceso y del evento.",
+          "id": "portal-http-state-clock"
+        }
+      ],
+      "escalated": false,
+      "seal": "4ab9d3713a611cc07c46f0600adc521f2cc0424f980d9616066badfcd912829c"
+    },
+    {
+      "id": "h-3",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "32103fa8d72d0d892a67577919db73a4fc9591d3",
+      "at": 1797076399.4913123,
+      "summary": "Corregido portal-http-state-clock en la prueba HTTP. Pasaron el caso focal y los seis escenarios de verify-handoff con el baseline b44bd79.",
+      "legacy_markdown": false,
+      "evidence_record": "2714d51b278ccc514a0c3f4b9b4747c57ddb4abbc6c0b5f88458c71e010ff63d",
+      "seal": "3d7fd47fee77dff9779999d11e77cf084cd6e5e37986a4699b888e163917fb13"
+    },
+    {
+      "id": "h-4",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "32103fa8d72d0d892a67577919db73a4fc9591d3",
+      "at": 1797076767.939481,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [
+        {
+          "evidence": "La prueba focal pasa con su invocación HTTP documentada. Asegura HTTP 200 y prefijo data: en el evento SSE, valida el formato de bot.id por respuesta y compara íntegramente el resto. El gate fresco del validador volvió a pasar superficie-protegida.",
+          "id": "portal-http-state-clock"
+        }
+      ],
+      "criteria": [
+        {
+          "result": "pass — El portal muestra el formulario, acepta la cuenta configurada, rechaza credenciales incorrectas y limita los intentos.",
+          "id": "autenticacion-portal"
+        },
+        {
+          "result": "pass — La sesión sobrevive al reinicio del servicio y expira a los 30 días con el reloj controlado.",
+          "id": "persistencia-y-caducidad"
+        },
+        {
+          "result": "pass — El cierre de sesión y el cambio de credenciales privan de acceso a la sesión anterior.",
+          "id": "revocacion"
+        },
+        {
+          "result": "pass — Los datos y operaciones del tablero requieren sesión. La prueba focal confirma que las respuestas GET y SSE coinciden en su contenido estable.",
+          "id": "superficie-protegida"
+        },
+        {
+          "result": "pass — Las pruebas comprueban los atributos de la cookie y el rechazo de envíos de otro origen.",
+          "id": "limites-de-la-sesion"
+        },
+        {
+          "result": "pass — El acceso privado por subred conserva el filtrado de origen y fuente.",
+          "id": "regresion-subred"
+        }
+      ],
+      "evidence_record": "b22c48c6b7de2ed7caee201a074084a0593d19207b8deed7d851276611098c87",
+      "seal": "41e0aee4ef1a76d0d30d74aa884bf4914fcc5041291e283703840fae44fe9297"
+    },
+    {
+      "id": "h-5",
+      "role": "visual",
+      "outcome": "polish",
+      "candidate": "32103fa8d72d0d892a67577919db73a4fc9591d3",
+      "at": 1797076910.8909461,
+      "summary": "",
+      "legacy_markdown": false,
+      "findings": [
+        {
+          "evidence": "check-visual: 04-portal-instancias-con-sesion-large-text.json y 05-portal-agentes-con-sesion-large-text.json muestran portal.navegacion.cerrar-sesion fuera del viewport a texto al 200 %. Hacer que la navegación salte de fila según espacio disponible.",
+          "id": "portal-salida-texto-ampliado"
+        },
+        {
+          "evidence": "Las capturas de acceso muestran bordes de ambos campos difíciles de distinguir: #282841 frente a #121623 o #10131E da 1,26–1,30:1 y frente al interior #090912 da 1,39:1. Reforzar los bordes de los campos Usuario y Contraseña hasta 3:1, preservando el foco visible.",
+          "id": "acceso-borde-campos"
+        }
+      ],
+      "escalated": false,
+      "seal": "42f2bf94f9c43a5826399bb19fe96f3fab8bd9d04e2506e011142beda5d3cc39"
+    },
+    {
+      "id": "h-6",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "6777582e7ddfb8b3b02a68c85c16c3aeeebaf76c",
+      "at": 1797077290.6224132,
+      "summary": "Reparados portal-salida-texto-ampliado y acceso-borde-campos solo con CSS. Las capturas focales y los seis escenarios del gate pasaron. Se atribuyeron 14 fallos preexistentes al baseline.",
+      "legacy_markdown": false,
+      "evidence_record": "7ca717fdcf0e35e3bb6addd3db711ed5f51b623a71df836123071238af16799f",
+      "seal": "9e886e2e7b1ca6867427a887666df03d4b6e4507ce3d9db56f1f9eb49fec6ea8"
+    },
+    {
+      "id": "h-7",
+      "role": "visual",
+      "outcome": "accept",
+      "candidate": "6777582e7ddfb8b3b02a68c85c16c3aeeebaf76c",
+      "at": 1797077450.1731431,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [
+        {
+          "id": "portal-salida-texto-ampliado",
+          "evidence": "Los dos volcados autenticados large-text sitúan el extremo derecho de Cerrar sesión en x 788,75 de 960 px. check-visual devuelve cero hallazgos."
+        },
+        {
+          "id": "acceso-borde-campos",
+          "evidence": "Los píxeles de los dos bordes #686882 de la captura de acceso inicial dan entre 3,28:1 y 3,67:1 frente al interior y la tarjeta. El foco mantiene su aspecto diferenciado."
+        }
+      ],
+      "evidence_record": "1ecf687a376a4719e0879211b73040dcbea32f10c0850377f2f12d4932d46524",
+      "seal": "c423dee9487d4d4f1a019127983e0eb89bb32f158eef152267b3d81fc922e6b3"
+    },
+    {
+      "id": "h-8",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "6777582e7ddfb8b3b02a68c85c16c3aeeebaf76c",
+      "at": 1797077804.4494183,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "criteria": [
+        {
+          "result": "pass — El portal muestra el formulario, acepta la cuenta configurada, rechaza credenciales incorrectas y limita los intentos.",
+          "id": "autenticacion-portal"
+        },
+        {
+          "result": "pass — La sesión sobrevive al reinicio del servicio y expira a los 30 días con el reloj controlado.",
+          "id": "persistencia-y-caducidad"
+        },
+        {
+          "result": "pass — El cierre de sesión y el cambio de credenciales privan de acceso a la sesión anterior.",
+          "id": "revocacion"
+        },
+        {
+          "result": "pass — Los datos y operaciones del tablero requieren sesión. La prueba focal confirma que las respuestas GET y SSE coinciden en su contenido estable.",
+          "id": "superficie-protegida"
+        },
+        {
+          "result": "pass — Las pruebas comprueban los atributos de la cookie y el rechazo de envíos de otro origen.",
+          "id": "limites-de-la-sesion"
+        },
+        {
+          "result": "pass — El acceso privado por subred conserva el filtrado de origen y fuente.",
+          "id": "regresion-subred"
+        }
+      ],
+      "evidence_record": "c1f4f27fcc3c32d43b08f9b3aeb129597f4fcee31472342fe909057dcc0218e5",
+      "seal": "7bcecd9646adbcf45cdc6488f3c41556a8998b48c6d6ac54509b98f5db825a55"
+    }
+  ],
+  "repair_counts": {
+    "functional": 1,
+    "visual": 1
+  }
+}

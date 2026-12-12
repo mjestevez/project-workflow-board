@@ -1,4 +1,3 @@
-import base64
 import http.client
 import importlib
 import json
@@ -9,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from ipaddress import ip_network
 from pathlib import Path
 from unittest.mock import PropertyMock, patch
@@ -21,15 +21,20 @@ sys.path.insert(0, str(ROOT / "plugins/feature-board/skills/feature-board/script
 remote = importlib.import_module("board-server")
 ORIGIN = "https://board.test"
 PASSWORD = "a temporary test password"
-AUTH = "Basic " + base64.b64encode(f"board:{PASSWORD}".encode()).decode()
+DEFAULT_SESSION = object()
 
 
 class RemoteBoardTest(unittest.TestCase):
-    def request(self, path, *, form=None, authorization=AUTH, origin=ORIGIN, host="board.test", events=False,
-                forwarded=None, upload=None):
+    def request(self, path, *, form=None, cookie=DEFAULT_SESSION, origin=ORIGIN, host="board.test", events=False,
+                forwarded=None, upload=None, include_headers=False):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
         try:
-            headers = {"Host": host, "Authorization": authorization}
+            headers = {"Host": host}
+            cookie = self.cookie if cookie is DEFAULT_SESSION else cookie
+            if cookie:
+                headers["Cookie"] = cookie
+            if form is not None:
+                headers["Content-Type"] = "application/x-www-form-urlencoded"
             if forwarded:
                 headers["X-Forwarded-For"] = forwarded
             if origin:
@@ -41,9 +46,35 @@ class RemoteBoardTest(unittest.TestCase):
                         b'Content-Type: application/json\r\n\r\n' + upload + b'\r\n--board-upload--\r\n')
             connection.request("GET" if body is None else "POST", path, body, headers)
             response = connection.getresponse()
-            return response.status, response.readline() if events else response.read()
+            result = response.status, response.readline() if events else response.read()
+            if include_headers:
+                return (*result, dict(response.getheaders()))
+            return result
         finally:
             connection.close()
+
+    cookie = ""
+
+    def login(self, username="board", password=PASSWORD, **kwargs):
+        return self.request("/login", form={"username": username, "password": password}, cookie="",
+                            include_headers=True, **kwargs)
+
+    def sign_in(self, username="board", password=PASSWORD):
+        status, _, headers = self.login(username, password)
+        self.assertEqual(status, 303)
+        self.cookie = headers["Set-Cookie"].split(";", 1)[0]
+
+    @contextmanager
+    def serving(self, catalog, **kwargs):
+        with remote.ThreadingHTTPServer(("127.0.0.1", 0), remote.handler(
+                catalog, [ORIGIN], kwargs.pop("password", PASSWORD), **kwargs)) as self.server:
+            worker = threading.Thread(target=self.server.serve_forever)
+            worker.start()
+            try:
+                yield
+            finally:
+                self.server.shutdown()
+                worker.join()
 
     def start(self, name, branch="main"):
         status, body = self.request(f"/projects/{name}/start", form={
@@ -82,7 +113,8 @@ class RemoteBoardTest(unittest.TestCase):
                     worker = threading.Thread(target=self.server.serve_forever)
                     worker.start()
                     try:
-                        self.assertEqual(self.request("/", authorization="")[0], 401)
+                        self.assertEqual(self.request("/", cookie="")[0], 200)
+                        self.sign_in()
                         self.assertEqual(self.request("/projects", form={}, origin="https://another.test")[0], 403)
                         for name, repo_url in (("Uno", "git@git.test:uno"), ("Dos", "git.test/dos")):
                             status, body = self.request("/projects", form={
@@ -106,7 +138,7 @@ class RemoteBoardTest(unittest.TestCase):
                         self.assertIn(b"<h2>Dos</h2>", dashboard)
                         self.assertIn(b"/boards/uno/", dashboard)
                         self.assertIn(b"/boards/dos/", dashboard)
-                        self.assertEqual(self.request("/boards/uno/api/state", authorization="")[0], 401)
+                        self.assertEqual(self.request("/boards/uno/api/state", cookie="")[0], 401)
                         status, page = self.request("/boards/uno/")
                         self.assertEqual(status, 200)
                         info = self.catalog.active("uno")
@@ -117,8 +149,15 @@ class RemoteBoardTest(unittest.TestCase):
                         self.assertEqual(self.request("/boards/uno/api/close", form={}, origin="null")[0], 403)
                         status, event = self.request("/boards/uno/api/events", events=True)
                         self.assertEqual(status, 200)
-                        self.assertEqual(json.loads(event.removeprefix(b"data: ")), json.loads(
-                            self.request("/boards/uno/api/state")[1]))
+                        self.assertTrue(event.startswith(b"data: "))
+                        event_state = json.loads(event.removeprefix(b"data: "))
+                        status, payload = self.request("/boards/uno/api/state")
+                        self.assertEqual(status, 200)
+                        api_state = json.loads(payload)
+                        # The unsaved board conversation gets a clock-based ID on every snapshot.
+                        for snapshot in (event_state, api_state):
+                            self.assertRegex(snapshot["bot"].pop("id"), r"^\d{8}-\d{6}$")
+                        self.assertEqual(event_state, api_state)
                         self.assertEqual(self.request("/projects/uno/start", form={})[0], 409)
                         self.close("uno")
                         self.start("uno")
@@ -139,7 +178,7 @@ class RemoteBoardTest(unittest.TestCase):
                         self.assertFalse(scratch.exists())
                         self.assertNotIn(b"<h2>Dos</h2>", self.request("/")[1])
                         self.assertEqual([name for name, _ in self.catalog.projects()], ["uno"])
-                        self.assertFalse([path for path in self.catalog.root.iterdir() if path.name.startswith(".")])
+                        self.assertFalse([path for path in self.catalog.root.iterdir() if path.name.startswith(".") and path.name != ".portal"])
                     finally:
                         try:
                             for name in ("uno", "dos"):
@@ -157,7 +196,8 @@ class RemoteBoardTest(unittest.TestCase):
                     worker = threading.Thread(target=self.server.serve_forever)
                     worker.start()
                     try:
-                        self.assertEqual(self.request("/agents", authorization="")[0], 401)
+                        self.assertEqual(self.request("/agents", cookie="")[0], 303)
+                        self.sign_in()
                         self.assertEqual(self.request("/agents/codex/install", form={}, origin="null")[0], 403)
                         self.assertEqual(self.request("/agents/other/install", form={})[0], 404)
                         start.assert_not_called()
@@ -189,8 +229,9 @@ class RemoteBoardTest(unittest.TestCase):
                     worker = threading.Thread(target=self.server.serve_forever)
                     worker.start()
                     try:
+                        self.sign_in()
                         self.assertIn(b'type="file"', self.request("/agents")[1])
-                        self.assertEqual(self.request(route, upload=payload, authorization="")[0], 401)
+                        self.assertEqual(self.request(route, upload=payload, cookie="")[0], 401)
                         self.assertEqual(self.request(route, upload=payload, origin="null")[0], 403)
                         self.assertFalse(agents.opencode_config.exists())
                         self.assertEqual(self.request(route, upload=payload)[0], 303)
@@ -223,15 +264,18 @@ class RemoteBoardTest(unittest.TestCase):
                     worker = threading.Thread(target=self.server.serve_forever)
                     worker.start()
                     try:
-                        self.assertEqual(self.request("/", authorization="")[0], allowed)
-                        self.assertEqual(self.request("/", authorization="", host="board.local")[0], allowed)
-                        self.assertEqual(self.request("/", authorization="", host="other.local")[0], 421)
+                        self.assertEqual(self.request("/", cookie="")[0], allowed)
+                        self.assertEqual(self.request("/", cookie="", host="board.local")[0], allowed)
+                        self.assertEqual(self.request("/", cookie="", host="other.local")[0], 421)
                         if allowed == 200:
+                            self.assertNotIn(b"portal.navegacion.cerrar-sesion", self.request("/", cookie="")[1])
+                            self.assertEqual(self.request("/login", cookie="")[0], 404)
+                            self.assertFalse((catalog.root / ".portal").exists())
                             with patch.object(catalog.agents, "start") as start:
-                                self.assertEqual(self.request("/agents/codex/install", form={}, authorization="",
+                                self.assertEqual(self.request("/agents/codex/install", form={}, cookie="",
                                                               host="board.local", origin=ORIGIN)[0], 403)
                                 start.assert_not_called()
-                                self.assertEqual(self.request("/agents/codex/install", form={}, authorization="",
+                                self.assertEqual(self.request("/agents/codex/install", form={}, cookie="",
                                                               host="board.local", origin=origins[1])[0], 303)
                                 start.assert_called_once()
                     finally:
@@ -242,41 +286,102 @@ class RemoteBoardTest(unittest.TestCase):
     def test_OPE_003_wrong_passwords_lock_the_client_out_for_a_while(self):
         now = [1000.0]
         throttle = remote.Throttle(allowed=3, lockout=60, clock=lambda: now[0])
-        wrong = "Basic " + base64.b64encode(b"board:not the password").decode()
         with tempfile.TemporaryDirectory() as directory:
             catalog = remote.Catalog(Path(directory), {})
             for proxies, forwarded in (((), None), (("127.0.0.1",), "198.51.100.7")):
-                throttle.failures.clear()
-                server_handler = remote.handler(catalog, [ORIGIN], PASSWORD, proxies=proxies, throttle=throttle)
-                with remote.ThreadingHTTPServer(("127.0.0.1", 0), server_handler) as self.server:
-                    worker = threading.Thread(target=self.server.serve_forever)
-                    worker.start()
-                    try:
-                        ask = lambda auth=AUTH, client=forwarded: self.request("/", authorization=auth, forwarded=client)
-                        # A browser's first request carries no password: it never counts as a failure.
-                        for _ in range(5):
-                            self.assertEqual(ask("")[0], 401)
-                        self.assertEqual(ask()[0], 200)
-                        for _ in range(3):
-                            self.assertEqual(ask(wrong)[0], 401)
-                        # Locked out: even the right password waits.
-                        self.assertEqual(ask()[0], 429)
-                        if forwarded:
-                            # Another client behind the same proxy is not locked out, and a client cannot pick
-                            # its address: the proxy's own entry, the last one, is the one that counts.
-                            self.assertEqual(ask(client="203.0.113.9")[0], 200)
-                            self.assertEqual(ask(client="203.0.113.9, " + forwarded)[0], 429)
-                        now[0] += 61
-                        self.assertEqual(ask()[0], 200)
-                        # A success clears the count.
-                        for _ in range(2):
-                            ask(wrong)
-                        self.assertEqual(ask()[0], 200)
-                        self.assertEqual(ask(wrong)[0], 401)
-                        self.assertEqual(ask()[0], 200)
-                    finally:
-                        self.server.shutdown()
-                        worker.join()
+                with self.serving(catalog, proxies=proxies, throttle=throttle):
+                    for _ in range(5):
+                        self.assertEqual(self.request("/", cookie="", forwarded=forwarded)[0], 200)
+                    self.assertEqual(self.login(forwarded=forwarded)[0], 303)
+                    for _ in range(3):
+                        self.assertEqual(self.login(password="incorrect", forwarded=forwarded)[0], 401)
+                    status, body, headers = self.login(forwarded=forwarded)
+                    self.assertEqual(status, 429)
+                    self.assertGreater(int(headers["Retry-After"]), 0)
+                    self.assertIn(b'acceso.formulario.espera', body)
+                    self.assertNotIn("Set-Cookie", headers)
+                    if forwarded:
+                        self.assertEqual(self.login(forwarded="203.0.113.9")[0], 303)
+                    now[0] += 60
+                    self.assertEqual(self.login(forwarded=forwarded)[0], 303)
+                    for attempts in (2, 1):
+                        for _ in range(attempts):
+                            self.assertEqual(self.login(password="incorrect", forwarded=forwarded)[0], 401)
+                        self.assertEqual(self.login(forwarded=forwarded)[0], 303)
+
+    def test_OPE_003_form_and_cookie_protect_portal_and_board_requests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = remote.Catalog(Path(directory), {})
+            with self.serving(catalog, username="operator"):
+                status, body, headers = self.request("/", include_headers=True)
+                self.assertEqual(status, 200)
+                self.assertIn(b'acceso.formulario.titulo', body)
+                self.assertNotIn("WWW-Authenticate", headers)
+                for username, password in (("operator", "wrong-portal-credential"), ("board", PASSWORD)):
+                    status, body, headers = self.login(username, password)
+                    self.assertEqual(status, 401)
+                    self.assertIn("Usuario o contraseña incorrectos.".encode(), body)
+                    self.assertNotIn("Set-Cookie", headers)
+                    self.assertNotIn(password.encode(), body)
+                with patch.object(catalog, "active") as active, patch.object(catalog, "add") as add:
+                    self.assertEqual(self.request("/boards/example/")[0], 303)
+                    self.assertEqual(self.request("/boards/example/api/state")[0], 401)
+                    self.assertEqual(self.request("/projects", form={})[0], 401)
+                    active.assert_not_called()
+                    add.assert_not_called()
+                self.assertEqual(self.login("operator", origin="https://another.test")[0], 403)
+                status, _, headers = self.login("operator")
+                self.assertEqual(status, 303)
+                self.assertEqual(headers["Location"], "/")
+                cookie, *attributes = headers["Set-Cookie"].split("; ")
+                self.assertRegex(cookie, r"^__Host-workflow-board=[A-Za-z0-9_-]{43}$")
+                self.assertEqual(set(attributes), {"Path=/", "Secure", "HttpOnly", "SameSite=Lax", "Max-Age=2592000"})
+                for route in ("/", "/agents"):
+                    status, body = self.request(route, cookie=cookie)
+                    self.assertEqual(status, 200)
+                    self.assertIn(b"portal.navegacion.cerrar-sesion", body)
+
+    def test_OPE_003_session_survives_restart_and_expires_at_30_days(self):
+        now = [1000.0]
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = remote.Catalog(Path(directory), {})
+            with self.serving(catalog, clock=lambda: now[0]):
+                self.sign_in()
+                cookie = self.cookie
+            with self.serving(catalog, clock=lambda: now[0]):
+                self.cookie = ""
+                now[0] += remote.SESSION_LENGTH - 1
+                self.assertNotIn(b"acceso.formulario.titulo", self.request("/", cookie=cookie)[1])
+                now[0] += 1
+                self.assertIn(b"acceso.formulario.titulo", self.request("/", cookie=cookie)[1])
+                self.assertEqual(self.request("/boards/example/api/state", cookie=cookie)[0], 401)
+                self.assertEqual(self.request("/projects", form={}, cookie=cookie)[0], 401)
+
+    def test_OPE_003_logout_and_credential_change_revoke_sessions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = remote.Catalog(Path(directory), {})
+            with self.serving(catalog):
+                self.sign_in()
+                first_cookie = self.cookie
+                self.sign_in()
+                another_cookie = self.cookie
+                self.assertNotEqual(first_cookie, another_cookie)
+                self.assertEqual(self.request("/logout", form={}, cookie=first_cookie,
+                                              origin="https://another.test")[0], 403)
+                self.assertNotIn(b"acceso.formulario.titulo", self.request("/", cookie=first_cookie)[1])
+                status, _, headers = self.request("/logout", form={}, cookie=first_cookie, include_headers=True)
+                self.assertEqual(status, 303)
+                self.assertEqual(headers["Location"], "/login")
+                self.assertIn("Max-Age=0", headers["Set-Cookie"])
+                self.assertIn(b"acceso.formulario.titulo", self.request("/", cookie=first_cookie)[1])
+                self.assertNotIn(b"acceso.formulario.titulo", self.request("/", cookie=another_cookie)[1])
+            replacement = "a different temporary password"
+            with self.serving(catalog, password=replacement):
+                self.assertEqual(self.request("/projects", form={}, cookie=another_cookie)[0], 401)
+                self.assertEqual(self.login()[0], 401)
+                self.assertEqual(self.login(password=replacement)[0], 303)
+            with self.serving(catalog):
+                self.assertEqual(self.request("/boards/example/api/state", cookie=another_cookie)[0], 401)
 
 
 class AgentCommandsTest(unittest.TestCase):

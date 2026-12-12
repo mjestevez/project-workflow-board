@@ -2,12 +2,14 @@
   {
     "id": "sesion-persistente-portal",
     "title": "Sesión persistente del portal",
-    "areas": ["operacion-local-y-remota"],
+    "areas": [
+      "operacion-local-y-remota"
+    ],
     "depends_on": [],
-    "status": "draft",
+    "status": "done",
     "visual": true,
-    "path": "docs/features/sesion-persistente-portal",
+    "path": "docs/features/archive/sesion-persistente-portal",
     "created": "2026-12-12",
-    "closed": null
+    "closed": "2026-12-12"
   }
 ]

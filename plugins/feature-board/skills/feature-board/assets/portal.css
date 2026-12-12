@@ -227,3 +227,39 @@ input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: var(-
 .delete-project { margin-top: 12px; }
 .delete-project summary { cursor: pointer; color: var(--red); font-size: 13px; }
 .delete-project form { margin-top: 10px; }
+
+.topbar .shell:has(.nav-logout) { flex-wrap: wrap; padding-block: 10px; }
+.topbar .shell:has(.nav-logout) .navigation { flex-wrap: wrap; }
+
+.nav-logout {
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+main.access {
+  display: grid;
+  justify-items: center;
+  padding-top: clamp(42px, 12vh, 118px);
+}
+
+.access-panel {
+  width: min(100%, 420px);
+  --accent: var(--cyan);
+}
+
+.access-panel h1 { margin-bottom: 20px; font-size: clamp(1.7rem, 5vw, 2.2rem); }
+.access-panel .form-stack { gap: 8px; }
+.access-panel input { border-color: #686882; }
+.access-panel input + label, .access-panel button { margin-top: 6px; }
+.access-panel .feedback.waiting { border-left-color: var(--amber); background: #ffc53d0f; }
+
+@media (max-width: 760px) {
+  .navigation { flex-wrap: wrap; }
+}
+
+@media (max-width: 430px) {
+  .topbar .shell:has(.nav-logout) { align-items: flex-start; }
+  .topbar .shell:has(.nav-logout) .navigation { flex-basis: 100%; }
+}

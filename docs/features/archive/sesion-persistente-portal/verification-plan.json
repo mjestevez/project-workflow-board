@@ -1,0 +1,71 @@
+{
+  "scenarios": [
+    {
+      "entry": "GET / y envío del formulario de acceso",
+      "expected": "Formulario, acceso válido, error genérico y espera con reintento posterior",
+      "tests": [
+        "OPE-003"
+      ],
+      "environment": "Python y servidor HTTP de prueba en loopback con datos temporales",
+      "id": "autenticacion-portal",
+      "mode": "gate",
+      "data": "Cuenta efímera, intentos válidos y no válidos y reloj monotónico controlado"
+    },
+    {
+      "entry": "GET / con una cookie emitida por el formulario",
+      "expected": "Acceso antes del límite y nueva autenticación en el límite",
+      "tests": [
+        "OPE-003"
+      ],
+      "environment": "Python y servidor HTTP de prueba en loopback con datos temporales",
+      "id": "persistencia-y-caducidad",
+      "mode": "gate",
+      "data": "Cookie persistente del cliente anterior y reloj del almacén antes y en el límite de 30 días"
+    },
+    {
+      "entry": "Salida del portal y nueva petición con la cookie anterior",
+      "expected": "La salida y el cambio revocan las sesiones correspondientes",
+      "tests": [
+        "OPE-003"
+      ],
+      "environment": "Python y servidor HTTP de prueba en loopback con datos temporales",
+      "id": "revocacion",
+      "mode": "gate",
+      "data": "Cuenta efímera, mismo directorio de datos al reiniciar y dos configuraciones de credenciales"
+    },
+    {
+      "entry": "Tableros, Agentes, API de tablero y operación protegida",
+      "expected": "La sesión válida admite las acciones y las otras no acceden a datos ni cambian estado",
+      "tests": [
+        "OPE-003"
+      ],
+      "environment": "Python y servidor HTTP de prueba en loopback con datos temporales",
+      "id": "superficie-protegida",
+      "mode": "gate",
+      "data": "Tablero efímero y cliente con sesión válida, ausente, caducada o revocada"
+    },
+    {
+      "entry": "Respuestas del formulario y envíos POST de entrada y salida",
+      "expected": "Cookie opaca con atributos HTTPS y envíos ajenos rechazados sin efectos",
+      "tests": [
+        "OPE-003"
+      ],
+      "environment": "Python y servidor HTTP de prueba en loopback con datos temporales",
+      "id": "limites-de-la-sesion",
+      "mode": "gate",
+      "data": "Origen HTTPS configurado, origen ajeno y cuenta efímera en loopback"
+    },
+    {
+      "entry": "Portal en modo privado por subred",
+      "expected": "Se conserva el acceso por red, sin presentar acciones de sesión",
+      "tests": [
+        "test_TECH_passwordless_lan_limits_source_and_matches_origin_to_host"
+      ],
+      "environment": "Python y servidor HTTP de prueba en loopback con datos temporales",
+      "id": "regresion-subred",
+      "mode": "gate",
+      "data": "IP directa admitida y denegada, origen de escritura ajeno y alias HTTPS configurados"
+    }
+  ],
+  "dump": "\"${PYTHON:-python}\" scripts/dump_portal_screens.py sesion-persistente-portal"
+}

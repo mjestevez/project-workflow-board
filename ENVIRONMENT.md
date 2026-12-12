@@ -21,6 +21,19 @@ Las suites simulan las sesiones del agente y no necesitan el daemon de Docker.
 
 El Board usa la biblioteca estándar de Python. Para las suites, configura `FEATURE_FLOW_DIR` con la ruta absoluta de la skill `feature-flow` compatible. Por defecto `init.sh` busca un checkout hermano de `project-workflow-skills`. Si Python se llama `python` en la shell, ejecuta `PYTHON=python bash init.sh`.
 
+Para la revisión visual del portal, instala Playwright y Chromium en un entorno dedicado. Por ejemplo, en Bash:
+
+```bash
+visual_env="$(mktemp -d)"
+python -m venv "$visual_env"
+source "$visual_env/bin/activate"  # Git Bash en Windows: "$visual_env/Scripts/activate"
+export PLAYWRIGHT_BROWSERS_PATH="$visual_env/chromium"
+python -m pip install playwright
+python -m playwright install chromium
+```
+
+El **screen dump** se ejecuta con `python scripts/dump_portal_screens.py sesion-persistente-portal`. Usa `--frame acceso/inicial --size default` para generar solo una captura. Las capturas y su geometría se guardan en la carpeta `screenshots` de la feature. El comando usa un servicio HTTPS temporal y OpenSSL para su certificado efímero. Puedes indicar el ejecutable con `OPENSSL` y reutilizar un Chromium instalado con `PORTAL_CHROMIUM`. Estas herramientas solo se usan para la revisión visual.
+
 ## Services
 
 Las suites utilizan repositorios temporales y levantan el servidor HTTP de prueba en loopback. Para una prueba manual en navegador, usa los comandos del [README](README.md).
@@ -32,4 +45,5 @@ Las suites utilizan repositorios temporales y levantan el servidor HTTP de prueb
 ## Known Issues
 
 - En Windows, el checkout necesita soporte para enlaces simbólicos para abrir `CLAUDE.md` como enlace. Git puede materializarlo como un archivo con la ruta de destino si `core.symlinks` está desactivado.
+- En un sandbox de Windows, Git Bash puede fallar en `NtCreateDirectoryObject` con `0xC0000022`. Ejecuta la verificación en una terminal que permita iniciar Git Bash. Si Bash elimina valores vacíos de la configuración Git inyectada y Git informa de un `GIT_CONFIG_VALUE_0` ausente, ejecuta las suites locales con `GIT_CONFIG_COUNT=0` solo en ese proceso.
 - Las suites crean repositorios y usan procesos y sockets locales. Ejecútalas en un entorno que permita estas operaciones. La prueba de pseudoterminal de la suite del portal solo se ejecuta en Linux.
