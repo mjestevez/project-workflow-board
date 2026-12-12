@@ -187,6 +187,7 @@ iframe { width: 100%; height: 70vh; border: 1px solid var(--line); border-radius
 @keyframes f2 { 0%, 49.99% { opacity: 1; } 50%, 100% { opacity: 0; } }
 @keyframes f3 { 0%, 33.32% { opacity: 1; } 33.33%, 100% { opacity: 0; } }
 @keyframes f4 { 0%, 24.99% { opacity: 1; } 25%, 100% { opacity: 0; } }
+@keyframes f6 { 0% { opacity: 1; } 16.66666%, 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .buddy .f { opacity: 0 !important; } .buddy .f:first-child { opacity: 1 !important; } }
 /* Keep the desk still. Half a grid unit is one screen pixel at 36px. */
 .buddy .blink, .buddy .glint { opacity: 0; }
@@ -610,9 +611,6 @@ function expressions(look = gaze) {
   };
 }
 
-const stamp = [11, 12, 11].map((y, i) => [...gaze(0, true), ...line(10, y, 2, "R"),
-  ...line(9, y + 1, 4, "F"), ...(i === 2 ? line(9, 14, 4, "R") : [])]);
-
 // Anchor the fingers and sleeve to the tip, leaving the other hand on the frame.
 function drawingHand(x, y, { sleeve, shadow, cuff, pen, cap }) {
   return [
@@ -803,13 +801,17 @@ function radar(n) {
   ];
 }
 
+// Shared by the conductor's notes and the archivist's folder tabs, in role order.
+const teamColours = ["C", "V", "P", "U", "E", "O"];
+
 // Each side cycles through three roles, one colour per bar.
 function orchestraNotes() {
   const note = (x, colours, delay) => `<g transform="translate(${x} 3)"><path class="music-note"
     style="--offset:${delay}s;--first:${PALETTE[colours[0]]};--second:${PALETTE[colours[1]]};--third:${PALETTE[colours[2]]}"
     d="M1 0h2v1H2v4H0V3h1z"/></g>`;
   // Implementer, designer and photographer alternate with planner, inspector and mechanic.
-  return note(0, "CPE", 0) + note(15, "VUO", -0.6);
+  return note(0, teamColours.filter((_, i) => i % 2 === 0), 0)
+    + note(15, teamColours.filter((_, i) => i % 2 === 1), -0.6);
 }
 
 const glove = (x, y) => paint(["WW", "gI"], x, y);
@@ -840,6 +842,43 @@ const stopHands = [
   ...paint(["W.W", "WWW", "Wgg", ".IF", ".FL"], 0, 9),
   ...paint(["W.W", "WWW", "ggW", "FI.", "LF."], 15, 9),
 ];
+
+const archiveLooks = expressions(() => []);
+const archivePage = ["gWWWWWWWWg", "gWLLLWWWWg", "gWWWWWWWWg", "gWLLWWWWWg", "gWWWWWWWWg"];
+const archiveBox = paint(["bBBBBBBBBBBb", "bBBBWWWWBBBb", "bBBBllllBBBb", "bbbbbbbbbbbb"], 3, 14);
+
+// Raise the seal, press it into the sheet, then let the paper spring up as the hand lifts.
+function stampDocument(i) {
+  const page = [12, 12, 13, 11, 12, 12][i];
+  const y = [10, 8, 12, 9, 9, 9][i];
+  const x = [9, 10, 8, 11, 12, 12][i];
+  return [
+    ...gaze(0, true), ...paint(archivePage, 3, page), ...grip(2, page + 2),
+    ...paint([".ob.", ".HH.", "TTTH", "RRRR"], x, y),
+    ...grip(x + 3, y), ...paint(["Wg", "gI"], x + 3, y + 2),
+    ...(i >= 3 ? paint(["...c", "c.c.", ".c.."], 8, page + 1) : []),
+    ...(i === 3 ? paint([".Y.", "YWY", ".Y."], 12, 13) : []),
+  ];
+}
+
+function archiveFolder(i) {
+  const y = 10 + i;
+  return [
+    ...gaze(0, true), ...paint(["YYYY....", "YJJJJJJY", "YYYYYYYY", "YYYYYYYY"], 5, y), ...archiveBox,
+    ...(i === 3 ? [...paint(["HHHHHHHHHHHH", "bTTTTTTTTTTb"], 3, 13), ...grip(2, 13), ...grip(14, 13)]
+      : [...grip(3, y + 1), ...grip(13, y + 1)]),
+  ];
+}
+
+function browseFolder(colour, i) {
+  const x = i % 2 ? 8 : 3;
+  return [
+    ...gaze(i % 2 ? 1 : -1, true), ...line(x, 10, 3, colour),
+    ...line(x, 11, 7, colour), ...line(x, 12, 7, colour), ...line(x + 2, 12, 3, "W"),
+    ...teamColours.flatMap((c, tab) => line(3 + 2 * tab, 13, 2, c)), ...archiveBox,
+    ...grip(i % 2 ? 14 : 2, 11), ...grip(i % 2 ? 2 : 14, 14),
+  ];
+}
 
 const BUDDIES = {
   // 18×18 doubles cleanly at 36px. Green headphones, hoodie and a terminal prompt.
@@ -1145,31 +1184,46 @@ const BUDDIES = {
         ...paint(["Y...", ".g..", "..g.", "...W"], 13, 12)])],
     },
   },
-  // Archivist stamping a folder during closure or integration.
+  // Archivist with swept silver hair, round glasses and a bottle-green tie.
   archivist: {
     rows: [
-      ".......HTTH.......",
-      "......HTTHHH......",
-      "......hRRRRh......",
-      "....HTTHHHHHHH....",
-      "...HTHHhhssHHHh...",
-      "...HKKKKKSKKKKH...",
-      "...hKWggKKWggKh...",
-      "...hKgggKSgggKh...",
-      "...YsFFFSSFFFsY...",
-      "....hsSSRRSSsh....",
-      ".....lssssssl.....",
-      "...IlLWgWWgLlI....",
-      "..IlLLLWRRWLlIl...",
-      ".IllBYYYBBBBBbll..",
-      ".lLLbJJYYYYYYbLLl.",
-      ".lSSbYWWWWYYYbSSl.",
-      "..ssbYYYYYYYYbss..",
-      "....boooooooob....",
+      ".......gIII.......",
+      ".....WggIIIIl.....",
+      "....gIIIlllIll....",
+      "...gIlSSSSSSlIl...",
+      "...IlSSSSSSSSll...",
+      "...lSFFFSSFFFSI...",
+      "...IFWggFFWggFI...",
+      "...IFgggSSgggFI...",
+      "...lSFFFssFFFSI...",
+      "....lIsIllIsIl....",
+      ".....lIIhhIIl.....",
+      "...HbWlIIIIlWbH...",
+      "..gHbWWgDDgWWbHg..",
+      ".gWHHbWWDcWWbHHWg.",
+      ".WgHbHbgDDgbHUbgW.",
+      ".IgHbHHbDDbHHLHgI.",
+      "..gHHHHHYYHHHHHg..",
+      "...hhhhhhhhhhhh...",
     ],
     acts: {
-      ...expressions(),
-      edit: [1.5, stamp], run: [1.5, stamp], think: [1.5, stamp],
+      edit: [1.8, [0, 1, 2, 3, 4, 5].map(stampDocument)],
+      read: [2.4, scan.map((dx, i) => {
+        const y = i === 0 ? 13 : 11;
+        return [...gaze(dx, true), ...paint(archivePage, 4, y), ...line(6, y + 3, 5, "l"),
+          ...grip(3, y + 2), ...grip(13, y + 2)];
+      })],
+      search: [3.6, teamColours.map(browseFolder)],
+      run: [2, [0, 1, 2, 3].map(archiveFolder)],
+      think: [2.7, archiveLooks.think[1].map((dots, i) => [...dots, ...gaze(),
+        ...grip(2, 15), ...paint(["S...", "S...", "SSs.", ".ssW", "..Wg", "..gI"], 12, 9 - i % 2)])],
+      blocked: [1.6, archiveLooks.blocked[1].map((patch, i) => [...patch, ...gaze(0, true),
+        ...paint(archivePage, 3, 12), ...paint(["R.R", ".R.", "R.R"], 8, 13), ...grip(2, 14),
+        ...paint(["ssssS..", "..SSSs.", "....SSs", ".....Ss", ".....Ss", ".....Ss", ".....Wg", ".....gI", ".....gW", ".....gW"], 10, 3 + i)])],
+      sleep: [2.4, archiveLooks.sleep[1].map((patch) => [...patch,
+        ...paint(["SSSS", "SFFF", "Fggg", "FFFF", "lFFF"], 9, 5),
+        ...paint(["..HHHHHHHHH.", "..HJJJJJJJH.", ".VVVVVVVVV..", ".vgggggggv..", "DDDDDDDDDDDD", "DggggggggggD"], 3, 12),
+        ...grip(3, 11), ...grip(12, 11)])],
     },
   },
 };
@@ -1213,7 +1267,7 @@ function expressiveFace(rows, avatar, activity, frame) {
       <path fill="white" d="M0 -1h1v2H0zM-1 0h3v1h-3z"/></g>` : "";
     return `<g class="head">${pixels(rows.slice(0, 7))}</g>` + pixels(rows.slice(7), 7) + flash;
   }
-  const glasses = avatar === "developer";
+  const glasses = avatar === "developer" || avatar === "archivist";
   const lean = (avatar === "planner" && activity === "edit") || (["designer", "photographer"].includes(avatar) && activity === "think");
   const magnified = avatar === "inspector" && (activity === "read" || activity === "search");
   const lensX = 10 + (activity === "search" ? scan[frame] : 0);
@@ -1230,7 +1284,7 @@ function expressiveFace(rows, avatar, activity, frame) {
 function buddy(avatar, activity, id = "") {
   const sprite = BUDDIES[avatar] || BUDDIES.robot;
   if (!sprite) return "";
-  const expressive = ["developer", "planner", "designer", "inspector", "photographer", "mechanic", "conductor"].includes(avatar) && !["sleep", "success"].includes(activity);
+  const expressive = ["developer", "planner", "designer", "inspector", "photographer", "mechanic", "conductor", "archivist"].includes(avatar) && !["sleep", "success"].includes(activity);
   const [seconds, frames] = sprite.acts[activity];
   const groups = frames.map((patch, i) => {
     const rows = sprite.rows.map((row) => row.split(""));
