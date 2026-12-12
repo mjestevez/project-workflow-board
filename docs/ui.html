@@ -38,12 +38,15 @@ dialog.panel:not([open]) { display: none; }
         <button class="action connect" data-icon="link">Conectar</button>
         <button class="action warning" data-icon="revise">Pedir cambios</button>
         <button class="action danger" id="confirm" data-icon="power">Cerrar tablero</button>
+        <button class="action connect" data-icon="agents">Operador</button>
+        <button class="action secondary icon-only" aria-label="Actualizar ramas" title="Actualizar ramas" data-icon="refresh"></button>
+        <button class="action danger icon-only" aria-label="Borrar proyecto" title="Borrar proyecto" data-icon="trash"></button>
         <button class="action compact" data-icon="refresh">Actualizar</button>
         <button class="action" disabled>Guardando…</button>
       </div>
       <output id="result">Prueba una acción o recorre los botones con el teclado.</output>
       <h2>Estado y datos</h2>
-      <div class="actions"><span class="badge ready">Activo</span><span class="badge waiting">En espera</span><span class="badge failed">Error</span><span class="badge">Sin arrancar</span></div>
+      <div class="actions"><span class="badge ready">Activo</span><span class="badge waiting">En espera</span><span class="badge failed">Error</span><span class="badge stopped">Sin arrancar</span></div>
       <div class="actions"><span class="pill">rama <b>develop</b></span><span class="pill">cuota <b>82 %</b></span></div>
     </section>
     <section class="card add-project">
@@ -133,7 +136,7 @@ find("#examples").onclick = event => {
   const button = event.target.closest("button");
   if (!button) return;
   if (button.id === "confirm") { confirmDialog.returnValue = ""; confirmDialog.showModal(); }
-  else find("#result").value = "Acción de ejemplo · " + button.textContent;
+  else find("#result").value = "Acción de ejemplo · " + (button.textContent || button.title);
 };
 confirmDialog.onclose = () => find("#result").value = confirmDialog.returnValue === "yes" ? "Cierre simulado" : "Cierre cancelado";
 find(".close").onclick = () => detail.close();

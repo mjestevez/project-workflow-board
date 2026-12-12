@@ -15,4 +15,5 @@
   <path id="icon-stop" d="M6 6h12v12H6z"/>
   <path id="icon-approve" d="m4 12 5 5L20 6"/>
   <path id="icon-revise" d="M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2"/>
+  <path id="icon-trash" d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>
 </svg>

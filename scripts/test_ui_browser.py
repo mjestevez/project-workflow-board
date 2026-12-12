@@ -13,6 +13,43 @@ from test_feature_board import BoardCase, HttpBoard
 
 
 class VisualSystem(HttpBoard, BoardCase):
+    def test_OPE_002_return_only_when_hosted_board_is_closed(self):
+        root = "https://panel.test/boards/example/"
+        closed = False
+        snapshot = self.board.snapshot()
+
+        def serve(route):
+            url = route.request.url
+            if url == root:
+                return route.fulfill(content_type="text/html", body=portal.engine.board_html())
+            if url == "https://panel.test/":
+                return route.fulfill(content_type="text/html", body="<h1>Tableros</h1>")
+            if url == root + "api/state":
+                return route.fulfill(status=404) if closed else route.fulfill(json=snapshot)
+            if url == root + "api/close":
+                return route.fulfill(json={**snapshot, "closing": "idle"})
+            return route.fulfill(status=503)
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.set_default_timeout(5000)
+            page.route("**/*", serve)
+            page.add_init_script("window.EventSource = class { constructor() { window.stream = this; } }")
+            page.goto(root)
+            with page.expect_response(root + "api/state"):
+                page.evaluate("stream.onerror()")
+            self.assertEqual(page.url, root)
+            page.locator("#close-board").click()
+            page.locator('[data-close="idle"]').click()
+            page.locator("#cancel-close").wait_for()
+            self.assertEqual(page.url, root)
+            closed = True
+            page.evaluate("stream.onerror()")
+            page.wait_for_url("https://panel.test/")
+            self.assertEqual(page.locator("h1").inner_text(), "Tableros")
+            browser.close()
+
     def test_components(self):
         self.artifact_fixture()
         self.serve()
@@ -39,6 +76,19 @@ class VisualSystem(HttpBoard, BoardCase):
                          portal.agents_page(catalog.agents, True), render()):
                 page.set_content(html)
                 check_widths()
+                if page.locator(".project-tools").count():
+                    delete = page.get_by_role("button", name="Borrar proyecto example")
+                    delete.click()
+                    dialog = page.get_by_role("dialog", name="¿Borrar example?")
+                    self.assertTrue(dialog.is_visible())
+                    self.assertTrue(dialog.get_by_text("Cancelar").evaluate("el => el === document.activeElement"))
+                    dialog.locator("input").fill("example")
+                    page.keyboard.press("Escape")
+                    self.assertTrue(delete.evaluate("el => el === document.activeElement"))
+                    delete.click()
+                    self.assertEqual(dialog.locator("input").input_value(), "")
+                    dialog.get_by_text("Cancelar").click()
+                    self.assertFalse(dialog.is_visible())
             page.locator("#confirm").click()
             page.keyboard.press("Escape")
             self.assertTrue(page.locator("#confirm").evaluate("el => el === document.activeElement"))
@@ -62,6 +112,7 @@ class VisualSystem(HttpBoard, BoardCase):
             page.locator("#panel.open").wait_for()
             check_widths()
             page.locator("#p-close").click()
+            self.assertEqual(page.locator("#bot-open").evaluate(style)[3], "rgb(255, 101, 246)")
             page.locator("#bot-open").click()
             page.locator("#bot.open").wait_for()
             check_widths()

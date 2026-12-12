@@ -216,6 +216,8 @@ def dashboard(catalog, signed_in=False):
         prefix = f"/boards/{name}/"
         branch = config.get("branch", "")
         branches = sorted(set(config["branches"]) | ({branch} if branch else set()))
+        title = escape(config.get("name", name))
+        tools = ""
         if active:
             controls = f"""<p class="metadata">{escape(active['base'])} · {escape(active['executor'])}</p>
                 <div class="actions">{action_link(prefix, "Abrir tablero", "open", "launch")}
@@ -235,20 +237,32 @@ def dashboard(catalog, signed_in=False):
                     <label class="check"><input type="checkbox" name="push" {"checked" if config.get("push") else ""}>
                     Publicar tras integrar</label>
                 </div>
-                </form><form action="/projects/{name}/refresh" method="post">{button("Actualizar ramas", "refresh")}</form>
-                <details class="delete-project"><summary>Borrar proyecto</summary>
-                <form class="form-stack" action="/projects/{name}/delete" method="post">
-                    <p class="metadata">Se borran todas sus ramas descargadas y el trabajo sin publicar. No se puede deshacer.</p>
-                    <label>Escribe <b>{escape(config.get("name", name))}</b> para confirmar
-                    <input name="confirm" required autocomplete="off"></label>
-                    {button("Borrar proyecto", "close", "danger")}
-                </form></details>"""
-        title = escape(config.get("name", name))
-        status = '<span class="badge ready">Activo</span>' if active else '<span class="badge">Sin arrancar</span>'
+                </form>"""
+            tools = f"""<div class="actions project-tools">
+                <form action="/projects/{name}/refresh" method="post">
+                    <button class="action secondary icon-only" title="Actualizar ramas" aria-label="Actualizar ramas de {title}">{icon("refresh")}</button>
+                </form>
+                <button type="button" class="action danger icon-only" aria-haspopup="dialog"
+                    title="Borrar proyecto" aria-label="Borrar proyecto {title}"
+                    onclick="this.nextElementSibling.showModal()">{icon("trash")}</button>
+                <dialog class="dialog delete-project" aria-labelledby="delete-{name}" onclose="this.querySelector('form').reset()">
+                    <h2 id="delete-{name}">¿Borrar {title}?</h2>
+                    <p>Se borrarán todas sus ramas descargadas y el trabajo sin publicar. No se puede deshacer.</p>
+                    <form class="form-stack" action="/projects/{name}/delete" method="post">
+                        <label><span>Escribe <b>{title}</b> para confirmar</span>
+                            <input name="confirm" required autocomplete="off"></label>
+                        <div class="actions">
+                            <button class="action" type="button" autofocus onclick="this.closest('dialog').close()">Cancelar</button>
+                            {button("Borrar proyecto", "trash", "danger")}
+                        </div>
+                    </form>
+                </dialog>
+            </div>"""
+        status = '<span class="badge ready">Activo</span>' if active else '<span class="badge stopped">Sin arrancar</span>'
         cards.append((not active, f"""<section class="card project-card{' active' if active else ''}">
             <header class="panel-head"><span class="panel-mark">{icon("git")}</span>
                 <div class="panel-title"><h2>{title}</h2><p class="remote">{escape(config['remote'])}</p></div>
-                {status}
+                {status}{tools}
             </header>{controls}</section>"""))
     notice = "" if installed else '<p class="feedback">No hay agentes disponibles en el servidor.</p>'
     projects = "".join(card for _, card in sorted(cards))
