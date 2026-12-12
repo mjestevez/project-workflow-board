@@ -1593,6 +1593,20 @@ class BoardTest(BoardCase):
         finally:
             release.set()
 
+    def test_CON_002_start_rejects_an_absent_or_ineligible_item(self):
+        self.write_index([entry("example", status="done")])
+        self.git("add", INDEX)
+        self.git("commit", "-m", "docs(features): mark example done")
+
+        ready = " o ".join(self.board.flow.items["ready"])
+        for feature in ("missing", "example"):
+            with self.subTest(feature=feature):
+                message = f"Para iniciar {feature}, regístralo como {ready} en main"
+                with self.assertRaisesRegex(board_module.WorkflowError, re.escape(message)):
+                    self.board.act(feature, "start")
+                self.assertNotIn(feature, self.board.jobs)
+                self.assertFalse((self.board.worktrees / feature).exists())
+
     def test_CON_001_the_board_rejects_a_manifest_it_cannot_run(self):
         flow = Path(self.temporary.name) / "skills/feature-flow"
         for folder in ("scripts", "assets", "references"):
