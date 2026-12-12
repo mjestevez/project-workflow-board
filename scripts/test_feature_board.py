@@ -2061,6 +2061,45 @@ class BoardTest(HttpBoard, BoardCase):
                          for step in board_module.parse_agent_line(executor, event, 0, {})]
                 self.assertEqual(steps, ["Ejecuta " + command, "Escribe: " + message])
 
+    def test_TECH_only_a_confirmed_current_command_triggers_the_avatar(self):
+        self.board.register("example")
+        state = self.board.load("example")
+        state.update(running="start", started=time.time() - 1)
+        self.board.args.executor = "codex"
+        log = self.board.store / "example.agent.jsonl"
+
+        def emit(event, ident, **fields):
+            item = {"type": "command_execution", "id": ident, "command": "make", **fields}
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"type": event, "item": item}) + "\n")
+            self.board.refresh_feed(state)
+            return self.board.agent_view(state)["agent"]
+
+        self.assertNotIn("command_success", emit("item.started", "a"))
+        emit("item.started", "b")
+        self.assertNotIn("command_success", emit("item.completed", "a", status="completed", exit_code=0))
+        self.assertNotIn("command_success", emit("item.completed", "b", status="failed", exit_code=1))
+        emit("item.started", "c")
+        self.assertTrue(emit("item.completed", "c", status="completed", exit_code=0)["command_success"])
+        with patch.object(board_module.time, "time", return_value=time.time() + 4):
+            self.assertFalse(self.board.agent_view(state)["agent"]["command_success"])
+        self.assertEqual(self.board.agent_view(state)["feed"], [
+            {"at": entry["at"], "who": "Orquestador", "what": "Ejecuta make"}
+            for entry in self.board.feeds["example"]["steps"]])
+        self.assertNotIn("command_success", emit("item.started", "d"))
+
+    def test_TECH_other_executors_need_an_explicit_success(self):
+        command = board_module.tool_step(0, "Implementador", "Bash", {"command": "make"}, call_id="a")
+        result = {"type": "tool_result", "tool_use_id": "a"}
+        for error in (True, None, False):
+            result["is_error"] = error
+            board_module.confirm_command("claude", {"type": "user", "message": {"content": [result]}}, command)
+            self.assertEqual("succeeded_at" in command, error is False)
+        for code in (1, None, 0):
+            state = {"status": "completed", "metadata": {"exit": code}}
+            item = board_module.tool_step(0, "Implementador", "shell", {"command": "make"}, state=state)
+            self.assertEqual("succeeded_at" in item, code == 0)
+
     def test_TECH_agent_feed_drives_the_board(self):
         self.board.register("example")
         state = self.board.load("example")

@@ -186,6 +186,24 @@ iframe { width: 100%; height: 70vh; border: 1px solid var(--line); border-radius
 @keyframes f3 { 0%, 33.32% { opacity: 1; } 33.33%, 100% { opacity: 0; } }
 @keyframes f4 { 0%, 24.99% { opacity: 1; } 25%, 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .buddy .f { opacity: 0 !important; } .buddy .f:first-child { opacity: 1 !important; } }
+/* Keep the desk still. Half a grid unit is one screen pixel at 36px. */
+.buddy .blink, .buddy .glint { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .buddy .head { animation: breathe 4.8s step-end var(--phase) infinite; }
+  .buddy .blink { animation: buddy-blink var(--interval) step-end var(--phase) infinite; }
+  .buddy .glint { animation: glint 6.4s step-end var(--phase) infinite; }
+  .buddy .lean { animation: lean 7.2s step-end var(--phase) infinite; }
+}
+@keyframes breathe { 60% { transform: translateY(.5px); } 85% { transform: none; } }
+@keyframes buddy-blink { 0% { opacity: 0; } 97% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes glint {
+  0%, 44% { opacity: 0; }
+  45% { opacity: 1; }
+  47% { transform: translateX(1px); }
+  49% { transform: translateX(2px); }
+  51%, 100% { opacity: 0; }
+}
+@keyframes lean { 54% { transform: translateX(-.5px); } 73% { transform: none; } }
 /* The operator: a chat with the robot that fixes what blocks the board. */
 .bot-open { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 6px; font-size: var(--label); }
 .bot-open .buddy, .bot h2 .buddy { position: static; display: block; width: 26px; height: 26px; }
@@ -599,10 +617,10 @@ function writeNote(x, lifted = false) {
 }
 
 // Tap the first tile, drag a divider, then tap the second tile.
-function drawScreen(x, y, marks) {
+function drawScreen(x, y, marks, colour) {
   return [
     ...gaze(x < 9 ? -1 : 0, true), ...line(6, 14, 2, "P"), ...marks,
-    ...drawingHand(x, y, { sleeve: "O", shadow: "o", cuff: "J", pen: "v", cap: "P" }),
+    ...drawingHand(x, y, { sleeve: "O", shadow: "o", cuff: "J", pen: "v", cap: colour }),
   ];
 }
 
@@ -631,7 +649,14 @@ const BUDDIES = {
     ],
     acts: {
       ...expressions(),
-      edit: [.6, [[...gaze(0, true), ...typeKey(2)], [...gaze(0, true), ...typeKey(14), [9, 15, "W"], [10, 15, "W"]]]],
+      edit: [1, [
+        [...gaze(0, true), ...typeKey(2)], [...gaze(0, true), ...typeKey(14)],
+        [...gaze(0, true), ...typeKey(2), [9, 15, "W"]], [...gaze(0, true), ...line(9, 15, 2, "W")],
+      ]],
+      success: [1, [[...[6, 11].flatMap((x) => [[x - 1, 7, "K"], [x, 6, "K"], [x + 1, 7, "K"]]),
+        ...line(7, 9, 4, "S"), ...line(8, 10, 2, "h"),
+        ...line(6, 13, 6, "L"), ...line(6, 14, 6, "L"), ...line(6, 15, 6, "L"),
+        [7, 14, "C"], [8, 15, "C"], [9, 14, "C"], [10, 13, "C"]]]],
       run: [1.2, [2, 4, 6, 8].map((n) => [...gaze(0, true), ...Array.from({ length: n }, (_, i) => [5 + i, 16, "A"])])],
     },
   },
@@ -660,7 +685,12 @@ const BUDDIES = {
     acts: {
       ...expressions(),
       edit: [1.2, [writeNote(8), writeNote(10), writeNote(11), writeNote(9, true)]],
-      run: [1.2, [1, 2, 3, 4].map((n) => [...gaze(0, true), ...line(8, 13, n, "c"), [6, 15, n > 2 ? "C" : "I"]])],
+      think: [2.4, [1, 2, 3].map((n) => [...gaze(1), ...line(15, 1, n, "W"),
+        [3, 9, n === 2 ? "Y" : "B"], [2, 10, n === 2 ? "B" : "."],
+        ...drawingHand(11, 11, { sleeve: "V", shadow: "v", cuff: "X", pen: "U", cap: "R" }),
+        ...line(14, 13, 2, "V"), ...line(14, 14, 2, "V")])],
+      run: [1.6, [0, 3, 5, 6].map((n) => [...gaze(0, true), [6, 13, "W"], [6, 15, "W"],
+        ...[[5, 13, "c"], [6, 14, "c"], [7, 13, "c"], [5, 15, "c"], [6, 16, "c"], [7, 15, "c"]].slice(0, n)])],
     },
   },
   // Designer in a raspberry beret, composing a screen.
@@ -679,8 +709,8 @@ const BUDDIES = {
       ".TkkoOssssssOokT..",
       "..oOJJOWWWWOJJOo..",
       ".oOOFFFFFFFFFFOOo.",
-      ".OOkFAAAAAAAAFkOo.",
-      ".OOkFWWWWWWWWFkOo.",
+      ".OPkFAAAAAAAAFkOo.",
+      ".OOkFWWWWWWWWFkCo.",
       ".oSSFWWWWWWWWFSSo.",
       "..ssFgIIIIIIgFss..",
       "....LLLLLLLLLL....",
@@ -688,10 +718,10 @@ const BUDDIES = {
     acts: {
       ...expressions(),
       edit: [1.6, [
-        drawScreen(7, 14, []),
-        drawScreen(8, 15, line(6, 15, 3, "l")),
-        drawScreen(11, 15, line(6, 15, 6, "l")),
-        drawScreen(11, 14, [...line(6, 15, 6, "l"), ...line(10, 14, 2, "c")]),
+        drawScreen(7, 14, [], "P"),
+        drawScreen(8, 15, line(6, 15, 3, "l"), "I"),
+        drawScreen(11, 15, line(6, 15, 6, "l"), "I"),
+        drawScreen(11, 14, [...line(6, 15, 6, "l"), ...line(10, 14, 2, "c"), [2, 10, "Y"], [1, 11, "Y"], [3, 11, "Y"], [2, 12, "Y"]], "C"),
       ]],
       run: [1.2, [2, 4, 6, 8].map((n) => [...gaze(0, true), ...line(5, 14, 8, "V"), ...line(5, 15, n, "A")])],
     },
@@ -886,39 +916,60 @@ const BUDDIES = {
   },
 };
 
-function activityOf(status, agent) {
+function activityOf(status, agent, avatar) {
   if (status === "paused") return "sleep";
   if (status === "blocked") return "blocked";
+  if (avatar === "developer" && agent?.command_success !== undefined) return agent.command_success ? "success" : "think";
   if (!agent || Date.now() / 1000 - agent.at > 30) return "think";
   const verb = (agent.what || "").split(" ")[0];
   return { Edita: "edit", Lee: "read", Ejecuta: "run", Lanza: "run", Busca: "search", Consulta: "search" }[verb] || "think";
 }
 
-function pixels(rows) {
+function pixels(rows, offset = 0) {
   let rects = "";
   rows.forEach((row, y) => {
     for (let x = 0; x < row.length;) {
       const colour = row[x];
       let end = x;
       while (end < row.length && row[end] === colour) end++;
-      if (colour !== ".") rects += `<rect x="${x}" y="${y}" width="${end - x}" height="1" fill="${PALETTE[colour]}"/>`;
+      if (colour !== ".") rects += `<rect x="${x}" y="${y + offset}" width="${end - x}" height="1" fill="${PALETTE[colour]}"/>`;
       x = end;
     }
   });
   return rects;
 }
 
-function buddy(avatar, activity) {
+// Use stable offsets so repainting a card cannot change its rhythm or invalidate the board cache.
+function faceTiming(key) {
+  let seed = 0;
+  for (const char of key) seed = (seed * 31 + char.charCodeAt(0)) % 997;
+  return ` style="--phase:-${seed * 4}ms;--interval:${3700 + seed * 2}ms"`;
+}
+
+function expressiveFace(rows, avatar, activity) {
+  const glasses = avatar === "developer";
+  const lean = (avatar === "planner" && activity === "edit") || (avatar === "designer" && activity === "think");
+  const lids = [5, 10].map((x) =>
+    `<rect x="${x}" y="6" width="3" height="1" fill="${glasses ? PALETTE.g : PALETTE.S}"/>`
+    + `<rect x="${x}" y="7" width="3" height="1" fill="${PALETTE.F}"/>`).join("");
+  const shine = glasses ? `<path class="glint" fill="${PALETTE.A}" d="M5 6h1v1H5zM10 6h1v1h-1z"/>` : "";
+  return `<g class="head"><g${lean ? ' class="lean"' : ""}>${pixels(rows.slice(0, 10))}${shine}<g class="blink">${lids}</g></g></g>`
+    + pixels(rows.slice(10), 10);
+}
+
+function buddy(avatar, activity, id = "") {
   const sprite = BUDDIES[avatar] || BUDDIES.robot;
   if (!sprite) return "";
+  const expressive = ["developer", "planner", "designer"].includes(avatar) && !["sleep", "success"].includes(activity);
   const [seconds, frames] = sprite.acts[activity];
   const groups = frames.map((patch, i) => {
     const rows = sprite.rows.map((row) => row.split(""));
     patch.forEach(([x, y, colour]) => { if (rows[y] && x >= 0 && x < rows[y].length) rows[y][x] = colour; });
     const style = frames.length > 1 ? ` style="animation: f${frames.length} ${seconds}s step-end infinite; animation-delay: ${-(frames.length - i) % frames.length * seconds / frames.length}s"` : "";
-    return `<g class="f"${style}>${pixels(rows.map((row) => row.join("")))}</g>`;
+    const grid = rows.map((row) => row.join(""));
+    return `<g class="f"${style}>${expressive ? expressiveFace(grid, avatar, activity) : pixels(grid)}</g>`;
   }).join("");
-  return `<span class="buddy${activity === "sleep" ? " asleep" : ""}" title="${activity}"><svg viewBox="0 0 ${sprite.rows.length} ${sprite.rows.length}" aria-hidden="true">${groups}</svg></span>`;
+  return `<span class="buddy${activity === "sleep" ? " asleep" : ""}" title="${activity}"${expressive ? faceTiming(avatar + id) : ""}><svg viewBox="0 0 ${sprite.rows.length} ${sprite.rows.length}" aria-hidden="true">${groups}</svg></span>`;
 }
 
 function chip(f) {
@@ -926,7 +977,7 @@ function chip(f) {
   const detail = f.queue_position ? `En cola · ${f.queue_position}` : f.status === "working" || f.status === "queued" ? f.detail : f.status === "paused" ? (f.paused_until ? `${f.detail} · hasta ${when(f.paused_until)}` : f.detail) : "";
   const deps = (f.depends_on || []).length ? `<div class="deps">${f.depends_on.map((d) =>
     `<span class="dep${d.done ? " ok" : ""}" title="${d.done ? "Integrada" : "Sin terminar"}">${d.done ? "✔" : "⛓"} ${esc(d.id)}</span>`).join("")}</div>` : "";
-  const pal = f.avatar ? buddy(f.avatar, activityOf(f.status, f.agent)) : "";
+  const pal = f.avatar ? buddy(f.avatar, activityOf(f.status, f.agent, f.avatar), f.id) : "";
   return `<button class="chip ${f.status}${f.queue_position ? " inqueue" : ""}${pal ? " buddied" : ""}${selected === f.id ? " sel" : ""}" data-id="${esc(f.id)}">${pal}
     <div class="t">${icon}${esc(f.title)}</div><div class="id">${esc(f.id)}</div>
     ${detail ? `<div class="d">${esc(detail)}</div>` : ""}${spent(f.spent)}${f.model ? `<div class="model" title="Modelo y esfuerzo de la etapa">${esc(f.model)}</div>` : ""}${f.agent ? agentLine(f.agent, "agent") : editing(f, "edit")}${f.quiet ? `<div class="quiet">Sin actividad del agente hace ${f.quiet} min</div>` : ""}${f.quota_notice ? `<div class="quiet">⚠ ${esc(f.quota_notice)}: decide qué hacer con esta sesión</div>` : ""}${deps}<span class="badge">${BADGES[f.status] || f.status}</span>${f.returned ? `<span class="back" title="${esc(f.reason)}">↺ cambios</span>` : ""}${f.repairs ? `<span class="back repair" title="El validador pidió cambios ${f.repairs} ${f.repairs === 1 ? "vez" : "veces"}">⟳ reparación ${f.repairs}</span>` : ""}</button>`;
