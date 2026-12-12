@@ -212,6 +212,12 @@ iframe { width: 100%; height: 70vh; border: 1px solid var(--line); border-radius
   .buddy .shutter-flash { animation: inherit; animation-name: shutter-flash; }
 }
 @keyframes shutter-flash { 0% { opacity: 1; } 5% { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .buddy .robot-head { animation: hover-head 3.2s step-end infinite; }
+  .buddy[title="think"] .robot-head { transform-origin: 50% 55%; animation-name: robot-tilt; }
+}
+@keyframes robot-tilt { 25% { transform: rotate(-5deg); } 50% { transform: translateY(.5px); } 75% { transform: none; } }
+@keyframes hover-head { 50% { transform: translateY(.5px); } 75% { transform: none; } }
 /* The operator: a chat with the robot that fixes what blocks the board. */
 .bot-open { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 6px; font-size: var(--label); }
 .bot-open .buddy, .bot h2 .buddy { position: static; display: block; width: 26px; height: 26px; }
@@ -582,7 +588,6 @@ const PALETTE = { K: "#14101f", H: "#6b3f2a", B: "#e8b84a", S: "#f4c39a", C: "#3
   J: "#fff1a3", X: "#d1a5ff", p: "#bf266d", E: "#659fff" };
 const gaze = (dx = 0, down = false, colour = "K") => [6, 11].flatMap((x) =>
   [[x + dx, 7, colour], ...(down ? [] : [[x + dx, 6, colour]])]);
-const visor = (dx, down) => gaze(dx, down, "A");
 const typeKey = (x) => [[x, 14, "S"], [x + 1, 14, "S"], [x, 16, "D"], [x + 1, 16, "D"]];
 const line = (x, y, n, c) => Array.from({ length: n }, (_, i) => [x + i, y, c]);
 const zed = (y) => [...line(15, y, 3, "g"), [16, y + 1, "g"], ...line(15, y + 2, 3, "g")];
@@ -667,6 +672,9 @@ function inspectNote(x, lifted = false) {
   ];
 }
 
+const paint = (rows, left, top) => rows.flatMap((row, j) =>
+  [...row].flatMap((c, i) => c === "." ? [] : [[left + i, top + j, c]]));
+
 // The viewfinder, hands and lens move as one unit. The camera can hang from the strap in sleep.
 function camera(y, { dx = 0, flash = false, review = false, hanging = false } = {}) {
   const x = 2 + dx;
@@ -683,8 +691,6 @@ function camera(y, { dx = 0, flash = false, review = false, hanging = false } = 
     ? [".lll.", "lVVVl", "lVKVl", "lVVVl", ".lll."]
     : [".III.", "lWAAE", "lAKUE", "LVUuV", ".LVL."];
   const screen = ["ggggggg", "gYgggUg", "gggUUNN", "gUcNNcc", "ccccDDD"];
-  const paint = (rows, left, top) => rows.flatMap((row, j) =>
-    [...row].flatMap((c, i) => c === "." ? [] : [[left + i, top + j, c]]));
   return [
     ...paint(hanging ? body.slice(1) : body, x, y),
     ...paint(review ? screen : lens, x + (review ? 3 : 5), y + (hanging ? 1 : 2)),
@@ -707,6 +713,91 @@ function takePhoto(shot, i) {
 }
 
 const photoLooks = expressions(() => []);
+
+const grip = (x, y) => paint(["SS", "ss"], x, y);
+const hub = paint(["...g...", "..III..", ".IFKFI.", "IIKYKlI", ".lFKFl.", "..lll..", "...I..."], 2, 11);
+
+// Swing left from the upright pose, keeping the handle in the same hand.
+const spanner = [
+  paint([".W..I.", "WW..II", "gW..Il", ".gIIl.", "..Wl..", "..Rk..", "..Rk..", "..Rk..", "..Rk..", "..kk.."], 12, 6),
+  paint(["...WI...", "I...II..", "g...Il..", ".gIIIl..", "...Il...", "....Rk..", ".....Rk.", "......k."], 7, 8),
+  paint([".II........", "IIWI.......", "...II......", "...IIgRRRRk", "...lIllkkkk", "IIIl.......", ".ll........"], 3, 10),
+];
+function turnSpanner(step) {
+  return [
+    ...gaze(step === 0 ? 1 : -1, true), ...grip(2, 15), ...spanner[step],
+    ...grip(14 - step, 13),
+    ...paint([".Y.", "YFY", ".B."], 3, 12),
+  ];
+}
+
+// The jaws stay on the hub while the wrist swings down and back.
+function tighten(step) {
+  const y = 10 + step * 2;
+  const shaft = [
+    ["......RRR", ".....WR..", "....Wl...", "...Wl....", "..Wl....."],
+    [".........", ".........", "......RRR", "...WWWk..", "..Wll...."],
+    [".........", ".........", ".........", ".........", "..WWWWRRR"],
+  ];
+  return [
+    ...gaze(-1, true), ...hub, ...paint([".WW", "lYW", ".ll"], 4, 13),
+    ...paint(shaft[step], 5, 10), ...grip(2, 14),
+    ...paint([".SS.", "SssJ", ".JOo"], 12, y),
+  ];
+}
+
+const foldedPlan = paint(["gNNNNg", "gUUUUg", "gUAAUg", "gUNNUg", "gUUUUg", "gNNNNg"], 6, 12);
+const workshop = expressions(() => []);
+const toolbox = paint(["kkkkkkkkkk", "RRRRRRRRRR", "RRRRIIRRRR", "kkkkkkkkkk"], 4, 14);
+const blueprint = paint(["gNNNNNNNNNNg", "gNUUUgUUUUNg", "gNUAgggAUUNg", "gNUgUNUgUUNg",
+  "gNUAgggAUUNg", "gNUUUgUUUUNg", "gNNNNNNNNNNg"], 3, 11);
+const crossedArms = paint(["JJss....ssJJ", "oSSss..ssSSo", ".ssSSSSSSss.", "...ssSSss..."], 3, 13);
+
+function findTool(i) {
+  const left = i < 2;
+  const tool = left ? ["I.I", "WIW", ".l.", ".R.", ".R."] : [".I.", ".W.", ".I.", "kYk", "kOk"];
+  const x = left ? 2 : 13;
+  return [
+    ...gaze(left ? -1 : 1, true), ...toolbox, ...grip(left ? 14 : 2, 15),
+    ...(i % 2 ? [...paint(tool, x, 9), ...grip(x + (left ? 1 : 0), 13)] : grip(left ? 5 : 11, 14)),
+  ];
+}
+
+// The operator also appears at 26px. Keep the two LED eyes at least two pixels wide.
+const leds = (pattern, dx = 0, dy = 0) => [5, 10].flatMap((x) => paint(pattern, x + dx, 5 + dy));
+const antenna = (dx = 0, light = "A") => [...line(8 + dx, 0, 2, light), [8 + Math.sign(dx), 1, "I"], [9, 1, "l"]];
+const robotPanel = (n, colour = "A") => line(6, 14, n, colour);
+const robotEyes = (dx = 0) => leds(["gA", "AA", "EE"], dx);
+const pincers = (left, right, reach = 0) => [
+  ...paint(["II.", "l.W", ".I."], 1 + reach, left), ...paint([".II", "W.l", ".I."], 14 - reach, right),
+];
+
+function terminal(n) {
+  return [
+    ...antenna(), ...leds(["gA", "AA"], 0, 1),
+    ...paint(["IIIIIIIIII", "FKKKKKKKKF", "FKKKKKKKKF", "FKKKKKKKKF", "FKKKKKKKKF", "llllllllll"], 4, 12),
+    [5, 13, "C"], [6, 14, "C"], [5, 15, "C"], ...line(8, 14, n, "A"), [8 + n, 14, "W"],
+    ...line(7, 16, n + 1, "E"), ...pincers(14 - n % 2, 13 + n % 2, 1),
+  ];
+}
+
+function hologram(n) {
+  return [
+    ...antenna(0, "g"), ...leds(["gA", "AA"], n < 2 ? 0 : 1, 1),
+    ...paint(["AAAAAAAg", "ENNNNNNA", "ENNNNNNA", "ENNNNNNA", "ENNNNNNA", "ENNNNNNA", "EAAAAAAE"], 5, 11),
+    ...[4, 6, 3].flatMap((length, i) => line(6, 12 + 2 * i, length, i === n ? "W" : "E")),
+    ...pincers(14, 14),
+  ];
+}
+
+function radar(n) {
+  const [dx, dy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][n];
+  return [
+    ...antenna(dx, "C"), ...robotEyes(dx), ...pincers(15, 15),
+    ...paint(["..ccc..", ".cKKKc.", "cKKKKKc", "cKKKKKc", "cKKKKKc", ".cKKKc.", "..ccc.."], 5, 11),
+    [8, 14, "W"], [10, 13, "Y"], ...[1, 2, 3].map((r) => [8 + r * dx, 14 + r * dy, "C"]),
+  ];
+}
 
 const BUDDIES = {
   // 18×18 doubles cleanly at 36px. Green headphones, hoodie and a terminal prompt.
@@ -881,60 +972,96 @@ const BUDDIES = {
         ...line(1, 16, 2, "S"), ...line(15, 16, 2, "S")])],
     },
   },
-  // Mechanic in denim overalls with a raised spanner.
+  // Mechanic in a stitched cap and denim overalls.
   mechanic: {
     rows: [
-      ".......oo.........",
+      "........oo........",
       ".....OOOOOOO......",
-      "....OJJOYYOOo.....",
-      "...OYYOOOOOOOo....",
-      "...OOOOOoooooooo..",
-      "...HooosssssSH....",
-      "...HSSSSSSSSSH....",
-      "...HsSSSSSSSSsH...",
-      "....sHHHssHHHs.I.l",
-      "....shhhHHhhhs.WIl",
-      ".....sSSSSSSs..IlL",
-      "..OOEUssssssUEO.l.",
-      ".oOJUUOOOOOOUUO.I.",
-      ".OOOUYUUUUUUYUO.I.",
-      ".OoOUUuIIIIuUUOSSl",
-      ".oSSUUuNNNNuUUoss.",
-      "..ssuUuuuuuuUu..L.",
+      "....OJJOYOOOoo....",
+      "...OYYOOYoOOHoo...",
+      "...OOOOOOOOOOOOo..",
+      "...HTTsssssooooo..",
+      "...HHSSSSSSSSHh...",
+      "...HSSSSSSSSSsH...",
+      "...hsTTTssTTTLh...",
+      "....hHHHhhHHHh....",
+      "....hsSSSSSSsh....",
+      "..OOEUssssssUEOo..",
+      ".oOJUUOOOOOOUUJOo.",
+      ".OOUUYUUUURUYUUOo.",
+      ".JJoUUuEIIluUUoJJ.",
+      ".oOUUUuNNNNuUUOOo.",
+      "..ouuUuuuuuuUuuo..",
       "...NNNNNllNNNNN...",
     ],
     acts: {
-      ...expressions(),
-      edit: [.6, [gaze(), [...gaze(0, true), [15, 8, "."], [17, 8, "."], [16, 8, "I"], [15, 7, "Y"], [17, 6, "Y"]]]],
-      run: [1, [[...gaze(1), [16, 7, "Y"]], [...gaze(1), [15, 6, "O"], [17, 6, "Y"]], gaze()]],
+      edit: [1.6, [0, 1, 2, 1].map(tighten)],
+      read: [3.2, [
+        [...gaze(0, true), ...foldedPlan, ...grip(4, 14), ...grip(12, 14)],
+        ...[-1, 0, 1].map((dx) => [...gaze(dx, true), ...blueprint,
+          ...line(5, 12, 2, "E"), ...line(11, 16, 2, "E"), [8 + dx, 14, "W"],
+          ...grip(2, 14), ...grip(14, 14)]),
+      ]],
+      search: [2.4, [0, 1, 2, 3].map(findTool)],
+      run: [1.4, [0, 1, 2, 1].map(turnSpanner)],
+      think: [2.4, workshop.think[1].map((dots, i) => [...dots, ...grip(2, 15),
+        [7, 6, "K"], [12, 6, "K"], ...paint(["RR.", ".R.", ".l.", ".I.", ".SS", ".ss", "I.I", "lIl"], 14, 5 + i % 2)])],
+      blocked: [1.4, workshop.blocked[1].map((patch, i) => [
+        ...patch, ...gaze(i ? 1 : -1, true), [7, 6, "h"], [10, 6, "h"],
+        ...spanner[0], ...grip(14, 12), ...grip(2, 14),
+        ...paint([".YY.", "YFFB", ".BB."], 1, 11),
+        ...paint(["R.R", ".R.", "R.R"], 0, 7), [3, 6 + i, "A"],
+      ])],
+      sleep: [2.4, workshop.sleep[1].map((patch) => [...patch, ...line(3, 5, 12, "O"),
+        ...line(3, 6, 13, "o"), ...crossedArms])],
     },
   },
   // Operator and fallback avatar.
   robot: {
     rows: [
-      "........YY........",
-      "........Ol........",
-      "....ggggIIIII.....",
-      "...gWIIIIIIIIl....",
-      "..gWlFFFFFFFFll...",
-      "..IIFKKKKKKKKFIl..",
-      ".UEIFKKKKKKKKFIlU.",
-      ".UEIFKKKKKKKKFIlU.",
-      ".uUlFKKKKKKKKFllu.",
-      "..llLFFFFFFFFLlL..",
-      "...lIIgIIIIIIlL...",
+      "..................",
+      "..................",
+      "....WgggggggII....",
+      "...WgIIIIIIIIIl...",
+      "..gWFFFFFFFFFFIl..",
+      ".UEIFKKKKKKKKKIlU.",
+      "EUWIKKKKKKKKKKIWEU",
+      "EUgIKKKKKKKKKKIgEU",
+      "uUEIFKKKKKKKKKIEUu",
+      ".uNgWgggIIIIIIlNu.",
+      "...lIIIIIIIIlll...",
       "......LLllLL......",
-      "..EUIggggIIIIlUE..",
-      ".EUuIFFFFFFFFluUE.",
-      ".UUulFKKKKKKFLuUU.",
-      ".uNulFFFFFFFFLuNu.",
-      ".II.LlllIIlllL.II.",
-      ".ll..NNNNNNNN..ll.",
+      "..EUgWWggggIglUE..",
+      ".EUuIFKKKKKKFluUE.",
+      ".uNlIFKKKKKKFllNu.",
+      "..L.lFFFFFFFFl.L..",
+      "....lIIgIIIIll....",
+      ".....NNNNNNNN.....",
     ],
     acts: {
-      ...expressions(visor),
-      edit: [.9, ["ACY", "CYA", "YAC"].map((c) => [...visor(), ...line(6, 14, 2, c[0]), ...line(8, 14, 2, c[1]), ...line(10, 14, 2, c[2])])],
-      run: [1.2, [1, 3, 5, 6].map((n) => [...visor(), ...line(8, 0, 2, n % 2 ? "R" : "Y"), ...line(6, 14, n, "A")])],
+      edit: [1.2, [1, 2, 3, 4].map(terminal)],
+      read: [2.4, [0, 1, 2, 1].map(hologram)],
+      search: [1.6, [0, 1, 2, 3].map(radar)],
+      run: [1.2, [0, 1, 2, 3].map((n) => [
+        ...antenna(0, n % 2 ? "W" : "A"), ...robotEyes(), ...pincers(15, 15), ...robotPanel(3 + n, "C"),
+        [8 + n, 14, "W"], [2, 12 + n, "A"], [15, 12 + n, "A"],
+      ])],
+      think: [3.2, [0, 1, 2, 3].map((n) => [
+        ...antenna([0, -2, 0, 2][n], n % 2 ? "g" : "A"), ...leds(["gA", "AA"], n === 1 ? -1 : 0),
+        ...[7, 9, 11].slice(0, n).map((x) => [x, 8, "E"]), ...robotPanel(2 + n), ...pincers(15, 15),
+      ])],
+      blocked: [1.6, ["R", "k", "R", "k"].map((c, i) => [
+        ...antenna(0, c), ...leds(["R.R", ".R.", "R.R"]), ...pincers(14, 14), ...robotPanel(6, c),
+        ...(i === 0 ? paint([".Y.", "YWO", ".O."], 14, 0) : []),
+      ])],
+      sleep: [3, [0, 1, 2, 3].map((n) => [
+        ...leds(["III"], 0, 2), ...pincers(15, 15), ...robotPanel(4 - n, "E"),
+        ...line(8, 1, n + 1, "l"), ...line(9 + n, 1, 2, n < 2 ? "E" : "L"),
+        ...(n ? zed(0) : []),
+      ])],
+      success: [1, [[...antenna(0, "C"), ...leds([".C.", "C.C"]), ...pincers(14, 14),
+        [7, 14, "C"], [8, 15, "C"], [9, 14, "C"], [10, 13, "C"]]]],
+      request: [1, [[...antenna(0, "Y"), ...leds(["gAg", "AKA", "gAg"]), ...pincers(14, 14), ...robotPanel(6, "Y")]]],
     },
   },
   // Conductor with a scarlet bow tie and baton.
@@ -1050,14 +1177,18 @@ function expressiveFace(rows, avatar, activity, frame) {
 function buddy(avatar, activity, id = "") {
   const sprite = BUDDIES[avatar] || BUDDIES.robot;
   if (!sprite) return "";
-  const expressive = ["developer", "planner", "designer", "inspector", "photographer"].includes(avatar) && !["sleep", "success"].includes(activity);
+  const expressive = ["developer", "planner", "designer", "inspector", "photographer", "mechanic"].includes(avatar) && !["sleep", "success"].includes(activity);
   const [seconds, frames] = sprite.acts[activity];
   const groups = frames.map((patch, i) => {
     const rows = sprite.rows.map((row) => row.split(""));
     patch.forEach(([x, y, colour]) => { if (rows[y] && x >= 0 && x < rows[y].length) rows[y][x] = colour; });
     const style = frames.length > 1 ? ` style="animation: f${frames.length} ${seconds}s step-end infinite; animation-delay: ${-(frames.length - i) % frames.length * seconds / frames.length}s"` : "";
     const grid = rows.map((row) => row.join(""));
-    return `<g class="f"${style}>${expressive ? expressiveFace(grid, avatar, activity, i) : pixels(grid)}</g>`;
+    if (sprite === BUDDIES.robot && activity !== "sleep") {
+      return `<g class="f"${style}><g class="robot-head">${pixels(grid.slice(0, 11))}</g>${pixels(grid.slice(11), 11)}</g>`;
+    }
+    const effort = avatar === "mechanic" && activity === "edit" && i === 2 ? ' transform="translate(.5 0)"' : "";
+    return `<g class="f"${effort}${style}>${expressive ? expressiveFace(grid, avatar, activity, i) : pixels(grid)}</g>`;
   }).join("");
   return `<span class="buddy${activity === "sleep" ? " asleep" : ""}" title="${activity}"${expressive ? faceTiming(avatar + id) : ""}><svg viewBox="0 0 ${sprite.rows.length} ${sprite.rows.length}" aria-hidden="true">${groups}</svg></span>`;
 }
@@ -1546,7 +1677,12 @@ const LEVELS = { read: "Solo mirar", board: "Tablero y proyectos", full: "Acceso
 let botAbout = null, botLevel = null, botKey = "";
 
 function botActivity(bot) {
-  if (!bot || !bot.busy) return "think";
+  if (!bot?.busy) {
+    if (bot?.proposal_state === "error" || bot?.messages?.at(-1)?.who === "error") return "blocked";
+    if (bot?.request) return "request";
+    if (bot?.proposal_state === "created") return "success";
+    return "think";
+  }
   return activityOf("working", { at: Date.now() / 1000, what: (bot.steps || []).slice(-1)[0] || "" });
 }
 
