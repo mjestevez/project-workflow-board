@@ -710,17 +710,17 @@ const photoLooks = expressions(() => []);
 const grip = (x, y) => paint(["SS", "ss"], x, y);
 const hub = paint(["...g...", "..III..", ".IFKFI.", "IIKYKlI", ".lFKFl.", "..lll..", "...I..."], 2, 11);
 
-// A raised open jaw, a diagonal stroke and a horizontal finish.
+// Swing left from the upright pose, keeping the handle in the same hand.
 const spanner = [
   paint([".W..I.", "WW..II", "gW..Il", ".gIIl.", "..Wl..", "..Rk..", "..Rk..", "..Rk..", "..Rk..", "..kk.."], 12, 6),
-  paint(["..WI...", ".WI...I", ".WI..Il", ".gIIIl.", ".Il....", "Rk.....", "Rk.....", "k......"], 11, 8),
-  paint(["......II.", ".....IWII", "....II...", "RRRgII...", "kkkILl...", ".....lIIl", "......ll."], 9, 10),
+  paint(["...WI...", "I...II..", "g...Il..", ".gIIIl..", "...Il...", "....Rk..", ".....Rk.", "......k."], 7, 8),
+  paint([".II........", "IIWI.......", "...II......", "...IIgRRRRk", "...lIllkkkk", "IIIl.......", ".ll........"], 3, 10),
 ];
 function turnSpanner(step) {
   return [
-    ...gaze(1, true), ...grip(2, 15), ...spanner[step],
-    ...grip([14, 11, 10][step], [13, 13, 14][step]),
-    ...paint([".Y.", "YFY", ".B."], 15, 12),
+    ...gaze(step === 0 ? 1 : -1, true), ...grip(2, 15), ...spanner[step],
+    ...grip(14 - step, 13),
+    ...paint([".Y.", "YFY", ".B."], 3, 12),
   ];
 }
 
@@ -965,7 +965,7 @@ const BUDDIES = {
         [7, 6, "K"], [12, 6, "K"], ...paint(["RR.", ".R.", ".l.", ".I.", ".SS", ".ss", "I.I", "lIl"], 14, 5 + i % 2)])],
       blocked: [1.4, workshop.blocked[1].map((patch, i) => [
         ...patch, ...gaze(i ? 1 : -1, true), [7, 6, "h"], [10, 6, "h"],
-        ...spanner[0], ...grip(14, 12 + i), ...grip(2, 14),
+        ...spanner[0], ...grip(14, 12), ...grip(2, 14),
         ...paint([".YY.", "YFFB", ".BB."], 1, 11),
         ...paint(["R.R", ".R.", "R.R"], 0, 7), [3, 6 + i, "A"],
       ])],
