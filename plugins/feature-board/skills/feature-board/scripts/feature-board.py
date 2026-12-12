@@ -1544,7 +1544,7 @@ def parse_agent_line(executor, event, now, roles, matchers=()):
 
     The orchestrator launches each role as a native subagent named after it: a launch places the item on the role's
     node, and the subagent's own steps are attributed to it (Claude: parent_tool_use_id; OpenCode: its child
-    session, read with `opencode session export`; Codex: the launch only)."""
+    session, read with `opencode session export`; Codex: tool activity from the guard)."""
     steps = []
     who_main = "Orquestador"
     if executor == "opencode":
@@ -1601,7 +1601,7 @@ def parse_agent_line(executor, event, now, roles, matchers=()):
     return [item for item in steps if item["what"]]
 
 
-def guard_launches(entries, roles, matchers, seen):
+def guard_launches(entries, roles, matchers, seen, include_steps=False):
     """Launch steps read from the board guard's log, for an executor whose stream does not report its subagents
     (Codex): a tool call by a role's subagent after one by another agent is that role's launch. seen keeps the last
     agent between reads."""
@@ -1611,6 +1611,12 @@ def guard_launches(entries, roles, matchers, seen):
         if agent and agent != seen.get("agent"):
             steps.append(launch_step(entry.get("at") or time.time(), "Orquestador", role_of(agent, matchers),
                                      {"description": roles[agent].get("label", agent)}))
+        if agent and include_steps:
+            what = entry.get("activity") or ("Ejecuta un comando" if entry.get("tool") == "Bash"
+                                             else describe_tool(entry.get("tool"), {}))
+            if entry.get("blocked"):
+                what = "Bloqueado · " + what
+            steps.append(step(entry.get("at") or time.time(), roles[agent]["label"], what))
         seen["agent"] = agent
     return steps
 
@@ -2741,6 +2747,7 @@ class Board:
         """Read one agent event stream and its subagents since the last check."""
         feed = self.feed(state, name)
         log = self.store / f"{name}.agent.jsonl"
+        items = []
         try:
             if log.stat().st_mtime >= feed["started"]:
                 with log.open("rb") as handle:
@@ -2752,26 +2759,27 @@ class Board:
                 items = [item for event in json_lines(chunk[:end].decode("utf-8", "replace"))
                          for item in parse_agent_line(self.args.executor, event, now, feed["roles"],
                                                       self.flow.matchers)]
-                if self.args.executor == "codex":
-                    items = sorted(items + self.guard_steps(feed, log), key=lambda item: item["at"])
-                for item in items:
-                    if item["who"] == "Orquestador" and name in self.roles:
-                        item["who"] = self.roles[name]
-                    if item.get("launch") in self.flow.roles and name == state["id"]:
-                        item["node"] = self.flow.launch_node(item["launch"], self.live_node(state)[0],
-                                                             self.placed(state))
-                    if item.get("launch") and item["node"] in self.flow.reportable:
-                        # A launch places the item on its role's node, for the trail as much as for the card.
-                        try:
-                            record_activity(name, item["node"], item["what"], self.flow.reportable,
-                                            cwd=self.root, step=True)
-                        except WorkflowError:
-                            pass
-                    self.add_step(feed, item)
-                    if name == state["id"]:
-                        self.avatars[name] = self.flow.step_avatar(item)
         except OSError:
             pass
+        # A child can be busy while the parent stream is silent or has not been created yet.
+        if self.args.executor == "codex":
+            items = sorted(items + self.guard_steps(feed, log), key=lambda item: item["at"])
+        for item in items:
+            if item["who"] == "Orquestador" and name in self.roles:
+                item["who"] = self.roles[name]
+            if item.get("launch") in self.flow.roles and name == state["id"]:
+                item["node"] = self.flow.launch_node(item["launch"], self.live_node(state)[0],
+                                                     self.placed(state))
+            if item.get("launch") and item["node"] in self.flow.reportable:
+                # A launch places the item on its role's node, for the trail as much as for the card.
+                try:
+                    record_activity(name, item["node"], item["what"], self.flow.reportable,
+                                    cwd=self.root, step=True)
+                except WorkflowError:
+                    pass
+            self.add_step(feed, item)
+            if name == state["id"]:
+                self.avatars[name] = self.flow.step_avatar(item)
         if feed["children"] and time.time() - feed["polled"] >= CHILD_POLL:
             feed["polled"] = time.time()
             for child_id, child in list(feed["children"].items())[-3:]:
@@ -2789,7 +2797,7 @@ class Board:
                     child["seen"] = max(item["at"] for item in steps)
 
     def guard_steps(self, feed, log):
-        """Codex reports no subagent launches in its stream: read them from the guard's log since the last check."""
+        """Read Codex child launches and tool requests since the previous poll."""
         guard = log.with_suffix(".guard.jsonl")
         try:
             with guard.open("rb") as handle:
@@ -2801,11 +2809,13 @@ class Board:
         feed["guard_offset"] += end
         entries = [entry for entry in json_lines(chunk[:end].decode("utf-8", "replace"))
                    if entry.get("at", 0) >= feed["started"]]
-        return guard_launches(entries, self.flow.roles, self.flow.matchers, feed["guard"])
+        return guard_launches(entries, self.flow.roles, self.flow.matchers, feed["guard"], include_steps=True)
 
     def add_step(self, feed, item):
         if item.get("child"):
             feed["children"].setdefault(item["child"]["id"], {"who": item["child"]["who"], "seen": item["at"]})
+        if item.get("launch"):
+            feed.setdefault("launch_times", []).append(item["at"])
         feed["steps"].append(item)
         del feed["steps"][:-300]
 
@@ -3555,7 +3565,7 @@ class Board:
         if self.closing == "now" or ident in self.stopping or self.pausing.get(ident) == "now":
             raise ExecutorError("La sesión se detuvo antes de aplicar su resultado")
         self.refresh_log(state, ident)
-        launches = sum(1 for item in self.feed(state)["steps"] if item.get("launch") and item["at"] >= began)
+        launches = sum(at >= began for at in self.feed(state).get("launch_times", []))
         with self.saving:
             info.update(session=session, at=time.time(), profile=profile, adopted=info.get("adopted", adopted),
                         uses=1 if session != resume else info.get("uses", 0) + 1)

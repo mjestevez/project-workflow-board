@@ -2125,6 +2125,35 @@ class OrchestratorTest(BoardCase):
         self.assertEqual(flow.orchestrator["avatar"], "conductor")
         self.assertNotEqual(flow.roles["validator"]["avatar"], "conductor")
 
+    def test_TECH_codex_child_activity_updates_the_card_without_parent_output(self):
+        self.board.args.executor = "codex"
+        self.board.register("example")
+        state = self.board.load("example")
+        now = time.time()
+        state.update(running="approve", started=now - 1, start_node="implementacion")
+        self.board.save(state)
+        log = self.board.store / "example.agent.guard.jsonl"
+
+        def request(at, activity):
+            return json.dumps({"at": at, "tool": "Bash", "agent": "implementer", "activity": activity})
+
+        log.write_text(request(now - 5, "Anterior") + "\n" + request(now, "Lee app.py") + "\n"
+                       + request(now + 1, "Ejecuta pruebas"), encoding="utf-8")
+        self.board.refresh_feed(state)
+        first = self.view()
+        self.assertEqual((first["agent"]["who"], first["agent"]["what"]), ("Implementador", "Lee app.py"))
+        self.assertEqual(first["avatar"], "developer")
+        with log.open("a", encoding="utf-8") as handle:
+            handle.write("\n")
+        self.board.refresh_feed(state)
+        self.board.refresh_feed(state)
+        view = self.view()
+        self.assertEqual(view["agent"]["what"], "Ejecuta pruebas")
+        self.assertEqual([row["what"] for row in view["feed"] if row["who"] == "Implementador"],
+                         ["Lee app.py", "Ejecuta pruebas"])
+        self.assertEqual(self.board.feed(state)["launch_times"], [now])
+        self.assertEqual(view["repairs"], 0)
+
     def test_TECH_codex_subagent_launches_come_from_the_guard_log(self):
         # codex exec --json reports no subagent launch, but the guard sees each subagent's name on its tool calls.
         self.board.args.executor = "codex"
@@ -2648,6 +2677,22 @@ class ReadGuardTest(unittest.TestCase):
         result = subprocess.run([sys.executable, str(GUARD)], input=json.dumps(payload), capture_output=True,
                                 encoding="utf-8", env={**os.environ, "FEATURE_BOARD_GUARD": json.dumps(self.config)})
         return result.returncode, result.stderr.strip()
+
+    def test_TECH_child_activity_does_not_log_command_arguments(self):
+        log = self.root / "activity.jsonl"
+        self.config["log"] = str(log)
+        for command, expected in [
+            ("cd src && sed -n '1,10p' private/app.py", "Lee app.py"),
+            (["bash", "-lc", "rg confidential src"], "Busca en el código"),
+            ("python3 -B tools/workflow.py verify-handoff example --actor implementer",
+             "Ejecuta workflow verify-handoff"),
+            ("TOKEN=confidential npm test", "Ejecuta pruebas"),
+            ("curl -H 'Authorization: confidential' https://example.invalid", "Ejecuta un comando"),
+        ]:
+            self.guard("Bash", {"command": command}, agent="implementer")
+            self.assertEqual(json.loads(log.read_text().splitlines()[-1])["activity"], expected)
+        self.assertNotIn("confidential", log.read_text())
+        self.assertNotIn("private/", log.read_text())
 
     def test_TECH_the_board_owns_git_specs_and_system_commands(self):
         self.config.update(block_git=True, protected=["docs/specs/"], system=["brew", "sudo", "npm install -g"],

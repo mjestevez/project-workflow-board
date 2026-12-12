@@ -379,11 +379,79 @@ def number(text):
     return int(match[0]) if match else 10
 
 
+def activity_file(value):
+    """Keep only a source file's basename, never a path, URL or arbitrary argument."""
+    if not isinstance(value, str) or "://" in value:
+        return ""
+    name = Path(value).name
+    return name if re.fullmatch(r"[\w.-]{1,90}\.(?:py|js|ts|tsx|vue|html|css|md|swift|java|kt|sh|json|yaml|yml)", name) else ""
+
+
+def activity(tool, data):
+    """Describe a tool request without persisting commands, prompts, search terms or patch contents."""
+    tool = str(tool).lower()
+    data = data if isinstance(data, dict) else {}
+    if tool in READ_TOOLS:
+        return "Lee una captura" if tool == "view_image" else "Lee un fichero"
+    if tool in {"apply_patch", "edit", "write"}:
+        patch = data.get("patch") or data.get("input")
+        match = re.search(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$", patch, re.M) if isinstance(patch, str) else None
+        target = activity_file(match[1] if match else data.get("file_path"))
+        return "Edita " + (target or "ficheros")
+    if tool not in SHELL_TOOLS:
+        return "Usa una herramienta"
+    command = data.get("command") or data.get("cmd")
+    if isinstance(command, list) and all(isinstance(word, str) for word in command):
+        command = shlex.join(command)
+    if not isinstance(command, str):
+        return "Ejecuta un comando"
+    try:
+        # Unwrap the executor's shell and skip setup such as cd before the actual operation.
+        for _ in range(2):
+            lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>")
+            lexer.whitespace_split = True
+            words = next((w for w, _ in split(lexer) if w and w[0] not in {"cd", "export", "set"}), [])
+            while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
+                words.pop(0)
+            if not words:
+                return "Ejecuta un comando"
+            exe = Path(words[0]).name
+            if exe not in {"sh", "bash", "zsh"} or len(words) < 3 or words[1] not in {"-lc", "-c"}:
+                break
+            command = words[2]
+    except ValueError:
+        return "Ejecuta un comando"
+    if exe in {"rg", "grep", "find", "ls", "fd"}:
+        return "Busca archivos" if exe in {"find", "ls", "fd"} or "--files" in words else "Busca en el código"
+    if exe in WHOLE_FILE | {"head", "tail", "sed"}:
+        return "Lee " + (activity_file(words[-1]) or "un fichero")
+    if exe == "git" and len(words) > 1 and words[1] in {"diff", "status", "log", "show", "ls-files"}:
+        return "Consulta git " + words[1]
+    if re.fullmatch(r"python(?:3(?:\.\d+)?)?", exe):
+        for index, word in enumerate(words[:-1]):
+            if Path(word).name == "workflow.py" and words[index + 1] in {
+                    "context", "gate", "verify-handoff", "check-visual", "check-tests", "check-delta",
+                    "handoff", "status", "log", "evidence", "revision", "check-role", "close"}:
+                return "Ejecuta workflow " + words[index + 1]
+    if any(Path(word).name == "dump_portal_screens.py" for word in words):
+        return "Ejecuta la captura de pantallas"
+    if exe in {"apply_patch", "patch"}:
+        return "Edita ficheros"
+    if any(Path(word).name == "init.sh" or Path(word).name.startswith("test_") or
+           word in {"pytest", "unittest", "test", "test:e2e", "integrationTest"} for word in words):
+        return "Ejecuta pruebas"
+    if exe in {"python", "python3", "node", "gradlew", "npm", "npx", "pnpm", "swift", "bash"}:
+        return "Ejecuta " + exe
+    return "Ejecuta un comando"
+
+
 def record(config, payload, reason, notes=()):
     if not config.get("log"):
         return
     entry = {"at": time.time(), "tool": payload.get("tool_name") or payload.get("tool"), "agent": agent_of(payload),
              "blocked": bool(reason), "reason": reason or ""}
+    if entry["agent"]:
+        entry["activity"] = activity(entry["tool"], payload.get("tool_input") or payload.get("args"))
     if notes:
         entry["notes"] = list(notes)
     try:

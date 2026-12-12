@@ -14,6 +14,10 @@ El selector **Autonomía** usa los modos del manifest. Puedes cambiarlo cuando n
 
 Si un servicio existente pasa `--jobs` en su comando de arranque, retira ese argumento al actualizar y configura el límite en el tablero.
 
+## Actividad de los subagentes
+
+En una tarea en marcha, la tarjeta muestra el último paso y la pestaña **Agente** conserva los últimos 40. Para Codex, el tablero identifica el rol y resume cada solicitud de herramienta, incluso mientras el orquestador espera. Por ejemplo, puede mostrar «Implementador · Lee app.py» o «Validador · Ejecuta pruebas». El paso indica el inicio de la acción. El resultado de las pruebas se consulta en la validación.
+
 ## Historial de reparaciones
 
 La pestaña **Reparaciones** muestra las devoluciones funcionales y visuales del registro de entregas de la tarea, incluso después de archivarla. Los reenvíos con los mismos hallazgos antes de una nueva entrega y los informes incompletos se muestran por separado y quedan fuera del contador de rondas. Para tareas antiguas sin entregas registradas se conserva el historial del tablero.
