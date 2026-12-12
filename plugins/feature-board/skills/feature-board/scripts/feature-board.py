@@ -173,7 +173,10 @@ READ_COMMANDS = ("ls", "cat", "head", "tail", "grep", "rg", "find", "wc", "stat"
                  "docker ps", "docker version", "docker info")
 SYSTEM_COMMANDS = ("sudo", "su", "brew", "apt", "apt-get", "dnf", "yum", "pacman", "port", "snap", "softwareupdate",
                    "installer", "launchctl", "systemctl", "chsh", "defaults write", "npm install -g", "npm i -g",
-                   "pnpm add -g", "pip install", "pip3 install", "pipx install")
+                   "pnpm add -g", "pip install", "pip3 install", "pipx install", "pip download", "pip3 download",
+                   "python -m pip", "python3 -m pip", "uv pip", "uv add", "uv tool install", "npm install", "npm i",
+                   "npm ci", "pnpm install", "pnpm add", "yarn add", "yarn install", "bun add", "bun install",
+                   "npx playwright install", "playwright install", "gem install", "cargo install", "go install")
 
 
 class WorkflowError(Exception):

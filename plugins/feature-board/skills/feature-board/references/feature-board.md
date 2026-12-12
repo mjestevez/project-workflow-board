@@ -49,7 +49,7 @@ Inside a turn the orchestrator launches each role as a native subagent of the ex
 
 **Budgets.** The manifest's `budgets` give each feature's role launches, agent minutes and tokens, and each turn's minutes. The board does not stop an item that spent one: each turn's prompt states the budget left and the ones spent, and the orchestrator asks the user whether to extend them. The user's answer to that question extends them, adding the whole budget again. The final review shows the `problems` that `check-evidence` reports beside the known failures, the manual scenarios and the deferred items.
 
-**System commands.** Agents may run the project-local installs under `## Setup` in `ENVIRONMENT.md`. A system install or command (`sudo`, package managers, global installs, `curl | sh`) is blocked by the guard: the orchestrator ends its turn asking for it with the exact command, and the card shows it with *Permitir esta orden*, which leaves a one-time permit for that exact command and resumes the session to run it.
+**System commands.** Agents may run the project-local installs `## Setup` in `ENVIRONMENT.md` listed at the item's base (a line added during the item needs the user's permission). A system install or command (`sudo`, package managers, global installs, `curl | sh`) and any download (a fetcher, package manager or interpreter given an address that is not local) are blocked by the guard: the orchestrator ends its turn asking for it with the exact command, and the card shows it with *Permitir esta orden*, which leaves a one-time permit for that exact command and resumes the session to run it.
 
 **Decisions.** The orchestrator records each decision it takes on its own with the workflow's `decide` command (`decisions.jsonl` in the feature folder); the card's *Decisiones* tab lists them.
 
@@ -121,7 +121,7 @@ Every session runs with the board guard (`scripts/read_guard.py`), which every e
 - Git: blocks `commit`, `push`, `reset`, `rebase`, `merge`, `switch`, `checkout` of a branch and the like, including after global options such as `git -C`; the board owns Git.
 - `docs/specs/`: blocks edits there; only the close changes them.
 - The integration backend: lets stopping or tearing it down run and records it in the log (`notes`); the board starts it again before the next role.
-- System commands: blocks the manifest's system commands and `curl | sh`, except the `## Setup` commands and a command the user allowed once.
+- System commands: blocks the manifest's system commands, `curl | sh` and downloads from addresses that are not local, except the `## Setup` commands and a command the user allowed once.
 - Reads, per role by the subagent's name: more than `max_read_lines` lines of a file at once, with the read tool or with `cat`, `nl`, `head`, `tail` or `sed -n`; reading again lines already read in the session from an unchanged file; and files that match `deny_read`.
 
 The guard records every call it checks, with the agent, in `<id>.agent.guard.jsonl`. `scripts/probe-read-guard.py` and `scripts/probe-subagents.py` check a real executor: that it calls the guard, and that it defines and launches the board's subagents with their names.

@@ -12,8 +12,10 @@ would:
 - with `block_git`, change the branch or its history (`git commit`, `push`, `reset`, `rebase`, `merge`, `switch`,
   `checkout` of a branch...): the board owns Git;
 - with `protected`, edit a file under those folders (`docs/specs/`): only the board's close changes them;
-- with `system`, run a system install or command (`sudo`, `brew`, global installs...), unless it is one of the
-  `setup` commands of ENVIRONMENT.md or the user allowed that exact command once: the board then leaves a permit
+- with `system`, run a system install or command (`sudo`, `brew`, global installs...), or download from the network:
+  a fetcher, package manager or interpreter (`curl`, `wget`, `pip`, `npm`, `python`, `node`...) given an address
+  that is not local, such as a script that fetches packages from PyPI into a temporary folder. Unless it is one of
+  the `setup` commands of ENVIRONMENT.md or the user allowed that exact command once: the board then leaves a permit
   file in `permits`, which the guard consumes.
 
 With `protect_backend` it lets a command that stops or tears down the worktree's integration backend
@@ -54,7 +56,11 @@ GIT_CHANGES = {"commit", "push", "reset", "rebase", "merge", "switch", "cherry-p
                "update-ref", "tag", "filter-branch", "worktree"}
 GIT_REASON = ("The board owns Git: never commit, push, reset, rebase, merge or switch branches. Leave the changes in "
               "the worktree; the board checks them and commits after your turn.")
-SYSTEM_REASON = ("`{command}` is a system install or command, which needs the user's permission. End your turn with "
+# Programs that can fetch from the network when given an address, and the addresses that stay on this host.
+FETCHERS = re.compile(r"curl|wget|aria2c|https?|httpie|pip[0-9.]*|pipx|uv|npm|npx|pnpm|yarn|bun|deno|node|"
+                      r"python[0-9.]*|ruby|perl|php|gem|cargo|go|git")
+REMOTE = re.compile(r"\b(?:https?|ftp)://(?!(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])(?:[:/]|$))", re.I)
+SYSTEM_REASON = ("`{command}` is a system install, a download or a system command, which needs the user's permission. End your turn with "
                  "wait user, the exact command in command and why it is needed; the board asks the user and, if they "
                  "allow it, lets that exact command run once.")
 
@@ -324,8 +330,9 @@ class Guard:
             if program in {"curl", "wget"} and separator == "|":
                 piped_from_network = True
                 continue
-            if (piped_from_network and program in {"sh", "bash", "zsh"}) or (system and line not in setup and any(
-                    line == item or line.startswith(item + " ") for item in system)):
+            downloads = bool(system) and FETCHERS.fullmatch(program) and REMOTE.search(line)
+            if (piped_from_network and program in {"sh", "bash", "zsh"}) or (system and line not in setup and (downloads or any(
+                    line == item or line.startswith(item + " ") for item in system))):
                 if self.permitted(text):
                     return None
                 return SYSTEM_REASON.format(command=normalized(text))
