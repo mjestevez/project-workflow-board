@@ -24,5 +24,19 @@
     "path": "docs/features/archive/cerrar-sesion-rojo",
     "created": "2026-12-12",
     "closed": "2026-12-12"
+  },
+  {
+    "id": "proponer-features-desde-tablero",
+    "title": "Proponer features desde el tablero",
+    "areas": [
+      "contrato-y-admision",
+      "ejecucion-y-revision"
+    ],
+    "depends_on": [],
+    "status": "draft",
+    "visual": true,
+    "path": "docs/features/proponer-features-desde-tablero",
+    "created": "2026-12-12",
+    "closed": null
   }
 ]
