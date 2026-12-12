@@ -112,7 +112,7 @@ class VisualSystem(HttpBoard, BoardCase):
             page.locator("#panel.open").wait_for()
             check_widths()
             page.locator("#p-close").click()
-            self.assertEqual(page.locator("#bot-open").evaluate(style)[3], "rgb(255, 101, 246)")
+            self.assertEqual(page.locator("#bot-open").evaluate(style)[3], "rgb(105, 202, 255)")
             page.locator("#bot-open").click()
             page.locator("#bot.open").wait_for()
             check_widths()

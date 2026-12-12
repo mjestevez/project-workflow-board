@@ -4,7 +4,7 @@ La [captura del README](docs/tablero-demo.png) sirve de referencia visual para e
 
 - **Tablero.** Mostrar el grafo del manifiesto como recorrido de trabajo. Las tarjetas y avatares muestran dónde está cada elemento y qué rol actúa. La revisión debe acercar actividad, resultados y acciones de puerta a la tarjeta correspondiente.
 - **Portal.** La navegación separa tableros y agentes. Mostrar primero las instancias activas y mantener a mano las acciones de abrir, configurar y cerrar.
-- **Identidad.** Conserva el fondo oscuro, la cuadrícula y las superficies originales. Concentra el neón en iconos, textos, bordes y conexiones, con el interior de los nodos oscuro. Reserva los tonos apagados para controles inactivos. Usa cian para las acciones disponibles, magenta para el operador y violeta para acciones secundarias. El portal usa cian `#2ef2ff`, ámbar `#ffc53d`, rojo `#ff7890` y verde `#3dff9e`, con Space Grotesk para la interfaz y JetBrains Mono para datos técnicos.
+- **Identidad.** Conserva el fondo oscuro, la cuadrícula y las superficies originales. Concentra el neón en iconos, textos, bordes y conexiones, con el interior de los nodos oscuro. Reserva los tonos apagados para controles inactivos. Usa cian para las acciones disponibles, azul para el operador y violeta para acciones secundarias. El portal usa cian `#2ef2ff`, ámbar `#ffc53d`, rojo `#ff7890` y verde `#3dff9e`, con Space Grotesk para la interfaz y JetBrains Mono para datos técnicos.
 - **Accesibilidad.** Mantener etiquetas en las acciones y acompañar los colores de estado con texto o iconos. Preservar el foco visible, la navegación por teclado y la preferencia por movimiento reducido al cambiar componentes.
 
 ## Catálogo visual
@@ -22,7 +22,7 @@ Prueba los botones con el teclado, cambia el estado de una tarea, abre su detall
 | Identidad y navegación | Marca, versión, título, enlaces, `.nav-item`, `.tabs`, `.tab` |
 | Distribución | `.shell`, rejillas, `.form-stack`, `.field-grid`, `.actions` |
 | Superficies | `.card` para proyectos y agentes, `.chip` para tareas, `.panel` para detalle y operador, `dialog.dialog` para confirmar |
-| Acciones | `.action` en cian o con `primary`, `secondary`, `launch`, `connect`, `warning` o `danger`. Usar `compact` para la densidad e `.icon` para los símbolos |
+| Acciones | `.action` en cian o con `primary`, `secondary`, `launch`, `operator`, `connect`, `warning` o `danger`. Usar `compact` para la densidad e `.icon` para los símbolos |
 | Campos | Etiqueta, entrada, selector, casilla, número y texto multilínea |
 | Estado y datos | `.badge` para el estado, `.pill` para pares de dato y valor, `.metadata` para información técnica |
 | Mensajes | `.feedback`, `.notice`, `.empty` y estados de error |
