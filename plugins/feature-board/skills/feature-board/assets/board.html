@@ -1042,6 +1042,7 @@ async function renderBody(f) {
   const notes = f.review_notes || {};
   const list = (items) => `<ul>${items.map((item) => `<li>${esc(typeof item === "string" ? item : `${item.key}: ${item.reason || ""}`)}</li>`).join("")}</ul>`;
   if (f.status === "approval" && tab === "summary") {
+    if ((f.gate_problems || []).length) notice += `<div class="notice diag"><b>Problemas que encontraron las comprobaciones de la puerta</b> (el tablero no bloquea: decide tú)${list(f.gate_problems)}</div>`;
     if ((notes.problems || []).length) notice += `<div class="notice diag"><b>Problemas que informa la evidencia</b> (check-evidence)${list(notes.problems)}</div>`;
     if ((notes.known_failures || []).length) notice += `<div class="notice diag"><b>Fallos que ya estaban en la rama base</b> (aceptados con su prueba)${list(notes.known_failures)}</div>`;
     if ((notes.manual || []).length) notice += `<div class="notice diag"><b>Pruébalo tú: escenarios manuales</b>${list(notes.manual)}</div>`;

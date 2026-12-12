@@ -325,27 +325,25 @@ class BoardTest(BoardCase):
                     "- **Verdict:** Accept\n", "* Verdict: `accept`\n", "- Veredicto: aceptado\n",
                     "```md\n- Verdict: revise\n```\n- Verdict: accept\n"]
         for text in accepted:
-            board_module.require_accept(text)
+            self.assertEqual(board_module.accept_problems(text), [])
         rejected = {"# Validation\n": "no tiene la línea",
                     "- Verdict: revise\n": "línea 1: «- Verdict: revise»",
                     "- Verdict: block\n": "«- Verdict: block»",
                     "- Verdict: accept\n- Verdict: revise\n": "2 veredictos (líneas 1, 2)",
                     "```md\n- Verdict: accept\n```\n": "no tiene la línea"}
         for text, message in rejected.items():
-            with self.assertRaises(board_module.WorkflowError) as error:
-                board_module.require_accept(text)
-            self.assertIn(message, str(error.exception))
+            self.assertIn(message, " ".join(board_module.accept_problems(text)))
 
-    def test_TECH_missing_accept_stops_review_until_fixed(self):
+    def test_TECH_missing_accept_is_a_fact_for_the_user_at_the_gate(self):
         self.verdict = "- Verdict: revise\n"
         self.act("start")
         state = self.act("approve")
-        # A gate check that fails goes back to the orchestrator twice; then the item stops for the user.
-        self.assertEqual([kind for kind, _ in self.calls].count("correction"), 2)
-        self.assertIn("«- Verdict: revise»", self.calls[-1][1])
-        self.assertIn("no corrigió", state["error"])
-        (Path(state["path"]) / "docs/features/example/validation.md").write_text("- Verdict: **accept**\n")
-        self.assertEqual(self.act("retry")["stage"], "implementation")
+        # A gate check that finds a problem refuses nothing: the item rests at the gate and the user sees it.
+        self.assertEqual([kind for kind, _ in self.calls].count("correction"), 0)
+        self.assertNotIn("error", state)
+        self.assertEqual((state["stage"], state["waiting"]), ("implementation", "approval"))
+        self.assertIn("«- Verdict: revise»", " ".join(self.view()["gate_problems"]))
+        self.assertEqual(self.view()["status"], "approval")
 
     def test_TECH_blocked_question_and_error_retry(self):
         self.block_next = True
@@ -425,18 +423,22 @@ class BoardTest(BoardCase):
         self.assertEqual(self.board.ensure_ready(state, self.root, values)["state"], "ready")
         self.assertEqual(state["environment"]["state"], "ready")
         self.assertTrue(state["environment"]["projects"][0].startswith(state["environment"]["prefixes"][0]))
-        # The implementer tries to stop it: the guard blocks the command. The workflow's stop without the board's
-        # variable (stripped even when the board's own process has it) still runs, and says so as a warning.
+        # The implementer stops it: the guard lets the command run and records it in its log. The workflow's stop
+        # without the board's variable (stripped even when the board's own process has it) runs, and says so as a
+        # warning.
+        log = self.root / "guard.jsonl"
         guard = subprocess.run([sys.executable, str(board_module.GUARD)], input=json.dumps(
             {"tool_name": "Bash", "tool_input": {"command": "bash web/tools/worktree-integration.sh stop"},
              "session_id": "s", "cwd": str(self.root)}), capture_output=True, encoding="utf-8",
-            env={**os.environ, "FEATURE_BOARD_GUARD": json.dumps({"protect_backend": True})})
-        self.assertEqual(guard.returncode, 2)
-        self.assertIn("board owns", guard.stderr)
+            env={**os.environ, "FEATURE_BOARD_GUARD": json.dumps({"protect_backend": True, "log": str(log)})})
+        self.assertEqual(guard.returncode, 0)
+        entry = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertFalse(entry["blocked"])
+        self.assertIn("starts it again", entry["notes"][0])
         with patch.dict(os.environ, {board_module.ENV_OWNER: "1"}):
             outside = json.loads(self.board.workflow(self.root, "integration-stop"))
         self.assertIn(board_module.ENV_OWNER, outside["warnings"][0])
-        self.assertIn("integration-stop", " ".join(board_module.BOARD_RULES.split()))
+        self.assertIn("starts it again before the next role", " ".join(board_module.BOARD_RULES.split()))
         # It falls anyway between stages: ensure_ready brings it back before the validator.
         home = Path(self.board.environment_records()[0]) / next(
             path.parent.name for path in self.board.environment_records()[0].glob("*/env.json"))
@@ -1866,6 +1868,30 @@ class OrchestratorTest(BoardCase):
         self.assertEqual([kind for kind, _ in self.calls], ["start", "approve"])
         self.assertEqual((state["stage"], self.view()["status"]), ("implementation", "approval"))
         self.assertTrue((Path(state["path"]) / "app.txt").exists())
+
+    def test_EJE_002_an_automatic_gate_with_problems_waits_for_the_user(self):
+        self.board.update_settings({"mode": "review"})
+        with patch.object(self.board, "gate_records", return_value=({}, ["validation.md: falta el veredicto"])):
+            state = self.act("start")
+        self.assertEqual([kind for kind, _ in self.calls], ["start"])
+        self.assertEqual((state["stage"], self.view()["status"]), ("design", "approval"))
+        self.assertEqual(self.view()["gate_problems"], ["validation.md: falta el veredicto"])
+        self.assertEqual(self.act("approve")["stage"], "implementation")
+        self.assertEqual(self.view()["gate_problems"], [])
+
+    def test_EJE_002_a_close_states_what_changed_since_the_approval_and_closes(self):
+        self.act("start")
+        state = self.act("approve")
+        path = Path(state["path"])
+        (path / "late.txt").write_text("x", encoding="utf-8")
+        self.git("add", "late.txt", cwd=path)
+        self.git("commit", "-m", "chore: late", cwd=path)
+        self.board.turn = board_module.Board.turn.__get__(self.board)
+        with patch.object(board_module, "execute"):
+            state = self.act("approve")
+        self.assertEqual(state["stage"], "done", state.get("error"))
+        self.assertIn("El HEAD del worktree no coincide con el último candidato", state["close_problems"])
+        self.assertTrue(any(item["event"] == "close_problems" for item in state["history"]))
 
     def test_EJE_001_the_orchestrator_adopts_an_item_an_earlier_board_started(self):
         self.board.turn = board_module.Board.turn.__get__(self.board)

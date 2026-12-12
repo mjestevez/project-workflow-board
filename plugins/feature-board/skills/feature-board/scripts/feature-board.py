@@ -120,8 +120,8 @@ BOARD_RULES = (
     "at the same time in their own worktrees: their status never blocks this one. Never commit, "
     "switch branches or integrate: the board owns Git and closing. Leave checked changes in the worktree. "
     "The board also owns this worktree's integration backend: it starts it before your turn and keeps it up for "
-    "the next role, so never stop, restart or tear it down (no `worktree-integration.sh stop`, `docker compose "
-    "down`, `docker stop` or `integration-stop`); if it fails, report it as a blocker. "
+    "the next role, so you need not stop, restart or tear it down; if you do, it starts it again before the next "
+    "role. If it fails, report it as a blocker. "
     "When you stop to ask the user, put the question in details and two to four short answers in options, one per "
     "line, your recommended answer first; otherwise leave options empty."
 )
@@ -245,14 +245,17 @@ def validation_verdicts(text):
     return verdicts
 
 
-def require_accept(text):
+def accept_problems(text):
+    """What keeps validation.md from stating one accept verdict, as facts for the user."""
     expected = "«- Verdict: accept»"
     verdicts = validation_verdicts(text)
-    require(verdicts, f"validation.md no tiene la línea del veredicto. Esperada: {expected}")
-    require(len(verdicts) == 1, f"validation.md tiene {len(verdicts)} veredictos (líneas "
-            f"{', '.join(str(number) for number, _, _ in verdicts)}); debe haber uno solo: {expected}")
+    if not verdicts:
+        return [f"validation.md no tiene la línea del veredicto. Esperada: {expected}"]
+    if len(verdicts) > 1:
+        return [f"validation.md tiene {len(verdicts)} veredictos (líneas "
+                f"{', '.join(str(number) for number, _, _ in verdicts)}); se esperaba uno solo: {expected}"]
     number, line, verdict = verdicts[0]
-    require(verdict == "accept", f"validation.md, línea {number}: «{line}»; se esperaba {expected}")
+    return [] if verdict == "accept" else [f"validation.md, línea {number}: «{line}»; se esperaba {expected}"]
 
 
 def command(*args, cwd, stdin=None, timeout=120, env=None, check=True):
@@ -917,7 +920,7 @@ def attempt(executor, prompt, schema, path, timeout, log, title="Feature board",
     session; guard_settings: the whole board guard configuration, replacing the one built from the limits."""
     agent_args, opencode_agents = agents or ([], None)
     limits, limited_env = bot_access(executor, access["level"], access["dirs"]) if access else (None, None)
-    # Every board role also gets the guard's backend protection: no session stops the integration backend.
+    # Every board role also gets the guard's backend note: a session that stops the integration backend is logged.
     guard = guard_settings or ({"max_lines": max_read_lines, "deny_read": list(deny_read), "protect_backend": True}
                                if (max_read_lines or deny_read or not access) else None)
     if executor == "codex":
@@ -2489,6 +2492,7 @@ class Board:
                 "summary": state.get("summary", ""), "branch": state["branch"],
                 "command": state.get("command", "") if status == "blocked" else "",
                 "decisions": self.decisions(state), "review_notes": state.get("review_notes") or {},
+                "gate_problems": state.get("gate_problems") or [],
                 "unrelated": state.get("unrelated", []),
                 "artifacts": self.artifacts(state),
                 "updated": state.get("updated", 0), "ended_at": state.get("ended_at"),
@@ -3420,7 +3424,9 @@ class Board:
                 raise Correction(f'wait approval needs gate, one of {", ".join(self.flow.gates)}')
             self.request_gate(state, path, gate, result)
             again = state.get("reapprove") == gate
-            if not (again or gate in self.mode(state).get("auto_gates", ())) or self.closing == "now":
+            # With problems the board's checks found, the gate waits for the user even in an automatic mode.
+            if not (again or gate in self.mode(state).get("auto_gates", ())) or self.closing == "now" \
+                    or state.get("gate_problems"):
                 return None
             self.record(state, "start", self.flow.rest[gate], "Ya aprobada: se cierra tras actualizar con "
                         + self.base if again else "Avance automático", "approve")
@@ -3685,12 +3691,9 @@ class Board:
         return files
 
     def request_gate(self, state, path, gate, result):
-        """Run the manifest's checks of a gate the orchestrator requests; on success the item rests there."""
-        try:
-            records = self.gate_records(state, path, gate)
-        except WorkflowError as problem:
-            raise Correction(f"the board's checks of the {gate} gate failed: {problem}. Resolve it with the roles as "
-                             "the guide says, then request the approval again.") from problem
+        """Run the manifest's checks of a gate the orchestrator requests and rest the item there: what the checks
+        find goes to the user with the approval, as facts; the board refuses nothing."""
+        records, problems = self.gate_records(state, path, gate)
         subject = result["subject"] or state.get("subject", "")
         closing = self.flow.gate_actions.get(gate, {}).get("close")
         if closing and not subject:
@@ -3698,19 +3701,23 @@ class Board:
                              f'{self.flow.subject.get("rule", SUBJECT_RULE)}')
         if closing and self.flow.handoffs:
             self.record_candidate(state, path, records)
+        state["gate_problems"] = problems
         state.update(stage=gate, records=records, subject=subject, waiting="approval",
                      head=self.git("rev-parse", "HEAD", cwd=path), summary=result["summary"] or state.get("summary", ""))
         state.pop("approved", None)
         self.save(state)
 
     def gate_records(self, state, path, gate):
-        """Run the manifest's checks of a gate on the worktree as it is; return the values they record."""
+        """Run the manifest's checks of a gate on the worktree as it is; return the values they record and the
+        problems they found."""
         fork = self.git("merge-base", "HEAD", self.base, cwd=path)
         files = self.git("diff", "--name-only", "--no-renames", fork, "HEAD", cwd=path).splitlines()
-        records = {}
+        records, problems = {}, []
         for item in self.flow.checks.get(gate, []):
-            records.update(self.check(state, path, item, files))
-        return records
+            found, issues = self.check(state, path, item, files)
+            records.update(found)
+            problems += issues
+        return records, problems
 
     def record_candidate(self, state, path, records):
         """Bind the candidate the user approves to the worktree's head, its base and the evidence the checks read."""
@@ -3726,7 +3733,7 @@ class Board:
         """The board's part of a gate approval: its commands, or updating the branch and closing the item.
         Returns the orchestrator event that follows, or None when the item closed."""
         spec = self.flow.gate_actions.get(gate, {})
-        state["approved"] = {"gate": gate, "at": time.time()}
+        state["approved"] = {"gate": gate, "at": time.time(), "problems": state.pop("gate_problems", None) or []}
         state.pop("waiting", None)
         state.pop("reapprove", None)
         if spec.get("close"):
@@ -3793,27 +3800,35 @@ class Board:
         return {"passed": bool(output.get("passed")), "details": str(output.get("details", ""))[-1500:]}
 
     def check(self, state, path, item, files=()):
-        """Run one check the manifest declares; return the values it records, if any."""
+        """Run one check the manifest declares; return the values it records and the problems it found."""
         values, kind = self.flow.values(state["id"]), item["type"]
         if kind == "command":
-            output = self.cli(path, item["run"], values)
-            for field, expected in item.get("expect", {}).items():
-                require(isinstance(output, dict) and output.get(field) == expected,
-                        item.get("message", f'{item["run"]}: se esperaba {field} = {expected!r}'))
-            return {name: output[field] for name, field in item.get("record", {}).items()}
+            try:
+                output = self.cli(path, item["run"], values)
+            except WorkflowError as error:
+                return {}, [f'{item["run"]}: {error}']
+            problems = [item.get("message", f'{item["run"]}: se esperaba {field} = {expected!r}')
+                        for field, expected in item.get("expect", {}).items()
+                        if not (isinstance(output, dict) and output.get(field) == expected)]
+            if isinstance(output, dict):
+                problems += [str(problem) for problem in output.get("problems") or []]
+            records = {name: output.get(field) for name, field in item.get("record", {}).items()} \
+                if isinstance(output, dict) else {}
+            return records, list(dict.fromkeys(problems))
         if kind == "status":
             current = self.item_status(path, state["id"])
-            require(current == item["status"], fill(item.get("message", "Está en «{current}»; esta revisión "
-                                                                       "requiere «{status}» en {index}"),
-                                                    current=current, status=item["status"], **values))
+            if current != item["status"]:
+                return {}, [fill(item.get("message", "Está en «{current}»; esta revisión requiere «{status}» en "
+                                                     "{index}"), current=current, status=item["status"], **values)]
         elif kind == "accepted":
             record = fill(item["file"], **values)
-            require((path / record).is_file(), f"Falta {record} (registro del validador)")
-            require_accept((path / record).read_text(encoding="utf-8"))
+            if not (path / record).is_file():
+                return {}, [f"Falta {record} (registro del validador)"]
+            return {}, accept_problems((path / record).read_text(encoding="utf-8"))
         elif kind == "only-paths":
-            require(self.within(files, item["paths"], values),
-                    item.get("message", "The stage changed files outside its allowed paths"))
-        return {}
+            if not self.within(files, item["paths"], values):
+                return {}, [item.get("message", "The stage changed files outside its allowed paths")]
+        return {}, []
 
     def within(self, files, paths, values):
         prefixes = tuple(fill(prefix, **values) for prefix in paths)
@@ -4100,16 +4115,26 @@ class Board:
                 require(head == previous or self.git("rev-parse", "HEAD^", cwd=path) == previous,
                         "El cierre interrumpido ya no corresponde al candidato aprobado")
                 self.cli(path, self.flow.close["resume"], values)
-        require(recovering or head == previous, "El HEAD del worktree no coincide con el último candidato")
+        # The user's approval closes the item as it is: what differs from the candidate they approved is stated,
+        # in the item's notes and its trail, not refused.
+        problems = []
+        if not recovering and head != previous:
+            problems.append("El HEAD del worktree no coincide con el último candidato")
         if self.flow.handoffs and not recovering:
             approval = state.get("candidate") or {}
-            require(approval.get("head") == head and approval.get("base") == self.git("rev-parse", self.base)
-                    and approval.get("tree") == self.git("rev-parse", "HEAD^{tree}", cwd=path),
-                    "La aprobación requiere volver a validar el candidato y su base")
+            if not (approval.get("head") == head and approval.get("base") == self.git("rev-parse", self.base)
+                    and approval.get("tree") == self.git("rev-parse", "HEAD^{tree}", cwd=path)):
+                problems.append("El candidato o su base cambiaron desde la aprobación")
             current = self.cli(path, self.flow.handoffs["evidence"], values)
-            require(current["tree"] == approval["code_tree"] and current["evidence"] == approval["references"]
-                    and current["revision"] == approval["revision"], "Cambió la evidencia del candidato aprobado")
+            if not (current.get("tree") == approval.get("code_tree")
+                    and current.get("evidence") == approval.get("references")
+                    and current.get("revision") == approval.get("revision")):
+                problems.append("Cambió la evidencia del candidato aprobado")
             state["closing_candidate"] = approval
+        if problems:
+            state["close_problems"] = problems
+            self.record(state, "close_problems", self.rest_node(state), "; ".join(problems))
+        if self.flow.handoffs and not recovering or problems:
             self.save(state)
         if not recovering:
             record = self.flow.close["record"]

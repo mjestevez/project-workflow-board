@@ -9,14 +9,16 @@ would:
 - read a file the role may not read (`deny_read` patterns, such as `*.png` or `*/feature_list.json`);
 - read more than `max_lines` lines of a file at once, with the read tool or with cat, nl, head, tail or sed in a shell;
 - read again lines it already read in this session from a file that has not changed since;
-- with `protect_backend`, stop or tear down the worktree's integration backend (`worktree-integration.sh stop`,
-  `docker compose down`, `docker stop`, `integration-stop`): the board owns it and keeps it up for the next role;
 - with `block_git`, change the branch or its history (`git commit`, `push`, `reset`, `rebase`, `merge`, `switch`,
   `checkout` of a branch...): the board owns Git;
 - with `protected`, edit a file under those folders (`docs/specs/`): only the board's close changes them;
 - with `system`, run a system install or command (`sudo`, `brew`, global installs...), unless it is one of the
   `setup` commands of ENVIRONMENT.md or the user allowed that exact command once: the board then leaves a permit
   file in `permits`, which the guard consumes.
+
+With `protect_backend` it lets a command that stops or tears down the worktree's integration backend
+(`worktree-integration.sh stop`, `docker compose down`, `docker stop`, `integration-stop`) run, and records it in its
+log as a fact: the board starts the backend again before the next role.
 
 Its settings come from the FEATURE_BOARD_GUARD environment variable, a JSON object with those keys and
 `max_lines`, `deny_read`, `state`, the folder where it remembers each session's reads, and `log`, a JSON Lines file
@@ -43,8 +45,8 @@ BACKEND_STOP = re.compile(
     r"(?:^|[\s;&|(/])(?:worktree-integration\.sh\s+(?:stop|down)\b|integration-stop\b|"
     r"docker(?:-compose|\s+compose)\b[^;&|\n]*\s(?:down|stop|kill|rm)\b|docker\s+(?:stop|kill|rm)\b|"
     r"docker\s+(?:container|network)\s+(?:stop|kill|rm|prune)\b)")
-BACKEND_REASON = ("The board owns this worktree's integration backend and keeps it up for the next role: do not stop "
-                  "or tear it down. If it fails, report it as a blocker.")
+BACKEND_NOTE = ("Stopped or tore down the worktree's integration backend; the board starts it again before the next "
+                "role.")
 REDIRECTS = {">", ">>", "<<", "<<<", "2>", "&>", "<", "1>", "2>>"}
 WRITE_TOOLS = {"edit", "write", "multiedit", "patch", "apply_patch", "notebookedit"}
 # Git subcommands that move the branch or rewrite its history.
@@ -128,6 +130,7 @@ class Session:
 class Guard:
     def __init__(self, config, session, cwd, agent=None):
         self.config = config
+        self.notes = []
         roles = config.get("roles") if isinstance(config.get("roles"), dict) else {}
         # A subagent the board defined gets its role's read limits; the orchestrator and others the top-level ones.
         own = roles.get(agent) if isinstance(roles.get(agent), dict) else config
@@ -284,9 +287,10 @@ class Guard:
         return (f"Only the board's close changes {folder}: do not edit it." if folder else None)
 
     def ownership(self, text):
-        """The reason to block a shell line that would stop the backend, change Git or install on the system."""
+        """The reason to block a shell line that would change Git or install on the system. Stopping the backend is
+        noted, not blocked."""
         if self.config.get("protect_backend") and BACKEND_STOP.search(text):
-            return BACKEND_REASON
+            self.notes.append(BACKEND_NOTE)
         try:
             lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|<>")
             lexer.whitespace_split = True
@@ -368,11 +372,13 @@ def number(text):
     return int(match[0]) if match else 10
 
 
-def record(config, payload, reason):
+def record(config, payload, reason, notes=()):
     if not config.get("log"):
         return
     entry = {"at": time.time(), "tool": payload.get("tool_name") or payload.get("tool"), "agent": agent_of(payload),
              "blocked": bool(reason), "reason": reason or ""}
+    if notes:
+        entry["notes"] = list(notes)
     try:
         with open(config["log"], "a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry) + "\n")
@@ -402,7 +408,7 @@ def main():
         reason = guard.decide(payload.get("tool_name") or payload.get("tool"), payload.get("tool_input") or payload.get("args"))
     except (OSError, ValueError, TypeError):
         return 0
-    record(config, payload, reason)
+    record(config, payload, reason, guard.notes)
     if reason:
         print(reason, file=sys.stderr)
         return 2
