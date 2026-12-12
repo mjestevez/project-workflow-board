@@ -292,9 +292,13 @@ class BoardTest(BoardCase):
         (self.root / "base.txt").write_text("base moved", encoding="utf-8")
         self.git("add", "base.txt")
         self.git("commit", "-m", "chore(base): move base")
-        # The base moved without touching the item's files: the board closes without revalidating.
+        # The base moved without touching the item's files: the board states it and the orchestrator decides; once it
+        # requests the approval again, the board closes the item the user approved already.
+        events = []
+        self.script = [lambda state, event: events.append(event) or self.turn(state, event)]
         state = self.act("approve")
-        self.assertNotIn("base_moved", [kind for kind, _ in self.calls])
+        self.assertEqual((events[0]["type"], events[0]["shared"], events[0]["brought"], events[0]["conflicts"]),
+                         ("base_moved", [], ["base.txt"], []))
         self.assertEqual(state["stage"], "done", state.get("error"))
         self.assertEqual(self.view()["status"], "done")
         self.assertEqual(self.git("rev-parse", "main"), state["head"])
@@ -1064,25 +1068,50 @@ class BoardTest(BoardCase):
         self.assertEqual([(item["timed_out"], item["recovered"]) for item in records],
                          [(True, True), (True, False)])
 
-    def test_TECH_closing_revalidates_only_when_the_update_can_affect_the_item(self):
+    def test_EJE_001_a_backend_that_does_not_start_goes_to_the_orchestrator_before_the_user(self):
+        down = board_module.EnvironmentDown("backend de integración no responde", ["Reintentar: health ya responde"])
+        events = []
+        self.script = [lambda state, event: events.append(event) or self.turn(state, event)]
+        with patch.object(self.board, "ensure_ready", side_effect=[down, None, None, None]):
+            state = self.act("start")
+        self.assertEqual((events[0]["type"], events[0]["previous"]["type"]), ("environment", "start"))
+        self.assertNotIn("blocked", state)
+        # Still down before a second turn of the same event: the user decides.
+        self.script = [lambda state, event: result("approval", gate="nope")]
+        with patch.object(self.board, "ensure_ready", side_effect=[down, down]):
+            state = self.act("approve")
+        self.assertIn("no responde", state.get("blocked") or str(state))
+
+    def test_EJE_001_the_orchestrator_gets_one_turn_to_recover_from_an_error(self):
+        def broken(state, event):
+            raise board_module.WorkflowError("stage-plan falló: índice ilegible")
+
+        self.script = [broken]
+        state = self.act("start")
+        self.assertEqual([kind for kind, _ in self.calls], ["start", "retry"])
+        self.assertNotIn("error", state)
+        self.assertEqual(state["stage"], "design")
+        # The same failure after that turn waits for the user.
+        self.calls.clear()
+        self.script = [broken, broken]
+        state = self.act("approve")
+        self.assertEqual([kind for kind, _ in self.calls], ["approve", "retry"])
+        self.assertIn("índice ilegible", state["error"])
+
+    def test_TECH_the_static_gate_on_the_updated_branch_is_a_fact_for_the_orchestrator(self):
         state = {"id": "example"}
         commands = self.board.flow.cli.setdefault("commands", {})
         commands.pop("gate-static", None)
-        self.assertEqual(self.board.needs_revalidation(state, self.root, ["app.txt"], set()),
-                         {"reason": "conflicts", "files": ["app.txt"]})
-        self.assertEqual(self.board.needs_revalidation(state, self.root, [], {"app.txt"}),
-                         {"reason": "shared", "files": ["app.txt"]})
-        self.assertIsNone(self.board.needs_revalidation(state, self.root, [], set()))
+        self.assertIsNone(self.board.static_gate(state, self.root))
         commands["gate-static"] = ["gate", "{id}", "--static"]
-        with patch.object(self.board, "cli", return_value={"passed": True}):
-            self.assertIsNone(self.board.needs_revalidation(state, self.root, [], set()))
+        with patch.object(self.board, "cli", return_value={"passed": True, "details": ""}):
+            self.assertEqual(self.board.static_gate(state, self.root), {"passed": True, "details": ""})
         with patch.object(self.board, "cli", return_value={"passed": False, "details": "lint"}):
-            self.assertEqual(self.board.needs_revalidation(state, self.root, [], set()),
-                             {"reason": "static_gate", "files": [], "details": "lint"})
+            self.assertEqual(self.board.static_gate(state, self.root), {"passed": False, "details": "lint"})
         with patch.object(self.board, "cli", side_effect=board_module.WorkflowError("timeout")):
-            self.assertEqual(self.board.needs_revalidation(state, self.root, [], set())["reason"], "static_gate")
+            self.assertEqual(self.board.static_gate(state, self.root), {"passed": False, "details": "timeout"})
 
-    def test_EJE_002_GIT_003_a_base_that_only_registered_other_items_closes_without_revalidating(self):
+    def test_EJE_002_GIT_003_a_base_that_only_registered_other_items_states_it_and_closes(self):
         self.act("start")
         self.act("approve")
         # The base registers another item in the index, which the item's branch changed too.
@@ -1092,8 +1121,11 @@ class BoardTest(BoardCase):
         (self.root / "docs/features/newer/feature.md").write_text("# Draft\n", encoding="utf-8")
         self.git("add", ".")
         self.git("commit", "-m", "docs(features): register newer")
+        events = []
+        self.script = [lambda state, event: events.append(event) or self.turn(state, event)]
         state = self.act("approve")
-        self.assertNotIn("base_moved", [kind for kind, _ in self.calls])
+        # The index is every item's: what the base registered there is not shared with the item.
+        self.assertEqual((events[0]["shared"], events[0]["brought"]), ([], ["docs/features/newer/feature.md"]))
         self.assertEqual(state["stage"], "done", state.get("error"))
         self.assertIn("newer", [item["id"] for item in json.loads((self.root / INDEX).read_text())])
 
@@ -1105,7 +1137,7 @@ class BoardTest(BoardCase):
         self.git("commit", "-m", "feat(base): add app")
 
         def stop(state, event):
-            self.assertEqual((event["type"], event["reason"]), ("base_moved", "conflicts"))
+            self.assertEqual((event["type"], event["conflicts"]), ("base_moved", ["app.txt"]))
             raise board_module.WorkflowError("claude: You've hit your 5-hour limit · resets 5:50pm (UTC)")
 
         def resolve(state, event):
@@ -1131,36 +1163,16 @@ class BoardTest(BoardCase):
         self.git("add", "base.txt")
         self.git("commit", "-m", "chore(base): move")
         state = {"id": "example", "candidate": {"base": head, "head": head}}
-        reason = {"reason": "verification", "files": [], "details": "red"}
         with patch.object(self.board, "behind", return_value=False), \
-                patch.object(self.board, "needs_revalidation", return_value=None), \
-                patch.object(self.board, "reverify", return_value=reason), \
+                patch.object(self.board, "static_gate", return_value={"passed": True, "details": ""}), \
                 patch.object(self.board, "save"):
             event = self.board.follow_base(state, self.root, "implementation")
-        self.assertEqual((event["type"], event["reason"], state["reapprove"]), ("base_moved", "verification",
-                                                                                "implementation"))
+        self.assertEqual((event["type"], event["brought"], event["static"]["passed"], state["reapprove"]),
+                         ("base_moved", ["base.txt"], True, "implementation"))
         self.assertEqual(state["last"], event)
         state = {"id": "example", "candidate": {"base": self.git("rev-parse", "main"), "head": head}}
         with patch.object(self.board, "behind", return_value=False):
             self.assertIsNone(self.board.follow_base(state, self.root, "implementation"))
-
-    def test_TECH_the_board_verifies_an_updated_candidate_itself_or_hands_it_over(self):
-        state = {"id": "example"}
-        commands = self.board.flow.cli.setdefault("commands", {})
-        commands.pop("verify-candidate", None)
-        self.assertEqual(self.board.reverify(state, self.root, "implementation")["reason"], "verification")
-        commands["verify-candidate"] = ["verify-handoff", "{id}", "--actor", "{actor}"]
-        actors = []
-        with patch.object(self.board, "cli", side_effect=lambda path, name, values, timeout=120:
-                          actors.append(values["actor"])), \
-                patch.object(self.board, "ensure_ready"), patch.object(self.board, "checkpoint"), \
-                patch.object(self.board, "gate_records", return_value={}), \
-                patch.object(self.board, "record_candidate"), patch.object(self.board, "save"):
-            self.assertIsNone(self.board.reverify({"id": "example", "visual": True}, self.root, "implementation"))
-        self.assertEqual(actors, ["validator", "visual"])
-        with patch.object(self.board, "cli", side_effect=board_module.WorkflowError("Standard gate failed")):
-            failed = self.board.reverify(state, self.root, "implementation")
-        self.assertEqual((failed["reason"], failed["details"]), ("verification", "Standard gate failed"))
 
     def test_TECH_the_quota_pause_lasts_until_the_reset_the_message_states(self):
         now = datetime(2026, 12, 11, 16, 17, tzinfo=timezone.utc).timestamp()

@@ -188,12 +188,21 @@ class Correction(WorkflowError):
     """An orchestrator result the board does not accept; it goes back to the orchestrator with the problem."""
 
 
+class Ownership(WorkflowError):
+    """An agent took over what only the board does (the branch, its commits): the user looks before it goes on."""
+
+
 class Blocked(WorkflowError):
     """The orchestrator stopped to ask the user; options are its suggested answers, the recommended one first."""
 
     def __init__(self, message, options=()):
         super().__init__(message)
         self.options = list(options)
+
+
+class EnvironmentDown(Blocked):
+    """The integration backend did not get ready; the blocker is in the item's state. The orchestrator sees it
+    first, and the user only when it cannot recover."""
 
 
 def answer_options(text):
@@ -3332,31 +3341,57 @@ class Board:
     def handle(self, state, event):
         """Run one event: the board's own part of an approval, then orchestrator turns until the board waits."""
         path = Path(state["path"])
+        recovered = False
         while event is not None:
             kind = event["type"]
-            if kind == "integrate":
-                with self.integration:
-                    self.avatars[state["id"]] = "archivist"
-                    event = self.integrate(state)
-                continue
-            if kind == "approve":
-                event = self.approve(state, path, event["gate"], event.get("feedback", ""))
-                if event is None:
-                    return
-            event = self.converse(state, event)
+            try:
+                if kind == "integrate":
+                    with self.integration:
+                        self.avatars[state["id"]] = "archivist"
+                        event = self.integrate(state)
+                    continue
+                if kind == "approve":
+                    event = self.approve(state, path, event["gate"], event.get("feedback", ""))
+                    if event is None:
+                        return
+                event = self.converse(state, event)
+            except WorkflowError as error:
+                if recovered or kind == "integrate" or not self.recoverable(state, error):
+                    raise
+                # One turn for the orchestrator to find the cause and recover, before the item waits for the user.
+                recovered = True
+                record_metric(self.store / f'{state["id"]}.agent.jsonl', auto_retry=str(error)[:300], at=time.time())
+                event = {"type": "retry", "error": str(error), "note": "El tablero lo reintenta una vez solo."}
+
+    def recoverable(self, state, error):
+        """Whether the orchestrator gets a turn to recover from an error: not a question, a pause, a Git conflict,
+        an agent taking over Git, an executor failure (the board handles those), a quota or a board closing, nor
+        a result it already failed to correct."""
+        return not (isinstance(error, (Blocked, Conflict, Ownership, StaleState, Correction))
+                    or isinstance(error.__cause__, Correction) or getattr(error, "kind", None) is not None
+                    or LIMIT_ERROR.search(str(error)) or self.closing
+                    or state["id"] in self.pausing or state["id"] in self.stopping)
 
     def converse(self, state, event):
         """Run orchestrator turns until one ends where the board waits; return the event an automatic approval
         leads to, or None. A result the board rejects goes back to the orchestrator twice at most."""
         path = Path(state["path"])
-        corrections = 0
+        corrections, environment = 0, False
         while True:
             self.check_budget(state)
-            self.ensure_ready(state, path, self.flow.values(state["id"]))
+            try:
+                self.ensure_ready(state, path, self.flow.values(state["id"]))
+            except EnvironmentDown:
+                # The orchestrator sees the blocker first (a Setup command, a service to start); the user, when it
+                # comes back down after that turn.
+                if environment:
+                    raise
+                environment = True
+                event = {"type": "environment", "blocker": state.get("blocker") or {}, "previous": event}
             head = self.git("rev-parse", "HEAD", cwd=path)
             result = self.turn(state, event)
-            self.checkpoint(state, path, head, result["subject"])
             try:
+                self.checkpoint(state, path, head, result["subject"])
                 return self.settle(state, path, result)
             except Correction as problem:
                 corrections += 1
@@ -3531,19 +3566,28 @@ class Board:
             merge = (f'The merge left conflicts in: {", ".join(conflicts)}. Launch an implementer to resolve them '
                      "keeping both sides' intent and stage them (no commit: the board commits the merge). "
                      if conflicts else "")
-            reason = event.get("reason", "")
-            files = ", ".join(event.get("files") or [])
-            why = {"conflicts": f"Revalidation reason: conflicts (files: {files}). ",
-                   "shared": f"Revalidation reason: shared (the update changed files the item changes too: {files}). ",
-                   "static_gate": "Revalidation reason: static_gate (the static gate fails on the updated branch). ",
-                   "verification": "Revalidation reason: verification (the board's own verification of the updated "
-                                   "candidate failed). "}.get(reason, "")
+            shared = event.get("shared") or []
+            brought = event.get("brought") or []
+            static = event.get("static")
+            facts = (f'The update changed {len(brought)} files' + (f', {len(shared)} of them also changed by the '
+                     f'item: {", ".join(shared)}' if shared else ", none of them changed by the item")
+                     + (f' (the first ones: {", ".join(brought[:30])})' if brought else "") + ". "
+                     + ("" if static is None else "The static gate passes on the updated branch. " if static["passed"]
+                        else f'The static gate fails on the updated branch: {static["details"]} '))
             details = f'Details: {event["details"]} ' if event.get("details") else ""
             note = f'The user adds: {event["note"]} ' if event.get("note") else ""
             return (f"The user approved the implementation, but {self.base} had moved: the board updated the branch "
-                    f"with it. {merge}{why}{details}{note}Revalidate the new candidate as the guide's Base moved "
-                    "section says for this reason, then request the implementation approval again: the user already "
-                    "gave it, so the board closes the item itself once its checks pass.")
+                    f"with it. {merge}{facts}{details}{note}Decide what this update can affect, as the guide's Base "
+                    "moved section says (`evidence` shows it per record; `reuse` keeps what it leaves valid), "
+                    "revalidate only that, then request the implementation approval again: the user already gave it, "
+                    "so the board closes the item itself once its checks pass.")
+        if kind == "environment":
+            blocker = event.get("blocker") or {}
+            return (f'The board could not get the integration backend ready before this turn: '
+                    f'{blocker.get("impediment", "")}. Tail of start.log:\n{blocker.get("log_tail", "")}\n'
+                    "Find the cause and recover as the guide's unexpected situations say (a Setup command, a declared "
+                    "service), then continue; when only the user can fix it, end with wait user and the exact command. "
+                    "The board tries the backend again before the next turn and asks the user if it is still down.")
         if kind == "resumed":
             note = f' The user adds: {event["note"]}' if event.get("note") else ""
             return f"The board paused this item and resumes it now.{note} Continue where you left off."
@@ -3585,10 +3629,15 @@ class Board:
     def checkpoint(self, state, path, head, subject=""):
         """After a turn: check that the agents respected the board's ownership, then commit what belongs to the item
         on its branch, leaving out the untracked files `stage-plan` finds unrelated."""
-        require(self.git("branch", "--show-current", cwd=path) == state["branch"]
-                and self.git("rev-parse", "HEAD", cwd=path) == head,
-                "Un agente cambió la rama o hizo commits; el tablero es el dueño de Git. Revisa el worktree y pulsa "
-                "Reintentar.")
+        if not (self.git("branch", "--show-current", cwd=path) == state["branch"]
+                and self.git("rev-parse", "HEAD", cwd=path) == head):
+            raise Ownership("Un agente cambió la rama o hizo commits; el tablero es el dueño de Git. Revisa el worktree "
+                            "y pulsa Reintentar.")
+
+        def correct(condition, message):
+            # What the agents left can be put right by another role: the orchestrator gets it as a correction.
+            if not condition:
+                raise Correction(message)
         values = self.flow.values(state["id"])
         key = self.flow.fields["id"]
         merging = (path / self.git("rev-parse", "--git-path", "MERGE_HEAD", cwd=path)).exists()
@@ -3607,10 +3656,10 @@ class Board:
                 current.get(name) in [source.get(name) for source in sources]
                 for name in set(current).union(*sources)), "Un agente cambió entradas del índice de otras tareas")
         else:
-            require(entries == previous, "Un agente cambió entradas del índice de otras tareas")
+            correct(entries == previous, "Un agente cambió entradas del índice de otras tareas")
         if merging:
             unresolved = self.git("diff", "--name-only", "--diff-filter=U", cwd=path).splitlines()
-            require(not unresolved, "Quedan conflictos sin resolver: " + ", ".join(unresolved))
+            correct(not unresolved, "Quedan conflictos sin resolver: " + ", ".join(unresolved))
         plan = self.cli(path, "stage-plan", values)
         self.git("add", "--update", cwd=path)
         if plan.get("stage"):
@@ -3622,7 +3671,7 @@ class Board:
         # During a merge, a staged file that matches the merged commit came from the principal branch.
         own = (set(self.git("diff", "--cached", "--no-renames", "--name-only", "MERGE_HEAD", cwd=path).splitlines())
                if merging else set(files))
-        require(not any(name.startswith(tuple(self.flow.protected)) for name in [*own.intersection(files), *untracked]),
+        correct(not any(name.startswith(tuple(self.flow.protected)) for name in [*own.intersection(files), *untracked]),
                 "Solo el cierre puede cambiar " + ", ".join(self.flow.protected))
         if merging:
             self.git("commit", "--no-edit", cwd=path)
@@ -3696,8 +3745,8 @@ class Board:
 
     def follow_base(self, state, path, gate):
         """Bring an approved item up to date with the principal branch before closing it. Returns the base_moved
-        event when the orchestrator must revalidate, or None when the item can close: the base did not move, or it
-        moved without touching the item and the board verified the updated candidate itself."""
+        event with what the update brought, for the orchestrator to decide what to revalidate, or None when the base
+        did not move. The board judges nothing here: it only updates the branch and states the facts."""
         candidate = state.get("candidate") or {}
         index = self.flow.items["index"]
         if self.behind(path):
@@ -3717,40 +3766,29 @@ class Board:
         else:
             return None
         # Every item records itself in the index and the board merges it: sharing it says nothing about the item.
-        shared = (set(own.splitlines()) & set(theirs.splitlines())) - {index}
-        reason = self.needs_revalidation(state, path, conflicts, shared)
-        if not reason and self.flow.handoffs:
-            reason = self.reverify(state, path, gate)
-        if not reason:
-            return None
-        # The user approved it already: once revalidated the board closes it without asking again. A retry or the
-        # resume after a pause repeats this event, not the approval, whose update is already done.
+        brought = sorted(set(theirs.splitlines()) - {index})
+        shared = sorted((set(own.splitlines()) & set(brought)))
+        event = {"type": "base_moved", "conflicts": conflicts, "shared": shared, "brought": brought[:200],
+                 "static": None if conflicts else self.static_gate(state, path)}
+        # The user approved it already: once the orchestrator revalidates what it judges necessary and requests the
+        # approval again, the board closes it without asking. A retry or the resume after a pause repeats this event,
+        # not the approval, whose update is already done.
         state["reapprove"] = gate
-        event = {"type": "base_moved", "conflicts": conflicts, **reason}
         state["last"] = event
         self.save(state)
         return event
 
-    def reverify(self, state, path, gate):
-        """Verify the updated candidate without agents: the workflow's own verification of each role that accepted
-        it, then the gate's checks, which bind the candidate to the new base. Returns None when it holds, else the
-        reason the orchestrator revalidates it."""
-        if "verify-candidate" not in self.flow.cli.get("commands", {}):
-            return {"reason": "verification", "files": [], "details": "the workflow cannot verify it without agents"}
-        values = self.flow.values(state["id"])
-        head = self.git("rev-parse", "HEAD", cwd=path)
+    def static_gate(self, state, path):
+        """The static gate on the updated branch, as a fact for the orchestrator: passed, and its details."""
+        if "gate-static" not in self.flow.cli.get("commands", {}):
+            return None
         try:
-            self.ensure_ready(state, path, values)
-            for actor in ("validator", "visual") if state.get("visual") else ("validator",):
-                self.cli(path, "verify-candidate", {**values, "actor": actor}, timeout=1800)
-            self.checkpoint(state, path, head, f'chore(board): verify {state["id"]} on {self.base}')
-            records = self.gate_records(state, path, gate)
-            self.record_candidate(state, path, records)
-            state["records"] = records
+            output = self.cli(path, "gate-static", self.flow.values(state["id"]), timeout=900)
         except WorkflowError as problem:
-            return {"reason": "verification", "files": [], "details": str(problem)[-1500:]}
-        self.save(state)
-        return None
+            return {"passed": False, "details": str(problem)[-1500:]}
+        if not isinstance(output, dict):
+            return {"passed": False, "details": str(output)[-1500:]}
+        return {"passed": bool(output.get("passed")), "details": str(output.get("details", ""))[-1500:]}
 
     def check(self, state, path, item, files=()):
         """Run one check the manifest declares; return the values it records, if any."""
@@ -4020,25 +4058,6 @@ class Board:
             self.save(state)
         return rest
 
-    def needs_revalidation(self, state, path, conflicts, shared):
-        """After updating with the principal branch, the orchestrator revalidates only when the merge left conflicts,
-        the update touched the item's own files or the static gate fails on the merged tree. Returns the reason, with
-        the files it concerns, or None."""
-        if conflicts:
-            return {"reason": "conflicts", "files": sorted(conflicts)}
-        if shared:
-            return {"reason": "shared", "files": sorted(shared)}
-        if "gate-static" not in self.flow.cli.get("commands", {}):
-            return None
-        try:
-            output = self.cli(path, "gate-static", self.flow.values(state["id"]), timeout=900)
-        except WorkflowError as problem:
-            return {"reason": "static_gate", "files": [], "details": str(problem)[-1500:]}
-        if isinstance(output, dict) and output.get("passed"):
-            return None
-        return {"reason": "static_gate", "files": [],
-                "details": str(output.get("details", "") if isinstance(output, dict) else output)[-1500:]}
-
     def behind(self, path):
         base = self.git("rev-parse", self.base)
         return self.git("merge-base", "HEAD", base, cwd=path) != base
@@ -4232,9 +4251,9 @@ class Board:
                           projects=sorted({item["project"] for item in items}))
         state["blocker"] = blocker
         self.save(state)
-        raise Blocked(f'{blocker["impediment"]}. Dueño: {blocker["owner"]}. Se reanuda cuando {blocker["resume_when"]}.'
-                      f'\n\nCola de start.log:\n```\n{blocker["log_tail"]}\n```',
-                      ["Reintentar: health ya responde"])
+        raise EnvironmentDown(f'{blocker["impediment"]}. Dueño: {blocker["owner"]}. Se reanuda cuando '
+                              f'{blocker["resume_when"]}.\n\nCola de start.log:\n```\n{blocker["log_tail"]}\n```',
+                              ["Reintentar: health ya responde"])
 
     def integration_variables(self, path):
         """The integration backend's variables for a role session in the worktree at path: the same state folder,
@@ -4345,7 +4364,7 @@ class Board:
         if not self.flow.handoffs and self.behind(path):
             conflicts = self.update_base(state, path)
             if conflicts:
-                event = {"type": "base_moved", "conflicts": conflicts, "reason": "conflicts", "files": conflicts}
+                event = {"type": "base_moved", "conflicts": conflicts, "shared": [], "brought": [], "static": None}
                 state["last"] = event
                 self.save(state)
                 return event
