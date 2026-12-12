@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catálogo visual · Workflow Board</title>
+<style>
+/* components */
+.samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: var(--space-4); }
+.samples > section { display: grid; align-content: start; gap: var(--space-4); }
+.wide { grid-column: 1 / -1; }
+.palette { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--space-3); }
+.palette span { padding-top: var(--space-2); border-top: 6px solid var(--tone); }
+.palette code { display: block; font: var(--data) var(--mono); color: var(--muted); }
+#symbols span { display: inline-flex; gap: var(--space-2); align-items: center; padding: 6px; font: var(--data) var(--mono); }
+#symbols svg { color: var(--cyan); font-size: var(--heading); }
+output { color: var(--muted); font-size: var(--label); }
+dialog.panel { margin: 0 0 0 auto; padding: 0; border-width: 0 0 0 1px; color: var(--text); max-height: 100%; }
+dialog.panel:not([open]) { display: none; }
+</style>
+</head>
+<body>
+<!-- icons -->
+<header class="topbar"><div class="shell">
+  <a class="brand" href="#inicio"><span class="brand-mark" data-icon="grid"></span><span>Workflow <strong>Board</strong></span></a>
+  <nav class="navigation"><a class="nav-item" href="#bases">Bases</a><a class="nav-item" href="#controles">Controles</a><a class="nav-item" href="#tareas">Tareas</a></nav>
+</div></header>
+<main class="shell" id="inicio">
+  <div class="page-title"><h1>Catálogo visual</h1><p class="summary">Portal y tablero · Ejemplos interactivos con datos ficticios</p></div>
+  <div class="samples">
+    <section class="card wide" id="bases"><h2>Paleta y significado</h2><div class="palette"></div></section>
+    <section class="card" id="controles">
+      <h2>Acciones</h2>
+      <div class="actions" id="examples">
+        <button class="action primary" data-icon="plus">Añadir</button>
+        <button class="action secondary" data-icon="open">Abrir</button>
+        <button class="action launch" data-icon="play">Iniciar</button>
+        <button class="action connect" data-icon="link">Conectar</button>
+        <button class="action warning" data-icon="revise">Pedir cambios</button>
+        <button class="action danger" id="confirm" data-icon="power">Cerrar tablero</button>
+        <button class="action compact" data-icon="refresh">Actualizar</button>
+        <button class="action" disabled>Guardando…</button>
+      </div>
+      <output id="result">Prueba una acción o recorre los botones con el teclado.</output>
+      <h2>Estado y datos</h2>
+      <div class="actions"><span class="badge ready">Activo</span><span class="badge waiting">En espera</span><span class="badge failed">Error</span><span class="badge">Sin arrancar</span></div>
+      <div class="actions"><span class="pill">rama <b>develop</b></span><span class="pill">cuota <b>82 %</b></span></div>
+    </section>
+    <section class="card add-project">
+      <header class="panel-head"><span class="panel-mark" data-icon="git"></span><h2>Proyecto</h2></header>
+      <div class="form-stack">
+        <label>Repositorio<input value="equipo/ejemplo"></label>
+        <div class="field-grid"><label>Ejecutor<select><option>Codex</option><option>Claude</option><option>OpenCode</option></select></label>
+        <label>Tareas simultáneas<input type="number" min="1" value="2"></label></div>
+        <label class="check"><input type="checkbox" checked>Publicar cambios</label>
+        <label>Instrucciones<textarea placeholder="Añade contexto para el agente"></textarea></label>
+      </div>
+    </section>
+    <section class="card" id="tareas">
+      <h2>Tareas</h2>
+      <button class="chip working"><span class="t">Preparar el entorno</span><span class="id">INF-012</span><div class="d">Instalando dependencias</div><span class="badge">En curso</span></button>
+      <button class="chip approval"><span class="t">Revisar el acceso</span><span class="id">ACC-028</span><div class="d">Revisión pendiente del equipo</div><span class="badge">Aprobación</span></button>
+      <label>Estado de la primera tarjeta
+        <select id="state">
+          <option value="working">En curso</option><option value="ready">Lista</option>
+          <option value="queued">En cola</option><option value="waiting">En espera</option>
+          <option value="blocked">Bloqueada</option><option value="paused">En pausa</option>
+          <option value="error">Error</option><option value="done">Terminada</option>
+        </select>
+      </label>
+      <a href="#historial" class="help-link">Ver actividad</a>
+    </section>
+    <section class="card">
+      <h2>Avisos y estados de vista</h2>
+      <div><p class="feedback">El proyecto está disponible.</p><p class="feedback waiting">La cola está en pausa.</p><p class="feedback failed">No se pudo conectar con el agente.</p></div>
+      <p class="card empty" data-icon="git">Aún no hay proyectos.</p>
+    </section>
+    <section class="card" id="historial">
+      <h2>Actividad</h2>
+      <ol class="trail"><li><time>10:23</time>Se inició la revisión.</li><li class="back"><time>10:28</time><b>Cambios solicitados</b><span class="why">Completar el caso de acceso sin sesión.</span></li><li class="repair"><time>10:36</time><b>Reparación iniciada</b></li></ol>
+      <details class="md"><summary>Comando de comprobación</summary><pre><code>bash init.sh</code></pre></details>
+    </section>
+    <section class="card">
+      <h2>Tipografía y medidas</h2>
+      <div id="sizes"></div>
+      <div class="metadata" id="spacing"></div>
+    </section>
+    <section class="card wide"><h2>Iconos de interfaz</h2><div class="actions" id="symbols"></div></section>
+  </div>
+</main>
+<dialog class="dialog" id="confirmation" aria-labelledby="question">
+  <h2 id="question">¿Cerrar el tablero?</h2><p>Esta demostración no modifica ningún proyecto.</p>
+  <form method="dialog" class="actions"><button class="action" autofocus>Cancelar</button><button class="action danger" value="yes">Cerrar</button></form>
+</dialog>
+<dialog class="panel open" id="detail" aria-labelledby="task">
+  <header class="actions"><h2 id="task"></h2><button class="close" aria-label="Cerrar" data-icon="close" autofocus></button></header>
+  <nav class="tabs"><button class="tab on" aria-pressed="true">Resumen</button><button class="tab" aria-pressed="false">Historial</button></nav>
+  <div class="body"></div>
+</dialog>
+<script>
+const find = selector => document.querySelector(selector);
+const token = key => getComputedStyle(document.documentElement).getPropertyValue("--" + key).trim();
+for (const [name, label] of Object.entries({title:"Título", heading:"Sección", body:"Texto", label:"Control", data:"Dato", caption:"Etiqueta"})) {
+  const font = ["data", "caption"].includes(name) ? "mono" : "font";
+  find("#sizes").insertAdjacentHTML("beforeend", `<p style="font: ${token(name)}/1.7 var(--${font})">${label} · ${token(name)}</p>`);
+}
+for (const [label,keys] of [
+  ["Espaciado", [1,2,3,4,6].map(n => "space-" + n)],
+  ["Radios", ["radius-label","radius-control","radius-card"]],
+  ["Controles", ["compact","control"]]
+]) find("#spacing").insertAdjacentHTML("beforeend", `<p>${label} · ${keys.map(token).join(" / ")}</p>`);
+find("#state").onchange = event => {
+  const chip = find(".chip");
+  chip.className = "chip " + event.target.value;
+  chip.querySelector(".badge").textContent = event.target.selectedOptions[0].textContent;
+  chip.querySelector(".d").textContent = "Instalación de dependencias";
+};
+const palette = {bg:"Fondo", panel:"Superficie", "panel-2":"Elevación", line:"Borde", text:"Texto", muted:"Secundario",
+  cyan:"Acción", green:"Éxito", amber:"Espera", red:"Error", magenta:"Actividad", violet:"Categoría", blue:"Cola"};
+for (const [key,label] of Object.entries(palette)) {
+  const value = token(key);
+  find(".palette").insertAdjacentHTML("beforeend", `<span style="--tone:${value}">${label}<code>${value}</code></span>`);
+}
+for (const path of document.querySelectorAll('path[id^="icon-"]')) {
+  const name = path.id.slice(5);
+  find("#symbols").insertAdjacentHTML("beforeend", `<span data-icon="${name}">${name}</span>`);
+}
+for (const el of document.querySelectorAll("[data-icon]")) {
+  el.insertAdjacentHTML("afterbegin", `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-${el.dataset.icon}"/></svg>`);
+}
+const confirmDialog = find("#confirmation"), detail = find("#detail");
+find("#examples").onclick = event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.id === "confirm") { confirmDialog.returnValue = ""; confirmDialog.showModal(); }
+  else find("#result").value = "Acción de ejemplo · " + button.textContent;
+};
+confirmDialog.onclose = () => find("#result").value = confirmDialog.returnValue === "yes" ? "Cierre simulado" : "Cierre cancelado";
+find(".close").onclick = () => detail.close();
+let current;
+for (const chip of document.querySelectorAll(".chip")) chip.onclick = () => {
+  current = chip;
+  find("#task").textContent = chip.querySelector(".t").textContent;
+  find(".tab").click();
+  detail.showModal();
+};
+for (const [i,tab] of document.querySelectorAll(".tab").entries()) tab.onclick = () => {
+  for (const other of document.querySelectorAll(".tab")) {
+    other.classList.toggle("on", other === tab);
+    other.setAttribute("aria-pressed", other === tab);
+  }
+  find(".body").replaceChildren((i ? find(".trail") : current.querySelector(".d")).cloneNode(true));
+};
+</script>
+</body>
+</html>

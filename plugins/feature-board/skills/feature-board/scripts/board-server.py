@@ -39,28 +39,11 @@ LOCKOUT = 15 * 60
 SESSION_LENGTH = 30 * 24 * 60 * 60
 SESSION_COOKIE = "__Host-workflow-board"
 PORTAL_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-PORTAL_STYLE = engine.PAGE.with_name("portal.css").read_text(encoding="utf-8")
-ICONS = {
-    "grid": "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
-    "agents": "M7 8h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3Zm5 0V4m-2 0h4M8 13h.01M16 13h.01M9 17h6",
-    "git": "M6 9v6m12-6v2a4 4 0 0 1-4 4H6m2-8a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm12 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM8 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
-    "plus": "M12 5v14M5 12h14",
-    "play": "m8 5 12 7-12 7V5Z",
-    "open": "M13 5h6v6m0-6-8 8m5 0v5H5V7h5",
-    "power": "M12 3v9m5-6a8 8 0 1 1-10 0",
-    "refresh": "M19 11a7 7 0 0 0-12-5L4 9m0 0V4m0 5h5m-4 4a7 7 0 0 0 12 5l3-3m0 0v5m0-5h-5",
-    "download": "M12 4v11m-4-4 4 4 4-4M5 16v4h14v-4",
-    "link": "m10 13 4-4m-6 7-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0m5-2 1-1a3 3 0 0 1 4 4l-4 4a3 3 0 0 1-4 0",
-    "send": "m4 5 16 7-16 7 3-7-3-7Zm3 7h13",
-    "close": "m6 6 12 12M18 6 6 18",
-    "back": "M19 12H5m0 0 6 6m-6-6 6-6",
-}
+PORTAL_STYLE = engine.ui_style() + engine.PAGE.with_name("portal.css").read_text(encoding="utf-8")
 
 
 def icon(name):
-    return (f'<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" '
-            f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
-            f'<path d="{ICONS[name]}"/></svg>')
+    return f'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-{name}"/></svg>'
 
 
 def button(label, symbol, tone="secondary", disabled=False):
@@ -262,20 +245,20 @@ def dashboard(catalog, signed_in=False):
                 </form></details>"""
         title = escape(config.get("name", name))
         status = '<span class="badge ready">Activo</span>' if active else '<span class="badge">Sin arrancar</span>'
-        cards.append((not active, f"""<section class="panel project-card{' active' if active else ''}">
+        cards.append((not active, f"""<section class="card project-card{' active' if active else ''}">
             <header class="panel-head"><span class="panel-mark">{icon("git")}</span>
                 <div class="panel-title"><h2>{title}</h2><p class="remote">{escape(config['remote'])}</p></div>
                 {status}
             </header>{controls}</section>"""))
     notice = "" if installed else '<p class="feedback">No hay agentes disponibles en el servidor.</p>'
     projects = "".join(card for _, card in sorted(cards))
-    empty = f'<p class="panel empty">{icon("git")} Aún no hay proyectos.</p>' if not cards else ""
+    empty = f'<p class="card empty">{icon("git")} Aún no hay proyectos.</p>' if not cards else ""
     active_count = sum(not stopped for stopped, _ in cards)
     summary = f"{len(cards)} {'proyecto' if len(cards) == 1 else 'proyectos'} · {active_count} {'activo' if active_count == 1 else 'activos'}"
     return page("Tableros", f"""
         {notice}<div class="workspace">
             <div class="project-list">{projects}{empty}</div>
-            <section class="panel add-project">
+            <section class="card add-project">
                 <header class="panel-head"><span class="panel-mark">{icon("plus")}</span><h2>Añadir proyecto</h2></header>
                 <form class="form-stack" action="/projects" method="post">
                     <label>Nombre <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{{0,62}}"></label>
@@ -343,7 +326,7 @@ def agents_page(agents, signed_in=False):
                 controls = f'<p class="feedback {result}" role="status">{messages[result]}</p>' + controls
         badge = "ready" if state in {"Listo", "Configuración cargada"} else "waiting" if installed else ""
         version_label = f'<span class="version">{escape(version)}</span>' if version else ""
-        cards.append(f"""<section class="panel agent-card {name}">
+        cards.append(f"""<section class="card agent-card {name}">
             <header class="panel-head"><span class="panel-mark">{icon("agents")}</span>
                 <div class="panel-title"><h2>{title}</h2><div class="agent-state">
                     <span class="badge {badge}">{escape(state)}</span>{version_label}
@@ -372,14 +355,14 @@ def page(title, content, current=None, summary="", refresh=False, signed_in=Fals
     return f'''<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">{reload}<title>{escape(title)} · Workflow Board</title>
     <style>{PORTAL_STYLE}</style></head>
-    <body><header class="topbar"><div class="shell">{brand}{navigation}</div></header>
+    <body>{engine.ui_icons()}<header class="topbar"><div class="shell">{brand}{navigation}</div></header>
     <main class="{main_class}">{heading}{content}</main>
     <footer class="version">Workflow Board {escape(engine.BOARD_VERSION)}</footer></body></html>'''
 
 
 def message_page(title, message="", signed_in=False):
     details = f"<pre>{escape(message)}</pre>" if message else ""
-    return page(title, f'<section class="panel error-panel">{details}'
+    return page(title, f'<section class="card error-panel">{details}'
                 f'{action_link("/", "Volver a tableros", "back", "primary")}</section>', signed_in=signed_in)
 
 
@@ -388,7 +371,7 @@ def login_page(status):
         401: '<p class="feedback failed" role="alert" data-testid="acceso.formulario.error">Usuario o contraseña incorrectos.</p>',
         429: '<p class="feedback waiting" role="alert" data-testid="acceso.formulario.espera">Demasiados intentos. Espera antes de volver a intentarlo.</p>',
     }
-    return page("Iniciar sesión", f'''<section class="panel access-panel">
+    return page("Iniciar sesión", f'''<section class="card access-panel">
         <h1 data-testid="acceso.formulario.titulo">Iniciar sesión</h1>
         {feedback.get(status, "")}
         <form class="form-stack" action="/login" method="post">

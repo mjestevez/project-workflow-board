@@ -364,8 +364,17 @@ class RemoteBoardTest(unittest.TestCase):
                 self.assertEqual(self.request("/boards/example/api/state", cookie=cookie)[0], 401)
                 self.assertEqual(self.request("/projects", form={}, cookie=cookie)[0], 401)
 
+    def test_shared_visual_assets_are_embedded_in_both_views(self):
+        for html in (remote.login_page(200), remote.engine.board_html()):
+            self.assertEqual(html.count(remote.engine.ui_style()), 1)
+            self.assertEqual(html.count(remote.engine.ui_icons()), 1)
+            self.assertNotIn('href="ui.css"', html)
+            self.assertNotIn('class="btn', html)
+            for name in re.findall(r'<use href="#(icon-[a-z]+)"', html):
+                self.assertIn(f'id="{name}"', html)
+
     def test_OPE_003_logout_button_matches_close_board_style_with_aa_contrast_and_same_shape(self):
-        css = (ROOT / "plugins/feature-board/skills/feature-board/assets/portal.css").read_text(encoding="utf-8")
+        css = remote.PORTAL_STYLE
         css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
 
         def rules(selector):

@@ -1,18 +1,17 @@
 """Review UI in a hosted board with a SameSite session, without a running project."""
 import base64
 import unittest
-from pathlib import Path
+from render_ui_catalog import portal
 
 from playwright.sync_api import sync_playwright
 
 
-PAGE = Path(__file__).resolve().parents[1] / "plugins/feature-board/skills/feature-board/assets/board.html"
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
 
 
 class ReviewBrowser(unittest.TestCase):
     def test_hosted_review(self):
-        check_review(PAGE, '<img src="frame.png">', {"frame.png": PNG})
+        check_review(portal.engine.board_html(), '<img src="frame.png">', {"frame.png": PNG})
 
 
 def check_review(board, gallery, images):
@@ -22,7 +21,7 @@ def check_review(board, gallery, images):
     def serve(route):
         url = route.request.url
         if url == root:
-            return route.fulfill(path=board, content_type="text/html")
+            return route.fulfill(body=board, content_type="text/html")
         if url.startswith("https://cdn.jsdelivr.net/"):
             return route.fulfill(content_type="application/javascript", body="""
                 window.marked={parse:s=>'<ul><li>'+s+'</li></ul>'};

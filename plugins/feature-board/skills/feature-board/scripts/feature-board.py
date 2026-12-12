@@ -212,6 +212,21 @@ class EnvironmentDown(Blocked):
     first, and the user only when it cannot recover."""
 
 
+def ui_style():
+    return PAGE.with_name("ui.css").read_text(encoding="utf-8")
+
+
+def ui_icons():
+    return PAGE.with_name("icons.svg").read_text(encoding="utf-8")
+
+
+def board_html():
+    # Keep both the token-protected standalone page and the hosted board self-contained.
+    page = PAGE.read_text(encoding="utf-8")
+    return page.replace('<link rel="stylesheet" href="ui.css">', f"<style>{ui_style()}</style>").replace(
+        "<!-- icons -->", ui_icons())
+
+
 def answer_options(text):
     """Up to four one-line answers from a role's options field, without list markers."""
     lines = (re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip() for line in str(text or "").splitlines())
@@ -5088,7 +5103,7 @@ def handler(board, token):
                 return self.reply(403, {"error": "Token no válido"})
             try:
                 if url.path == "/":
-                    return self.reply(200, PAGE.read_bytes(), "text/html")
+                    return self.reply(200, board_html(), "text/html")
                 if url.path == "/api/state":
                     return self.reply(200, board.snapshot())
                 if url.path == "/api/events":
