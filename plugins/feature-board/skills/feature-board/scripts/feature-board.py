@@ -2620,6 +2620,12 @@ class Board:
         latest = sorted((feature for feature in features if feature["status"] == "done"),
                         key=lambda feature: (feature.get("ended_at") or closed.get(feature["id"]) or feature["updated"]
                                              or 0, order.get(feature["id"], -1)), reverse=True)
+        # Only load archives for cards that will actually be displayed.
+        for feature in latest[:CLOSED_SHOWN]:
+            if feature.get("external"):
+                ledger = workflow_ledger({}, self.root, self.flow.values(feature["id"])["folder"])
+                history = repair_history({}, ledger)
+                feature.update(repair_log=history, repairs=len(repair_rounds(history)))
         shown = {feature["id"] for feature in latest[:CLOSED_SHOWN]}
         return [feature for feature in features if feature["status"] != "done" or feature["id"] in shown]
 

@@ -177,7 +177,7 @@ main { padding: 8px 24px 32px; position: relative; }
 .panel h2 { margin: 0; font-size: 18px; font-weight: 600; }
 .panel .sub { font: 12px var(--mono); color: var(--muted); margin-top: 4px; }
 .close { margin-left: auto; background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 8px; width: 32px; height: 32px; cursor: pointer; font-size: 16px; }
-.tabs { display: flex; gap: 6px; padding: 10px 20px 0; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 20px 0; max-height: 32vh; overflow-y: auto; }
 .tab { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 8px; padding: 6px 12px; font: 13px var(--font); cursor: pointer; }
 .tab.on { color: var(--cyan); border-color: var(--cyan); box-shadow: 0 0 10px rgba(46,242,255,.3); }
 .body { flex: 1; overflow: auto; padding: 14px 20px; }
@@ -1032,11 +1032,10 @@ function renderPanel(full) {
   if (!f) { $("panel").classList.remove("open"); selected = null; return; }
   $("p-title").textContent = f.title;
   $("p-sub").textContent = `${f.id} · ${LABELS[f.node]} · ${BADGES[f.status] || f.status}${f.branch ? " · " + f.branch : ""}${f.external ? " · fuera del tablero" : ""}`;
-  const tabs = [["summary", "Resumen"]];
+  const tabs = [["summary", "Resumen"], ["repairs", `Reparaciones (${f.repairs ?? 0})`]];
   (f.artifacts || []).forEach((a) => tabs.push(["art:" + a.id, a.label]));
   if (f.branch) tabs.push(["diff", "Diff"]);
   if (f.feed && f.feed.length) tabs.push(["agent", "Agente"]);
-  if ((f.repair_log || []).length) tabs.push(["repairs", `Reparaciones (${f.repairs})`]);
   if ((f.decisions || []).length) tabs.push(["decisions", `Decisiones (${f.decisions.length})`]);
   if (f.trail && f.trail.length) tabs.push(["trail", "Historial"]);
   if (!tabs.some(([key]) => key === tab)) tab = "summary";
@@ -1097,11 +1096,14 @@ async function renderBody(f) {
   } else if (tab === "repairs") {
     // Each time a validator sent the feature back: who, why, and the brief the repair got.
     const when = (at) => new Date(at * 1000).toLocaleString("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-    const md = (text) => DOMPurify.sanitize(marked.parse(text));
-    body.innerHTML = notice + [...f.repair_log].reverse().map((item) => `<article class="repair-round">
+    const md = (text) => window.DOMPurify && window.marked ? DOMPurify.sanitize(marked.parse(text)) : esc(text);
+    const repairs = f.repair_log || [];
+    const empty = f.repairs ? "Hay reparaciones registradas, pero no se conserva el detalle de las rondas."
+      : "No hay reparaciones registradas para esta tarea.";
+    body.innerHTML = notice + (repairs.length ? [...repairs].reverse().map((item) => `<article class="repair-round">
       <header><b>${item.kind === "repeat" ? "Reenvío" : item.kind === "invalid" ? "Entrega incompleta" : `⟳ Ronda ${esc(item.round)}`}</b><span>${esc(item.who)} · ${esc(item.outcome)}</span><time>${when(item.at)}</time></header>
       ${item.summary ? `<h4>Dónde falló</h4><div class="md">${md(item.summary)}</div>` : ""}
-      ${item.brief ? `<h4>Qué se mandó a reparar</h4><div class="md">${md(item.brief)}</div>` : ""}</article>`).join("");
+      ${item.brief ? `<h4>Qué se mandó a reparar</h4><div class="md">${md(item.brief)}</div>` : ""}</article>`).join("") : `<p class="muted">${empty}</p>`);
   } else if (tab === "decisions") {
     // What the orchestrator decided on its own or with the user, newest first.
     const when = (at) => at ? new Date(at).toLocaleString("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";

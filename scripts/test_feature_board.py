@@ -761,6 +761,15 @@ class BoardTest(BoardCase):
         view = self.view("elsewhere")
         self.assertEqual((view["node"], view["status"], view["external"]), (self.board.flow.rest["done"], "done", True))
         self.assertNotIn("branch", view)
+        self.assertEqual((view["repairs"], view["repair_log"]), (0, []))
+        archive = self.root / "docs/features/archive/elsewhere"
+        archive.mkdir(parents=True)
+        record = {"handoffs": [{"role": "visual", "outcome": "polish", "at": 123,
+                                "findings": [{"id": "VIS-1", "evidence": "Texto cortado"}]}]}
+        (archive / "handoff-ledger.json").write_text(json.dumps(record))
+        view = self.view("elsewhere")
+        self.assertEqual(view["repairs"], 1)
+        self.assertIn("Texto cortado", view["repair_log"][0]["brief"])
         self.assertEqual(view["ended_at"], board_module.closed_at("2026-01-05"))
         self.assertEqual(self.view()["status"], "ready")
 
