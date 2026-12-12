@@ -624,6 +624,41 @@ function drawScreen(x, y, marks, colour) {
   ];
 }
 
+// The loupe follows the right eye. Keep its rim, handle and gripping hand together.
+const inspectorLooks = expressions();
+const scan = [-1, 0, 1, 0];
+function inspectLens(dx, pupil) {
+  const x = 11 + dx;
+  const glass = ["..III..", ".IWggl.", "IWggggl", "IgggggL", "lggggAL", ".lggAL.", "..LLL.."];
+  return [
+    ...inspectorCap.flatMap((row, y) => [...row].map((_, i) => [i, y, row[i - dx] || "."])),
+    ...gaze(dx), ...glass.flatMap((row, y) => [...row].flatMap((c, i) => c === "." ? [] : [[x + i - 3, 3 + y, c]])),
+    ...[5, 6, 7].flatMap((y) => line(x + pupil - 1, y, 2, "K")),
+    [x + pupil - 1, 5, "W"], [x + 2, 9, "I"], [x + 3, 10, "l"], [x + 4, 10, "F"],
+    [x + 4, 11, "F"], ...line(x + 2, 11, 2, "S"), ...line(x + 2, 12, 2, "s"), [x + 3, 13, "F"], [x + 4, 12, "U"],
+    ...line(x + 2, 14, 2, "E"),
+  ];
+}
+
+const loweredLens = [
+  ...line(13, 12, 3, "I"), ...line(12, 13, 5, "l"), ...line(12, 14, 5, "L"),
+  ...line(13, 15, 3, "L"), [13, 13, "W"], [14, 13, "g"], [15, 13, "g"],
+  [13, 14, "g"], [14, 14, "g"], [15, 14, "A"], [12, 15, "F"], [11, 16, "F"],
+];
+const inspectorCap = [
+  "......UUUUUU......",
+  "....UEEEUUUUUu....",
+  "...UEUUYJJYUUUu...",
+  "..UUUNNBYYBNNNu...",
+  "...KFFLLLLFFFK....",
+];
+function inspectNote(x, lifted = false) {
+  return [
+    ...gaze(x < 8 ? -1 : 0, true), ...line(5, 15, lifted ? 5 : x - 5, "L"),
+    ...drawingHand(x, lifted ? 14 : 15, { sleeve: "U", shadow: "N", cuff: "E", pen: "o", cap: "Y" }),
+  ];
+}
+
 const BUDDIES = {
   // 18×18 doubles cleanly at 36px. Green headphones, hoodie and a terminal prompt.
   developer: {
@@ -726,29 +761,41 @@ const BUDDIES = {
       run: [1.2, [2, 4, 6, 8].map((n) => [...gaze(0, true), ...line(5, 14, 8, "V"), ...line(5, 15, n, "A")])],
     },
   },
-  // Inspector with a magnifying glass and a ticket pad.
+  // Inspector with a brass badge, a notebook and a magnifying glass.
   inspector: {
     rows: [
-      ...CAP,
+      ...inspectorCap,
+      "...HSHHHSSHHHSH...",
       "...HSSSSSSSSSSH...",
       "...HsSSSSSSSSsH...",
-      "....sHHHssHHHs....",
-      "....shhhHHhhhs....",
-      ".....sSSSSSSs.....",
-      "..YYUEWssssWElll..",
-      ".uUUUUUWKWWUlWggl.",
-      ".UUgIIIgKUUUlggAl.",
-      ".uUgWLLgUUUUFlll..",
-      ".uSSWWWgUUUFSsUUu.",
-      "..ssgggguUussUUu..",
+      "....sHTHssHTHs....",
+      "....hHHHhhHHHh....",
+      "....hsSSSSSSsh....",
+      "..YYUEWssssWEUYY..",
+      ".uUEgIIllIIgUEUUu.",
+      ".UUEgWLLLWWgUYJUu.",
+      ".UUEgWWWWWWgUUYUu.",
+      ".uSSgWWWWWWgUUUUu.",
+      "..ssgIIIIIIgNNNu..",
       "...NNNNNYYNNNNN...",
     ],
     acts: {
-      ...expressions(),
-      edit: [1.6, [0, 1, 2, 3].map((n) => [...gaze(-1, true), ...line(4, 15, n, "L")])],
-      read: [2, [0, 1, 1, 0].map((dx) => [...gaze(dx), [13 + dx, 12, "W"]])],
-      run: [1.2, [gaze(1), [...gaze(1), [5, 15, "c"], [6, 14, "c"], [14, 13, "W"]]]],
-      search: [1.6, [-1, 1].map((dx) => [...gaze(dx), [14 + dx, 13, "W"]])],
+      edit: [1.4, [inspectNote(5), inspectNote(7), inspectNote(9), inspectNote(7, true)]],
+      read: [2, [0, 1, 1, 0].map((pupil) => inspectLens(0, pupil))],
+      search: [1.8, scan.map((dx) => inspectLens(dx, dx > 0 ? 1 : 0))],
+      run: [1.8, [0, 3, 5, 6].map((n) => [...gaze(-1, true), ...loweredLens, ...line(5, 15, 3, "L"), [11, 15, "S"], [12, 16, "s"],
+        ...[[8, 13, "c"], [9, 14, "c"], [10, 13, "c"], [8, 15, "c"], [9, 16, "c"], [10, 15, "c"]].slice(0, n)])],
+      think: [2.4, [0, 1, 2, 1].map((n) => [...gaze(-1), ...loweredLens, ...line(15, 1, n + 1, "W"),
+        ...line(5, 5, 3, "S"), ...line(5, 4, 3, "H"),
+        [9 + n, 9, "h"], [10 + n, 9, "S"], [11 + n, 9, "h"],
+        [9 + n, 10, "h"], ...line(10 + n, 10, 2, "S"), [12 + n, 10, "F"],
+        [10 + n, 11, "F"], ...line(11 + n, 11, 2, "s"), [13 + n, 11, "N"],
+        ...line(11 + n, 12, 3, "E"), ...line(12 + n, 13, 2, "U")])],
+      blocked: [1, inspectorLooks.blocked[1].map((patch) => [...patch, ...loweredLens,
+        [7, 6, "h"], [10, 6, "h"], [5, 5, "S"], [12, 5, "S"]])],
+      sleep: [2.4, inspectorLooks.sleep[1].map((patch) => [...loweredLens,
+        ...line(6, 0, 6, "."), ...inspectorCap.flatMap((row, y) => [...row].map((c, x) => [x, y + 1, c])),
+        ...line(4, 6, 10, "s"), ...patch])],
     },
   },
   // Photographer with a large glass lens and a flash.
@@ -946,12 +993,16 @@ function faceTiming(key) {
   return ` style="--phase:-${seed * 4}ms;--interval:${3700 + seed * 2}ms"`;
 }
 
-function expressiveFace(rows, avatar, activity) {
+function expressiveFace(rows, avatar, activity, frame) {
   const glasses = avatar === "developer";
   const lean = (avatar === "planner" && activity === "edit") || (avatar === "designer" && activity === "think");
-  const lids = [5, 10].map((x) =>
+  const magnified = avatar === "inspector" && (activity === "read" || activity === "search");
+  const lensX = 10 + (activity === "search" ? scan[frame] : 0);
+  const lids = (magnified ? [5] : [5, 10]).map((x) =>
     `<rect x="${x}" y="6" width="3" height="1" fill="${glasses ? PALETTE.g : PALETTE.S}"/>`
-    + `<rect x="${x}" y="7" width="3" height="1" fill="${PALETTE.F}"/>`).join("");
+    + `<rect x="${x}" y="7" width="3" height="1" fill="${PALETTE.F}"/>`).join("")
+    + (magnified ? `<rect x="${lensX}" y="5" width="3" height="3" fill="${PALETTE.g}"/>
+      <rect x="${lensX}" y="6" width="3" height="1" fill="${PALETTE.F}"/>` : "");
   const shine = glasses ? `<path class="glint" fill="${PALETTE.A}" d="M5 6h1v1H5zM10 6h1v1h-1z"/>` : "";
   return `<g class="head"><g${lean ? ' class="lean"' : ""}>${pixels(rows.slice(0, 10))}${shine}<g class="blink">${lids}</g></g></g>`
     + pixels(rows.slice(10), 10);
@@ -960,14 +1011,14 @@ function expressiveFace(rows, avatar, activity) {
 function buddy(avatar, activity, id = "") {
   const sprite = BUDDIES[avatar] || BUDDIES.robot;
   if (!sprite) return "";
-  const expressive = ["developer", "planner", "designer"].includes(avatar) && !["sleep", "success"].includes(activity);
+  const expressive = ["developer", "planner", "designer", "inspector"].includes(avatar) && !["sleep", "success"].includes(activity);
   const [seconds, frames] = sprite.acts[activity];
   const groups = frames.map((patch, i) => {
     const rows = sprite.rows.map((row) => row.split(""));
     patch.forEach(([x, y, colour]) => { if (rows[y] && x >= 0 && x < rows[y].length) rows[y][x] = colour; });
     const style = frames.length > 1 ? ` style="animation: f${frames.length} ${seconds}s step-end infinite; animation-delay: ${-(frames.length - i) % frames.length * seconds / frames.length}s"` : "";
     const grid = rows.map((row) => row.join(""));
-    return `<g class="f"${style}>${expressive ? expressiveFace(grid, avatar, activity) : pixels(grid)}</g>`;
+    return `<g class="f"${style}>${expressive ? expressiveFace(grid, avatar, activity, i) : pixels(grid)}</g>`;
   }).join("");
   return `<span class="buddy${activity === "sleep" ? " asleep" : ""}" title="${activity}"${expressive ? faceTiming(avatar + id) : ""}><svg viewBox="0 0 ${sprite.rows.length} ${sprite.rows.length}" aria-hidden="true">${groups}</svg></span>`;
 }
