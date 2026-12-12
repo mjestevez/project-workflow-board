@@ -538,15 +538,17 @@ function relate(id, on) {
 }
 
 // ---- Pixel buddies -------------------------------------------------------------------------------------------
-// Sprites are 16×16 strings, one character per pixel ('.' is transparent). Each role has a base drawing and, per
+// Sprites are square grids of strings, one character per pixel ('.' is transparent). Each role has a base drawing and, per
 // activity, a few frames that patch it as [x, y, colour] pixels and loop.
 const PALETTE = { K: "#14101f", H: "#6b3f2a", B: "#e8b84a", S: "#f4c39a", C: "#3dff9e", c: "#1fae66", V: "#8b5cff",
   v: "#5b3cc4", P: "#ff3df2", L: "#4a4f6e", l: "#6c7299", g: "#bfe9ff", G: "#3dff9e", W: "#ffffff", A: "#2ef2ff",
   b: "#a0703c", R: "#ff4d6d", Y: "#ffc53d", k: "#b5482b", O: "#ff9f43", o: "#c46a1a",
-  N: "#2a3f9e", U: "#3d5afe", u: "#2536a8" };
-const DOTS = (n) => [13, 14, 15].slice(0, n).map((x) => [x, 1, "W"]);
-const QUESTION = (c) => [[13, 0, c], [14, 0, c], [15, 0, c], [15, 1, c], [14, 2, c], [15, 2, c], [14, 4, c]];
-const blink = (eyes) => ["R", "Y"].map((c) => [...eyes, ...QUESTION(c)]);
+  N: "#2a3f9e", U: "#3d5afe", u: "#2536a8",
+  h: "#392338", T: "#ae6040", s: "#d78367", D: "#12605a", M: "#acffde", F: "#282940", I: "#acb6da" };
+const DOTS = (n, x = 13) => Array.from({ length: n }, (_, i) => [x + i, 1, "W"]);
+const QUESTION = (c, x = 13) => [[x, 0, c], [x + 1, 0, c], [x + 2, 0, c], [x + 2, 1, c],
+  [x + 1, 2, c], [x + 2, 2, c], [x + 1, 4, c]];
+const blink = (eyes, x) => ["R", "Y"].map((c) => [...eyes, ...QUESTION(c, x)]);
 // Eyes on row 5 at columns 5 and 10, moved by dx and dy, over the given skin or lens colour.
 const eyesAt = (under, rows = [5]) => (dx = 0, dy = 0) => [...rows.flatMap((y) => [[5, y, under], [10, y, under]]),
   [5 + dx, 5 + dy, "K"], [10 + dx, 5 + dy, "K"]];
@@ -557,37 +559,40 @@ const COP = eyesAt("S", [4, 5]);
 // The robot's eyes glow on its visor, row 4, at columns 6 and 9.
 const VISOR = (dx = 0) => [[5, 4, "K"], [6, 4, "K"], [9, 4, "K"], [10, 4, "K"], [6 + dx, 4, "A"], [9 + dx, 4, "A"]];
 const CAP = ["................", ".....NNNNNN.....", "....NNNYYNNN....", "...KKKKKKKKKK...", "....SSSSSSSS....", "....SKSSSSKS...."];
-const HANDS = (left, right) => [[1, 13, "."], [2, 13, "."], [13, 13, "."], [14, 13, "."], [1, 14, "."], [2, 14, "."], [13, 14, "."], [14, 14, "."],
-  [1, left, "S"], [2, left, "S"], [13, right, "S"], [14, right, "S"]];
-
+// Two-pixel pupils behind the glasses. The top reflections stay fixed.
+const gaze = (dx = 0, down = false) => [6, 11].flatMap((x) =>
+  [[x + dx, 7, "K"], ...(down ? [] : [[x + dx, 6, "K"]])]);
+const typeKey = (x) => [[x, 14, "S"], [x + 1, 14, "S"], [x, 16, "D"], [x + 1, 16, "D"]];
 const BUDDIES = {
-  // Green hoodie, glasses and a laptop.
+  // 18×18 doubles cleanly at 36px. Green headphones, hoodie and a terminal prompt.
   developer: {
     rows: [
-      "................",
-      ".....HHHHHH.....",
-      "....HHHHHHHH....",
-      "....HSSSSSSH....",
-      "...KKKKKKKKKK...",
-      "...KgKgSSgKgK...",
-      "....SSSSSSSS....",
-      ".....SSKKSS.....",
-      "...cCCCCCCCCc...",
-      "..cCCCCCCCCCCc..",
-      "..LLLLLLLLLLLL..",
-      "..LllllllllllL..",
-      "..LllllGGllllL..",
-      "..LllllllllllL..",
-      ".SSLLLLLLLLLLSS.",
-      "..KKKKKKKKKKKK..",
+      ".......HH.H.......",
+      ".....HHTHHHHH.....",
+      "....HTTHHHHTHH....",
+      "...HHHHHhHHHHhh...",
+      "...hHHhhSSShHSh...",
+      "..DFKKKKKSKKKKKD..",
+      ".MCFKWggKKWggKFCc.",
+      ".CcFKgggKSgggKFcD.",
+      ".cDFsFFFSSFFFsFDD.",
+      "..DChsSShhSSshCD..",
+      "...cCCshssshCCc...",
+      "..cCMCKKKKKKCMCc..",
+      ".cCCKIIIIIIIIKCCc.",
+      ".CCcKFLCLLLLFKcCC.",
+      ".CccKFLLCLLLFKccC.",
+      ".cSSKFLCLCCLFKSSc.",
+      ".DssKFFFFFFFFKssD.",
+      "...IllllllllllI...",
     ],
     acts: {
-      edit: [.5, [[...LENS(), ...HANDS(13, 14), [7, 12, "W"]], [...LENS(), ...HANDS(14, 13), [8, 12, "W"]]]],
-      read: [2, [LENS(), LENS(1), LENS(1), LENS()]],
-      run: [1.2, [0, 1, 2, 3].map((n) => [...LENS(), ...Array.from({ length: 10 }, (_, i) => [3 + i, 13, i <= n * 3 ? "A" : "l"])])],
-      search: [1.6, [LENS(-1), LENS(1)]],
-      think: [1.8, [1, 2, 3].map((n) => [...LENS(1), ...DOTS(n)])],
-      blocked: [1, blink(LENS())],
+      edit: [.6, [[...gaze(0, true), ...typeKey(2)], [...gaze(0, true), ...typeKey(14), [9, 15, "W"], [10, 15, "W"]]]],
+      read: [2, [gaze(-1, true), gaze(0, true), gaze(1, true), gaze(0, true)]],
+      run: [1.2, [2, 4, 6, 8].map((n) => [...gaze(0, true), ...Array.from({ length: n }, (_, i) => [5 + i, 16, "A"])])],
+      search: [1.6, [gaze(-1), gaze(1)]],
+      think: [1.8, [1, 2, 3].map((n) => [...gaze(1), ...DOTS(n, 15)])],
+      blocked: [1, blink(gaze(1), 15)],
     },
   },
   // Blond hair, violet shirt and a clipboard.
@@ -848,6 +853,8 @@ BUDDIES.conductor.acts = { edit: [.9, BEAT.map((beat) => [...EYES(0, 1), ...beat
 
 // Asleep while paused: the character dims and Zs drift up from its head.
 const ZED = (x, y) => [[x, y], [x + 1, y], [x + 2, y], [x + 1, y + 1], [x, y + 2], [x + 1, y + 2], [x + 2, y + 2]].map(([a, b]) => [a, b, "g"]);
+const closedEyes = [5, 6, 7, 10, 11, 12].map((x) => [x, 7, "F"]);
+BUDDIES.developer.acts.sleep = [2.4, [[], ZED(15, 2), ZED(15, 0)].map((z) => [...closedEyes, ...z])];
 const SLEEP = [ZED(12, 4), [...ZED(12, 4), ...ZED(13, 0)], ZED(13, 0)];
 
 function activityOf(status, agent) {
@@ -875,14 +882,14 @@ function pixels(rows) {
 function buddy(avatar, activity) {
   const sprite = BUDDIES[avatar] || BUDDIES.robot;
   if (!sprite) return "";
-  const [seconds, frames] = activity === "sleep" ? [2.4, SLEEP] : sprite.acts[activity];
+  const [seconds, frames] = activity === "sleep" ? (sprite.acts.sleep || [2.4, SLEEP]) : sprite.acts[activity];
   const groups = frames.map((patch, i) => {
     const rows = sprite.rows.map((row) => row.split(""));
-    patch.forEach(([x, y, colour]) => { if (rows[y] && x >= 0 && x < 16) rows[y][x] = colour; });
+    patch.forEach(([x, y, colour]) => { if (rows[y] && x >= 0 && x < rows[y].length) rows[y][x] = colour; });
     const style = frames.length > 1 ? ` style="animation: f${frames.length} ${seconds}s step-end infinite; animation-delay: ${-(frames.length - i) % frames.length * seconds / frames.length}s"` : "";
     return `<g class="f"${style}>${pixels(rows.map((row) => row.join("")))}</g>`;
   }).join("");
-  return `<span class="buddy${activity === "sleep" ? " asleep" : ""}" title="${activity}"><svg viewBox="0 0 16 16" aria-hidden="true">${groups}</svg></span>`;
+  return `<span class="buddy${activity === "sleep" ? " asleep" : ""}" title="${activity}"><svg viewBox="0 0 ${sprite.rows.length} ${sprite.rows.length}" aria-hidden="true">${groups}</svg></span>`;
 }
 
 function chip(f) {
