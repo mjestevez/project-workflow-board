@@ -1516,6 +1516,189 @@ class BoardTest(BoardCase):
             self.assertEqual((bot.view()["messages"], bot.view()["level"]), ([], "board"))
             self.assertTrue((bot.folder / f"{old}.json").exists())
 
+    def test_EJE_004_CON_004_proposal_session_confirm_cancel_and_errors(self):
+        bot, calls = self.board.bot, []
+        proposal = {"id": "new-idea", "title": "Nueva idea", "summary": "Resumen", "motivation": "Motivo",
+                    "scope": "- Alcance", "impact": "Nuevos requisitos", "areas": ["example"],
+                    "depends_on": [], "visual": True}
+
+        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), **kwargs):
+            calls.append((prompt, resume, kwargs["access"]["level"]))
+            if len(calls) == 1:
+                return {"reply": "¿Qué idea propones?", "state": "decision", "options": "", "proposal": ""}, "session-1"
+            if len(calls) == 2:
+                return {"reply": "¿Dónde?", "state": "decision", "options": "Aquí\nAllí", "proposal": ""}, "session-1"
+            return {"reply": "Revisa el alcance", "state": "confirm", "options": "", "proposal": json.dumps(proposal)}, "session-1"
+
+        with patch.object(board_module, "execute", side_effect=fake):
+            bot.proposal_new()
+            bot.worker.join(5)
+            self.assertEqual(bot.view()["proposal_state"], "decision")
+            bot.send("Una idea", "read")
+            bot.worker.join(5)
+            self.assertEqual(bot.view()["options"], ["Aquí", "Allí"])
+            self.assertFalse((self.root / "docs/features/new-idea").exists())
+            bot.send("Aquí", "read")
+            bot.worker.join(5)
+            self.assertEqual(calls[2][1:], ("session-1", "read"))
+            self.assertEqual(bot.view()["proposal_state"], "confirm")
+            bot.proposal_confirm()
+            self.assertEqual(bot.view()["proposal_state"], "created")
+            entries = json.loads((self.root / INDEX).read_text())
+            self.assertEqual([x["id"] for x in entries], ["example", "other", "later", "new-idea"])
+            self.assertEqual(entries[-1]["status"], "draft")
+            self.assertIn("new-idea", [x["id"] for x in self.board.snapshot()["features"]])
+            with self.assertRaises(board_module.WorkflowError):
+                bot.proposal_confirm()
+            bot.proposal_new()
+            bot.worker.join(5)
+            bot.proposal_cancel()
+            self.assertEqual(bot.view()["proposal_state"], "cancelled")
+            self.assertEqual(len(json.loads((self.root / INDEX).read_text())), 4)
+
+        with patch.object(board_module, "execute", side_effect=board_module.WorkflowError("fallo simulado")):
+            bot.proposal_new()
+            bot.worker.join(5)
+        self.assertEqual(bot.view()["proposal_state"], "error")
+        self.assertEqual(len(json.loads((self.root / INDEX).read_text())), 4)
+
+    def test_CON_004_failed_registration_keeps_existing_index(self):
+        bot = self.board.bot
+        proposal = {"id": "example", "title": "Duplicada", "summary": "Resumen", "motivation": "Motivo",
+                    "scope": "- Alcance", "impact": "Nuevos requisitos", "areas": ["example"],
+                    "depends_on": [], "visual": False}
+        before = (self.root / INDEX).read_text()
+        bot.save({"id": "duplicate", "session": None, "level": "read", "request": None, "messages": [],
+                  "mode": "proposal", "proposal_state": "confirm", "proposal": proposal})
+        bot.proposal_confirm()
+        self.assertEqual(bot.view()["proposal_state"], "error")
+        self.assertEqual((self.root / INDEX).read_text(), before)
+        self.assertIn("Ya existe", bot.view()["messages"][-1]["text"])
+
+    def test_CON_004_concurrent_confirmation_registers_only_once(self):
+        bot = self.board.bot
+        proposal = {"id": "single-idea", "title": "Una idea", "summary": "Resumen", "motivation": "Motivo",
+                    "scope": "- Alcance", "impact": "Nuevos requisitos", "areas": ["example"],
+                    "depends_on": [], "visual": False}
+        bot.save({"id": "concurrent", "session": None, "level": "read", "request": None, "messages": [],
+                  "mode": "proposal", "proposal_state": "confirm", "proposal": proposal})
+        outcomes = []
+        def confirm():
+            try:
+                bot.proposal_confirm()
+                outcomes.append("ok")
+            except board_module.WorkflowError:
+                outcomes.append("rejected")
+        workers = [threading.Thread(target=confirm) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        self.assertCountEqual(outcomes, ["ok", "rejected"])
+        self.assertEqual(sum(item["id"] == "single-idea" for item in json.loads((self.root / INDEX).read_text())), 1)
+
+    def test_CON_004_registration_preserves_work_and_can_be_started(self):
+        bot = self.board.bot
+        proposal = {"id": "new-idea", "title": "Nueva idea", "summary": "Resumen", "motivation": "Motivo",
+                    "scope": "- Alcance", "impact": "Nuevos requisitos", "areas": ["example"],
+                    "depends_on": [], "visual": False}
+        unrelated = self.root / "unrelated.txt"
+        unrelated.write_text("usuario")
+        self.git("add", "unrelated.txt")
+        bot.save({"id": "proposal-start", "session": None, "level": "read", "request": None, "messages": [],
+                  "mode": "proposal", "proposal_state": "confirm", "proposal": proposal})
+        bot.proposal_confirm()
+        self.assertEqual(bot.view()["proposal_state"], "created")
+        self.assertEqual(self.git("status", "--porcelain", "--", INDEX), "")
+        self.assertIn("unrelated.txt", self.git("diff", "--cached", "--name-only"))
+        self.assertNotIn("unrelated.txt", self.git("show", "--format=", "--name-only", "HEAD"))
+        self.board.register("new-idea")
+        new_tree = Path(self.board.load("new-idea")["path"])
+        self.assertEqual(self.board.entry(new_tree, "new-idea")["status"], "draft")
+        self.assertTrue((new_tree / "docs/features/new-idea/feature.md").is_file())
+
+    def test_CON_004_dirty_index_rejected_without_overwriting_other_entries(self):
+        bot = self.board.bot
+        proposal = {"id": "new-idea", "title": "Nueva idea", "summary": "Resumen", "motivation": "Motivo",
+                    "scope": "- Alcance", "impact": "Nuevos requisitos", "areas": ["example"],
+                    "depends_on": [], "visual": False}
+        self.write_index([entry("example"), entry("other"), entry("concurrent")])
+        before = (self.root / INDEX).read_bytes()
+        bot.save({"id": "dirty-index", "session": None, "level": "read", "request": None, "messages": [],
+                  "mode": "proposal", "proposal_state": "confirm", "proposal": proposal})
+        bot.proposal_confirm()
+        self.assertEqual(bot.view()["proposal_state"], "error")
+        self.assertEqual((self.root / INDEX).read_bytes(), before)
+        self.assertFalse((self.root / "docs/features/new-idea").exists())
+
+    def test_CON_004_index_change_during_registration_is_not_overwritten(self):
+        bot = self.board.bot
+        proposal = {"id": "new-idea", "title": "Nueva idea", "summary": "Resumen", "motivation": "Motivo",
+                    "scope": "- Alcance", "impact": "Nuevos requisitos", "areas": ["example"],
+                    "depends_on": [], "visual": False}
+        bot.save({"id": "race-index", "session": None, "level": "read", "request": None, "messages": [],
+                  "mode": "proposal", "proposal_state": "confirm", "proposal": proposal})
+        original_read = Path.read_bytes
+        index = self.root / INDEX
+        reads = []
+        def racing_read(path):
+            if path == index:
+                reads.append(1)
+                if len(reads) == 2:
+                    self.write_index([entry("example"), entry("other"), entry("concurrent")])
+            return original_read(path)
+        with patch.object(Path, "read_bytes", racing_read):
+            bot.proposal_confirm()
+        self.assertEqual(bot.view()["proposal_state"], "error")
+        self.assertIn("concurrent", [v["id"] for v in json.loads(index.read_text())])
+        self.assertFalse((self.root / "docs/features/new-idea").exists())
+
+    def test_CON_004_failed_git_registration_restores_index_and_files(self):
+        bot = self.board.bot
+        proposal = {"id": "new-idea", "title": "Nueva idea", "summary": "Resumen", "motivation": "Motivo",
+                    "scope": "- Alcance", "impact": "Nuevos requisitos", "areas": ["example"],
+                    "depends_on": [], "visual": False}
+        bot.save({"id": "git-error", "session": None, "level": "read", "request": None, "messages": [],
+                  "mode": "proposal", "proposal_state": "confirm", "proposal": proposal})
+        before, real_git = (self.root / INDEX).read_bytes(), self.board.git
+        def fail_commit(*args, **kwargs):
+            if args[0] == "commit":
+                raise board_module.WorkflowError("Fallo de registro simulado")
+            return real_git(*args, **kwargs)
+        with patch.object(self.board, "git", side_effect=fail_commit):
+            bot.proposal_confirm()
+        self.assertEqual(bot.view()["proposal_state"], "error")
+        self.assertEqual((self.root / INDEX).read_bytes(), before)
+        self.assertFalse((self.root / "docs/features/new-idea").exists())
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_EJE_004_operator_session_and_permission_survive_proposals(self):
+        bot = self.board.bot
+        original = {"id": "previous", "session": "operator-session", "level": "board",
+                    "messages": [{"who": "bot", "text": "Necesito permiso"}],
+                    "request": {"level": "full", "action": "Instalar herramienta"}}
+        proposal = {"id": "restored-idea", "title": "Idea", "summary": "Resumen", "motivation": "Motivo",
+                    "scope": "- Alcance", "impact": "Nuevos requisitos", "areas": ["example"],
+                    "depends_on": [], "visual": False}
+        bot.save(original)
+        def fake(*args, **kwargs):
+            return {"reply": "¿Qué propones?", "state": "decision", "options": "", "proposal": ""}, "proposal-session"
+        with patch.object(board_module, "execute", side_effect=fake):
+            bot.proposal_new()
+            bot.worker.join(5)
+            bot.proposal_cancel()
+            bot.proposal_restore()
+            self.assertEqual(bot.current(), original)
+            bot.proposal_new()
+            bot.worker.join(5)
+            chat = bot.current()
+            chat.update(proposal_state="confirm", proposal=proposal)
+            bot.save(chat)
+            bot.proposal_confirm()
+            self.assertEqual(bot.view()["proposal_state"], "created")
+            bot.proposal_restore()
+            self.assertEqual(bot.current(), original)
+
     def test_TECH_maintenance_holds_quota_resumes_but_not_the_operator(self):
         self.board.maintenance = True
         self.addCleanup(lambda: [timer.cancel() for timer in self.board.timers.values()])
@@ -1990,6 +2173,30 @@ else:
 
 
 class StoreAndRunTest(HttpBoard, BoardCase):
+    def test_EJE_004_CON_004_proposal_api_confirmation_and_cancellation(self):
+        self.serve()
+        proposal = {"id": "api-idea", "title": "Idea API", "summary": "Resumen", "motivation": "Motivo",
+                    "scope": "- Alcance", "impact": "Nuevos requisitos", "areas": ["example"],
+                    "depends_on": [], "visual": False}
+        def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), **kwargs):
+            if resume is None:
+                return {"reply": "¿Qué propones?", "state": "decision", "options": "", "proposal": ""}, "s1"
+            return {"reply": "Revisa", "state": "confirm", "options": "", "proposal": json.dumps(proposal)}, "s1"
+        with patch.object(board_module, "execute", side_effect=fake):
+            self.assertEqual(self.http("POST", "/api/bot/proposal-new", {})[0], 200)
+            self.board.bot.worker.join(5)
+            self.assertEqual(self.http("POST", "/api/bot/send", {"text": "idea", "level": "read"})[0], 200)
+            self.board.bot.worker.join(5)
+            self.assertEqual(self.http("POST", "/api/bot/proposal-confirm", {})[0], 200)
+            self.assertEqual(self.board.bot.view()["proposal_state"], "created")
+            self.assertEqual(self.board.entry(self.root, "api-idea")["status"], "draft")
+            self.assertEqual(self.http("POST", "/api/bot/proposal-confirm", {})[0], 409)
+            self.assertEqual(self.http("POST", "/api/bot/proposal-new", {})[0], 200)
+            self.board.bot.worker.join(5)
+            self.assertEqual(self.http("POST", "/api/bot/proposal-cancel", {})[0], 200)
+            self.assertEqual(len([v for v in self.board.index() if v["id"] == "api-idea"]), 1)
+
+
     """Phase 1: the item's state is a transactional store, and nothing stays running without an owner."""
 
     def child(self, *args):

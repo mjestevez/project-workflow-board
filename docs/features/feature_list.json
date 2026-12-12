@@ -33,10 +33,10 @@
       "ejecucion-y-revision"
     ],
     "depends_on": [],
-    "status": "draft",
+    "status": "done",
     "visual": true,
-    "path": "docs/features/proponer-features-desde-tablero",
+    "path": "docs/features/archive/proponer-features-desde-tablero",
     "created": "2026-12-12",
-    "closed": null
+    "closed": "2026-12-12"
   }
 ]

@@ -47,6 +47,35 @@ El Board conserva el estado necesario para reanudar trabajo pausado.
   - entonces el Board conserva su estado y tramita el regreso al flujo.
 - Evidence: `plugins/feature-board/skills/feature-board/scripts/feature-board.py:3941`
 
+### EJE-004 — Conversación para proponer una feature
+
+El tablero permite iniciar una conversación nueva con el operador para definir una propuesta mediante `feature-propose` en el contexto del proyecto abierto.
+
+- **Scenario: Entrada con propuestas existentes**
+  - Dada la lista de Propuestas de un proyecto con elementos,
+  - cuando la persona la consulta,
+  - entonces ve un botón `+` al final de la lista para iniciar una propuesta.
+- **Scenario: Entrada con lista vacía**
+  - Dada la lista de Propuestas de un proyecto sin elementos,
+  - cuando la persona la consulta,
+  - entonces también ve el botón `+` para iniciar una propuesta.
+- **Scenario: Inicio de la conversación**
+  - Dado el tablero de un proyecto abierto,
+  - cuando la persona pulsa `+`,
+  - entonces se abre una conversación nueva con el operador, se invoca `feature-propose` para ese proyecto y se pide describir la idea.
+- **Scenario: Respuesta a una decisión**
+  - Dada una decisión solicitada por el operador durante la propuesta,
+  - cuando la persona consulta la conversación,
+  - entonces ve las opciones como botones y puede elegir una o enviar una respuesta de texto libre; la respuesta se entrega al operador para continuar la misma conversación.
+- **Scenario: Revisión antes del registro**
+  - Dada una idea cuyo alcance ha quedado acordado en la conversación,
+  - cuando el operador termina de concretarla,
+  - entonces presenta ese alcance y pide confirmación antes de registrar el borrador, ofreciendo cancelar.
+- **Scenario: Error de conversación**
+  - Dada una conversación de propuesta,
+  - cuando no se puede iniciar o continuar el operador,
+  - entonces el tablero informa del error y no presenta la propuesta como registrada.
+
 ## Related Areas
 
 - [contrato-y-admision](./contrato-y-admision.md)
@@ -57,3 +86,4 @@ El Board conserva el estado necesario para reanudar trabajo pausado.
 | Fecha | Origen | Cambio |
 | --- | --- | --- |
 | 2026-12-12 | spec-baseline | Línea base del comportamiento existente |
+| 2026-12-12 | proponer-features-desde-tablero | +EJE-004 |

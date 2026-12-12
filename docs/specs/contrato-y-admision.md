@@ -47,6 +47,23 @@ Los elementos encolados esperan a que se cierren sus dependencias.
   - entonces el elemento dependiente se excluye hasta que el índice marque cerradas todas sus dependencias.
 - Evidence: `plugins/feature-board/skills/feature-board/scripts/feature-board.py:3184`
 
+### CON-004 — Registro de propuestas confirmadas
+
+Una propuesta acordada en el tablero se registra como borrador del proyecto abierto solo después de la confirmación de la persona.
+
+- **Scenario: Confirmación de la propuesta**
+  - Dado que el operador ha presentado el alcance acordado de una propuesta para el proyecto abierto,
+  - cuando la persona confirma su registro,
+  - entonces se registra una feature en estado borrador para ese proyecto y aparece en su lista de Propuestas.
+- **Scenario: Cancelación de la propuesta**
+  - Dado que hay una conversación de propuesta sin registrar,
+  - cuando la persona cancela la propuesta,
+  - entonces se descarta sin crear un borrador ni añadirlo a Propuestas.
+- **Scenario: Fallo al registrar**
+  - Dado que la persona confirma una propuesta,
+  - cuando no se puede completar su registro,
+  - entonces se informa del fallo y no se presenta la propuesta como creada.
+
 ## Related Areas
 
 - [ejecucion-y-revision](./ejecucion-y-revision.md)
@@ -57,3 +74,4 @@ Los elementos encolados esperan a que se cierren sus dependencias.
 | Fecha | Origen | Cambio |
 | --- | --- | --- |
 | 2026-12-12 | spec-baseline | Línea base del comportamiento existente |
+| 2026-12-12 | proponer-features-desde-tablero | +CON-004 |

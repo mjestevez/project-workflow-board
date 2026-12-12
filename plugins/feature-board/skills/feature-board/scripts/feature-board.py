@@ -138,6 +138,7 @@ ORCHESTRATOR_AVATAR = "conductor"
 # The board's operator: a chat with an agent of the board's executor that fixes what blocks the board.
 BOT_LEVELS = ("read", "board", "full")
 BOT_FIELDS = ("reply", "level", "action")
+PROPOSAL_FIELDS = ("reply", "state", "options", "proposal")
 BOARD_PACKAGE_INSTALLER = Path("/usr/local/sbin/workflow-board-install")
 # Other root brokers the service account may run with sudo -n, each with fixed arguments.
 BOARD_DOCKER_BROKER = Path("/usr/local/sbin/workflow-board-docker")
@@ -4522,7 +4523,9 @@ class Bot:
     def view(self):
         chat = self.current()
         return {"id": chat["id"], "level": chat["level"], "messages": chat["messages"][-60:],
-                "request": chat.get("request"), "busy": self.busy(), "steps": self.live_steps(chat) if self.busy() else []}
+                "request": chat.get("request"), "busy": self.busy(), "steps": self.live_steps(chat) if self.busy() else [],
+                "mode": chat.get("mode", "assistant"), "proposal_state": chat.get("proposal_state"),
+                "options": chat.get("options", []), "proposal": chat.get("proposal")}
 
     def live_steps(self, chat):
         """What the agent did this turn, from its event stream."""
@@ -4548,6 +4551,11 @@ class Bot:
         with self.lock:
             require(not self.busy(), "El operador todavía está trabajando")
             chat = self.current()
+            if chat.get("mode") == "proposal":
+                require(chat.get("proposal_state") in ("idea", "decision"), "La propuesta no espera una respuesta")
+                chat["messages"].append({"who": "user", "text": text.strip(), "at": time.time()})
+                self.start(chat, self.proposal_prompt(chat, text.strip()), "read")
+                return
             if chat.get("request"):
                 chat["messages"].append({"who": "note", "text": "Permiso no concedido", "at": time.time()})
                 chat["request"] = None
@@ -4576,7 +4584,111 @@ class Bot:
         with self.lock:
             require(not self.busy(), "El operador todavía está trabajando")
             chat = self.current()
-            chat.update(id=time.strftime("%Y%m%d-%H%M%S"), session=None, messages=[], request=None, level="board")
+            chat = {"id": time.strftime("%Y%m%d-%H%M%S"), "session": None, "messages": [], "request": None, "level": "board"}
+            self.save(chat)
+
+    def proposal_new(self):
+        with self.lock:
+            require(not self.busy(), "El operador todavía está trabajando")
+            previous = self.current()
+            operator_id = previous.get("operator_id") if previous.get("mode") == "proposal" else previous["id"]
+            if previous.get("mode") != "proposal":
+                self.save(previous)
+            chat = {"id": uuid.uuid4().hex, "session": None, "level": "read", "request": None,
+                    "operator_id": operator_id, "mode": "proposal", "proposal_state": "idea", "options": [], "proposal": None,
+                    "messages": []}
+            self.start(chat, self.proposal_prompt(chat, "Inicia la conversación preguntando qué idea quiere proponer la persona."), "read")
+
+    def proposal_restore(self):
+        with self.lock:
+            require(not self.busy(), "El operador todavía está trabajando")
+            chat = self.current()
+            require(chat.get("mode") == "proposal" and chat.get("proposal_state") in ("created", "cancelled"),
+                    "La propuesta todavía está activa")
+            previous = read_json(self.path(chat.get("operator_id"))) if chat.get("operator_id") else None
+            require(previous and previous.get("mode") != "proposal", "No se encuentra la conversación del operador")
+            self.save(previous)
+
+    def proposal_prompt(self, chat, text):
+        return (f"Use feature-propose from {self.board.flow.folder.parent / 'feature-propose' / 'SKILL.md'} "
+                f"for the project {self.board.root}. Work read-only: never write or register a draft. "
+                "Interview one decision at a time; when agreed present the complete scope for confirmation. "
+                "Return strings: reply in Spanish; state decision or confirm; options as one per line; "
+                "proposal empty for decision, otherwise a JSON object with id, title, summary, motivation, scope "
+                "(Markdown bullets), impact, areas (array), depends_on (array), visual (boolean). "
+                "The board alone registers after confirmation. User: " + text)
+
+    def validate_proposal(self, proposal):
+        require(isinstance(proposal, dict), "Propuesta inválida")
+        for name in ("id", "title", "summary", "motivation", "scope", "impact"):
+            require(isinstance(proposal.get(name), str) and proposal[name].strip(), f"Falta {name} en la propuesta")
+        require(ID.fullmatch(proposal["id"]), "Identificador de propuesta inválido")
+        require(isinstance(proposal.get("visual"), bool), "Visual debe ser booleano")
+        for name in ("areas", "depends_on"):
+            require(isinstance(proposal.get(name), list) and all(isinstance(v, str) and ID.fullmatch(v) for v in proposal[name]), f"{name} inválido")
+        require(proposal["areas"], "La propuesta necesita un área")
+
+    def proposal_cancel(self):
+        with self.lock:
+            require(not self.busy(), "El operador todavía está trabajando")
+            chat = self.current()
+            require(chat.get("mode") == "proposal" and chat.get("proposal_state") != "created", "No hay propuesta para cancelar")
+            chat.update(proposal_state="cancelled", proposal=None, options=[])
+            self.save(chat)
+
+    def proposal_confirm(self):
+        with self.lock, self.board.integration:
+            require(not self.busy(), "El operador todavía está trabajando")
+            chat = self.current()
+            require(chat.get("mode") == "proposal" and chat.get("proposal_state") == "confirm", "No hay propuesta pendiente de confirmación")
+            proposal = chat["proposal"]
+            self.validate_proposal(proposal)
+            root = self.board.root
+            index = root / self.board.flow.items["index"]
+            folder = index.parent / proposal["id"]
+            created = False
+            original = None
+            written = None
+            try:
+                require(self.board.git("branch", "--show-current") == self.board.base, "El proyecto abierto debe estar en la rama principal para registrar propuestas")
+                index_rel = str(index.relative_to(root))
+                require(not self.board.git("status", "--porcelain", "--", index_rel), "El índice tiene cambios pendientes; consérvalos antes de registrar la propuesta")
+                original = index.read_bytes()
+                entries = json.loads(original)
+                require(isinstance(entries, list), "Índice inválido")
+                require(not any(item.get("id") == proposal["id"] for item in entries), "Ya existe una propuesta con ese identificador")
+                require(not (index.parent / "archive" / proposal["id"]).exists(), "El identificador ya está archivado")
+                require(all(dep in {item.get("id") for item in entries} for dep in proposal["depends_on"]), "Dependencia desconocida")
+                folder.mkdir()
+                created = True
+                feature = folder / "feature.md"
+                progress = folder / "progress.md"
+                feature.write_text(f'# {proposal["title"]}\n\n- Id: `{proposal["id"]}`\n\n## Resumen\n\n{proposal["summary"]}\n\n## Motivación\n\n{proposal["motivation"]}\n\n## Alcance acordado\n\n{proposal["scope"]}\n\n## Impacto\n\n{proposal["impact"]}\n', encoding="utf-8")
+                progress.write_text(f'# Progreso — {proposal["title"]}\n', encoding="utf-8")
+                entry = {key: proposal[key] for key in ("id", "title", "areas", "depends_on", "visual")}
+                entry.update(status="draft", path=f'docs/features/{proposal["id"]}', created=date.today().isoformat(), closed=None)
+                entries.append(entry)
+                require(index.read_bytes() == original, "El índice cambió durante el registro; vuelve a intentarlo")
+                write_json(index, entries)
+                written = index.read_bytes()
+                paths = [index_rel, str(feature.relative_to(root)), str(progress.relative_to(root))]
+                try:
+                    self.board.git("add", "--intent-to-add", "--", *paths[1:])
+                    require(index.read_bytes() == written, "El índice cambió durante el registro; vuelve a intentarlo")
+                    self.board.git("commit", "--only", "-m", f'docs(features): add {proposal["id"]} proposal', "--", *paths)
+                except Exception:
+                    self.board.git("reset", "-q", "--", *paths[1:])
+                    raise
+                created = False
+                require(any(item.get("id") == proposal["id"] and item.get("status") == "draft" for item in self.board.index()), "No se pudo verificar el registro")
+                chat.update(proposal_state="created", options=[])
+            except (WorkflowError, OSError, ValueError) as error:
+                if created:
+                    if written is not None and index.exists() and index.read_bytes() == written:
+                        index.write_bytes(original)
+                    shutil.rmtree(folder)
+                chat.update(proposal_state="error", options=[])
+                chat["messages"].append({"who": "error", "text": f"No se pudo registrar la propuesta: {error}", "at": time.time()})
             self.save(chat)
 
     def stop(self):
@@ -4602,21 +4714,39 @@ class Bot:
         dirs = [board.root, board.worktrees, Path(git_common(board.root))]
         try:
             chat = read_json(self.path(ident))
+            fields = PROPOSAL_FIELDS if chat.get("mode") == "proposal" else BOT_FIELDS
             result, session = execute(board.args.executor, prompt, {
-                "type": "object", "additionalProperties": False, "required": list(BOT_FIELDS),
-                "properties": {field: {"type": "string"} for field in BOT_FIELDS}},
+                "type": "object", "additionalProperties": False, "required": list(fields),
+                "properties": {field: {"type": "string"} for field in fields}},
                 board.root, board.args.timeout, log, "Feature board · operador", resume=chat.get("session"),
-                fields=BOT_FIELDS, access={"level": level, "dirs": dirs})
-            string_fields(result, BOT_FIELDS)
-            require(all(isinstance(result.get(field), str) for field in BOT_FIELDS), "El operador devolvió un resultado inválido")
+                fields=fields, access={"level": level, "dirs": dirs})
+            string_fields(result, fields)
+            require(all(isinstance(result.get(field), str) for field in fields), "El operador devolvió un resultado inválido")
             chat = read_json(self.path(ident))
             chat["session"] = session
             chat["messages"].append({"who": "bot", "text": result["reply"].strip(), "at": time.time(), "level": level})
+            if chat.get("mode") == "proposal":
+                state = result["state"].strip()
+                require(state in ("decision", "confirm"), "Estado de propuesta inválido")
+                options = [option.strip() for option in result["options"].splitlines() if option.strip()]
+                proposal = json.loads(result["proposal"]) if state == "confirm" else None
+                if state == "confirm":
+                    self.validate_proposal(proposal)
+                    chat["messages"][-1]["text"] += (f"\n\n**{proposal['title']}** (`{proposal['id']}`)\n\n"
+                        f"{proposal['summary']}\n\n{proposal['scope']}\n\n"
+                        f"Áreas: {', '.join(proposal['areas'])}; dependencias: "
+                        f"{', '.join(proposal['depends_on']) or 'ninguna'}; "
+                        f"visual: {'sí' if proposal['visual'] else 'no'}.\n\n"
+                        f"Impacto: {proposal['impact']}")
+                chat.update(proposal_state=state, options=options, proposal=proposal)
+                return
             wanted = result["level"].strip().casefold()
             if wanted in BOT_LEVELS and BOT_LEVELS.index(wanted) > BOT_LEVELS.index(level) and result["action"].strip():
                 chat["request"] = {"level": wanted, "action": result["action"].strip()}
         except (WorkflowError, OSError, subprocess.SubprocessError, ValueError) as error:
             chat = read_json(self.path(ident))
+            if chat.get("mode") == "proposal":
+                chat["proposal_state"] = "error"
             chat["messages"].append({"who": "note" if self.stopped else "error", "at": time.time(),
                                      "text": "Detenido por ti" if self.stopped else str(error)})
         finally:
@@ -4759,7 +4889,7 @@ def handler(board, token):
             if not self.authorized(url, header=True):
                 return self.reply(403, {"error": "Token no válido"})
             match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|allow|retry|archive|resume|pause|quota|enqueue|dequeue|recover|release|rollback)", url.path)
-            bot = re.fullmatch(r"/api/bot/(send|answer|new|stop)", url.path)
+            bot = re.fullmatch(r"/api/bot/(send|answer|new|stop|proposal-new|proposal-confirm|proposal-cancel|proposal-restore)", url.path)
             operator = self.headers.get("X-Board-Operator") == "1"
             if url.path not in {"/api/close", "/api/settings", "/api/migrate"} and not bot and (not match or not ID.fullmatch(match[1])):
                 return self.reply(404, {"error": "No encontrado"})
@@ -4780,6 +4910,9 @@ def handler(board, token):
                     board.bot.answer(bool(payload.get("allow")))
                 elif bot and bot[1] == "new":
                     board.bot.new()
+                elif bot and bot[1].startswith("proposal-"):
+                    {"proposal-new": board.bot.proposal_new, "proposal-confirm": board.bot.proposal_confirm,
+                     "proposal-cancel": board.bot.proposal_cancel, "proposal-restore": board.bot.proposal_restore}[bot[1]]()
                 elif bot:
                     board.bot.stop()
                 elif match[2] in {"recover", "release", "rollback"}:

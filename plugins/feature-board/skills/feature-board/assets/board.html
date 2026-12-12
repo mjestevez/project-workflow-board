@@ -172,6 +172,7 @@ main { padding: 8px 24px 32px; position: relative; }
   border-left: 1px solid var(--violet); box-shadow: -20px 0 60px rgba(139,92,255,.25); transform: translateX(105%);
   transition: transform .35s cubic-bezier(.2,.8,.2,1); display: flex; flex-direction: column; z-index: 10; }
 .panel.open { transform: none; }
+.panel:not(.open) { visibility: hidden; pointer-events: none; }
 .panel header { padding: 18px 20px 10px; border-bottom: 1px solid var(--line); align-items: flex-start; }
 .panel h2 { margin: 0; font-size: 18px; font-weight: 600; }
 .panel .sub { font: 12px var(--mono); color: var(--muted); margin-top: 4px; }
@@ -272,11 +273,14 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
 .bot-open.busy { border-color: var(--cyan); color: var(--cyan); }
 .version { position: fixed; right: 10px; bottom: 6px; z-index: 5; font: 11px var(--mono); color: var(--muted); opacity: .7; pointer-events: none; }
 .pill.maint { border-color: var(--amber); color: var(--amber); }
-.bot { z-index: 12; width: min(620px, 100vw); border-left-color: var(--cyan); }
+.panel.bot { z-index: 12; width: 620px; max-width: 100%; min-width: 0; height: 100%; max-height: 100%; border-left-color: var(--cyan); }
+body:has(.panel.bot.open) .proposal-add,
+body:has(.panel.bot.open) [data-testid="propuestas.lista.borrador"] { visibility: hidden; }
 .bot h2 { display: flex; align-items: center; gap: 8px; }
 .bot .tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 20px 0; font: 12px var(--mono); color: var(--muted); }
 .bot select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font: 13px var(--font); }
 .bot select.full { border-color: var(--red); color: var(--red); }
+.bot .tools[hidden] { display: none; }
 .bot .tools .btn { padding: 5px 10px; font-size: 13px; margin-left: auto; }
 .bubble { max-width: 88%; margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .bubble.user { margin-left: auto; background: rgba(46,242,255,.07); border-color: rgba(46,242,255,.35); white-space: pre-wrap; }
@@ -290,6 +294,24 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
 .bot .empty { color: var(--muted); font-size: 14px; line-height: 1.6; }
 .bot .request { border: 1px solid var(--amber); background: rgba(255,197,61,.08); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; }
 .bot .request .actions { margin-top: 8px; }
+.proposal-add { min-height: 46px; border: 1px dashed var(--cyan); border-radius: 10px; background: transparent; color: var(--cyan); cursor: pointer; font-size: 24px; }
+.proposal-add:focus-visible, .bot :is(button, textarea):focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.proposal-options { display: grid; gap: 8px; margin: 12px 0; }
+.proposal-options button { text-align: left; }
+.proposal-review { border: 1px solid var(--cyan); border-radius: 12px; padding: 14px; margin: 12px 0; }
+.proposal-review h3 { font-size: 15px; margin: 8px 0; }
+.proposal-review p, .proposal-review ul { margin: 8px 0; }
+.proposal-history { margin-bottom: 12px; font-size: 13px; color: var(--muted); }
+.proposal-history summary { cursor: pointer; color: var(--cyan); }
+.proposal-history[open] summary { margin-bottom: 12px; }
+/* Let proposal content grow in one scroll area, with the heading remaining in view. */
+.bot .proposal-scroll { display: contents; }
+.bot[data-testid="conversacion.panel.propuesta"] .proposal-scroll {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-y: auto;
+}
+.bot[data-testid="conversacion.panel.propuesta"] .proposal-scroll > .body,
+.bot[data-testid="conversacion.panel.propuesta"] .proposal-scroll > .foot { flex: 0 0 auto; }
+.bot[data-testid="conversacion.panel.propuesta"] .proposal-scroll > .body { overflow: visible; }
 @media (max-width: 640px) {
   header, main { padding-left: 16px; padding-right: 16px; }
   .steps li { grid-template-columns: 70px minmax(0, 1fr); gap: 4px 8px; }
@@ -344,10 +366,10 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
 </aside>
 <aside class="panel bot" id="bot" aria-label="Operador">
   <header>
-    <div><h2><span id="bot-face2"></span>Operador</h2><div class="sub">Problemas del tablero, sus proyectos, sus agentes y esta máquina</div></div>
+    <div><h2><span id="bot-face2"></span><span id="bot-title">Operador</span></h2><div class="sub" id="bot-sub">Problemas del tablero, sus proyectos, sus agentes y esta máquina</div></div>
     <button class="close" id="bot-close" aria-label="Cerrar">✕</button>
   </header>
-  <div class="tools">
+  <div class="tools" id="bot-tools">
     <label for="bot-level">Permisos</label>
     <select id="bot-level" title="Lo que puede cambiar el operador en esta conversación">
       <option value="read">Solo mirar</option>
@@ -357,10 +379,12 @@ textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px
     <span id="bot-about"></span>
     <button class="btn" id="bot-new" title="Empieza otra conversación con un agente nuevo"><span class="action-icon" aria-hidden="true">+</span>Nueva conversación</button>
   </div>
+  <div class="proposal-scroll">
   <div class="body" id="bot-body"></div>
   <div class="foot">
-    <textarea id="bot-text" placeholder="¿Qué le pasa al tablero?"></textarea>
-    <div class="actions"><span class="msg" id="bot-msg"></span><button class="btn danger" id="bot-stop" hidden><span class="action-icon" aria-hidden="true">■</span>Detener</button><button class="btn go" id="bot-send"><span class="action-icon" aria-hidden="true">↗</span>Enviar</button></div>
+    <textarea id="bot-text" aria-label="Tu respuesta para el operador" placeholder="¿Qué le pasa al tablero?"></textarea>
+    <div class="actions"><span class="msg" id="bot-msg"></span><button class="btn danger" id="bot-stop" hidden><span class="action-icon" aria-hidden="true">■</span>Detener</button><button class="btn" id="bot-cancel" data-testid="conversacion.acciones.cancelar" hidden>Cancelar propuesta</button><button class="btn go" id="bot-send"><span class="action-icon" aria-hidden="true">↗</span>Enviar</button></div>
+  </div>
   </div>
 </aside>
 <div class="version" id="version"></div>
@@ -420,10 +444,12 @@ function renderBoard() {
     const hot = items.some((f) => f.status === "working");
     const wait = items.some((f) => f.status === "approval" || f.status === "blocked");
     const count = items.length;
+    const proposalLane = node === state.nodes.find((n) => n.kind === "rest")?.id;
+    const add = proposalLane ? `<button class="proposal-add" data-testid="propuestas.lista.agregar" aria-label="Nueva propuesta">+</button>` : "";
     return `<section class="node${GATES.has(node) ? " gate" : ""}${hot ? " hot" : ""}${wait ? " wait" : ""}" data-node="${node}">
       <div class="node-head"><div class="orb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[node]}</svg></div>
       <div class="label">${LABELS[node]}</div><div class="count">${count || ""}</div></div>
-      <div class="lane">${items.map(chip).join("")}</div></section>`;
+      <div class="lane">${items.map(chip).join("")}${add}</div></section>`;
   };
   const row = branches.length ? 2 : 1;
   const html = columns.map((group, i) => `<div class="col${group.length > 1 ? " stack" : ""}" style="grid-column: ${i * 2 + 1} / span 2; grid-row: ${row}">${group.map(section).join("")}</div>`).join("")
@@ -437,6 +463,12 @@ function renderBoard() {
     $("track").insertAdjacentHTML("beforeend", html);
     drawWires();
   }
+  const addProposal = document.querySelector("[data-testid=\"propuestas.lista.agregar\"]");
+  if (addProposal) addProposal.onclick = async () => {
+    if (await botPost("proposal-new", {}, addProposal)) { botAbout = null; openBot(); }
+  };
+  const created = state.bot?.proposal_state === "created" ? state.bot.proposal?.id : null;
+  document.querySelectorAll(".chip").forEach((el) => { if (el.dataset.id === created) el.dataset.testid = "propuestas.lista.borrador"; });
   const after = new Map();
   document.querySelectorAll(".chip").forEach((element) => {
     element.onclick = () => openPanel(element.dataset.id);
@@ -1359,10 +1391,26 @@ function renderBot() {
   $("bot-level").value = botLevel;
   $("bot-level").classList.toggle("full", botLevel === "full");
   $("bot-about").textContent = botAbout ? `sobre ${botAbout}` : "";
-  $("bot-stop").hidden = !bot.busy;
+  const proposal = bot.mode === "proposal", stage = bot.proposal_state;
+  $("bot").setAttribute("aria-label", proposal ? "Nueva propuesta" : "Operador");
+  if (proposal) $("bot").dataset.testid = "conversacion.panel.propuesta"; else delete $("bot").dataset.testid;
+  $("bot-title").textContent = proposal ? "Nueva propuesta" : "Operador";
+  if (proposal) $("bot-title").dataset.testid = "conversacion.cabecera.titulo"; else delete $("bot-title").dataset.testid;
+  if (proposal) $("bot-close").dataset.testid = "conversacion.cabecera.cancelar"; else delete $("bot-close").dataset.testid;
+  $("bot-close").setAttribute("aria-label", proposal ? "Cancelar propuesta" : "Cerrar");
+  $("bot-sub").textContent = proposal ? "Operador · proyecto abierto" : "Problemas del tablero, sus proyectos, sus agentes y esta máquina";
+  $("bot-tools").hidden = proposal;
+  $("bot-text").hidden = proposal && !["idea", "decision"].includes(stage);
+  $("bot-text").placeholder = proposal ? "Tu respuesta para el operador" : "¿Qué le pasa al tablero?";
+  if (proposal) $("bot-text").dataset.testid = "conversacion.respuesta.texto"; else delete $("bot-text").dataset.testid;
+  $("bot-send").hidden = proposal && !["idea", "decision"].includes(stage);
+  if (proposal) $("bot-send").dataset.testid = "conversacion.respuesta.enviar"; else delete $("bot-send").dataset.testid;
+  $("bot-cancel").hidden = !proposal || ["confirm", "created", "cancelled"].includes(stage);
+  $("bot-cancel").disabled = bot.busy;
+  $("bot-stop").hidden = !bot.busy || proposal;
   $("bot-send").disabled = bot.busy;
   $("bot-new").disabled = bot.busy;
-  const key = JSON.stringify([bot.id, bot.messages.length, bot.busy, bot.steps, bot.request]);
+  const key = JSON.stringify([bot.id, bot.messages, bot.busy, bot.steps, bot.request, bot.proposal_state, bot.options]);
   if (key === botKey) return;
   botKey = key;
   const body = $("bot-body");
@@ -1377,7 +1425,26 @@ function renderBot() {
   const steps = bot.busy ? `<div class="steps">${(bot.steps.length ? bot.steps : ["Pensando…"]).map((step) => `<div class="step-entry">${agentEntry(step, expanded)}</div>`).join("")}</div>` : "";
   const request = bot.request && !bot.busy ? `<div class="request"><b>Necesita ${esc(LEVELS[bot.request.level])}</b> para esto:<div class="md">${DOMPurify.sanitize(marked.parse(bot.request.action))}</div>
     <div class="actions"><button class="btn" data-allow="0">No</button><button class="btn hot" data-allow="1">Permitir esta vez</button></div></div>` : "";
-  body.innerHTML = empty + bubbles + steps + request;
+  if (proposal) {
+    const last = bot.messages.map((m, i) => m.who === "bot" ? i : -1).filter((i) => i >= 0).pop();
+    const lastUser = bot.messages.map((m, i) => m.who === "user" ? i : -1).filter((i) => i >= 0).pop();
+    const conversationParts = bot.messages.map((m, i) => {
+      if (stage === "confirm" && i === last) return "";
+      const testid = m.who === "error" ? "conversacion.error.mensaje" : m.who === "bot" && i === 0 ? "conversacion.mensaje.idea" : m.who === "bot" && i === last && stage === "decision" ? "conversacion.decision.pregunta" : "";
+      const inner = m.who === "bot" ? DOMPurify.sanitize(marked.parse(m.text || "")) : esc(m.text);
+      return `<div class="bubble ${esc(m.who)}" ${testid ? `data-testid="${testid}"` : ""}><small>${m.who === "user" ? "Tú" : m.who === "error" ? "Error" : "Operador"}</small>${inner}</div>`;
+    });
+    const history = stage === "confirm" ? conversationParts.filter((_, i) => i !== lastUser).join("") : "";
+    const conversation = stage === "confirm"
+      ? `${history ? `<details class="proposal-history"><summary>Conversación anterior</summary>${history}</details>` : ""}${conversationParts[lastUser] || ""}`
+      : conversationParts.join("");
+    const options = stage === "decision" && bot.options?.length ? `<div class="proposal-options" data-testid="conversacion.decision.opciones">${bot.options.map((o) => `<button class="btn" data-testid="conversacion.decision.opcion" data-option="${esc(o)}" ${bot.busy ? "disabled" : ""}>${esc(o)}</button>`).join("")}</div>` : "";
+    const review = stage === "confirm" && !bot.busy ? `<div class="proposal-review" data-testid="conversacion.confirmacion.alcance"><b>Revisa el alcance</b><div class="md"><h3>${esc(bot.proposal?.title || "")}</h3><p>${esc(bot.proposal?.summary || "")}</p>${DOMPurify.sanitize(marked.parse(bot.proposal?.scope || ""))}</div><details class="proposal-history"><summary>Detalles de registro</summary><div class="md">${DOMPurify.sanitize(marked.parse(bot.messages[last]?.text || ""))}</div></details><p>¿Quieres registrar esta propuesta como borrador?</p><div class="actions"><button class="btn" data-testid="conversacion.confirmacion.cancelar" data-cancel>Cancelar propuesta</button><button class="btn go" data-testid="conversacion.confirmacion.confirmar" data-confirm>Confirmar propuesta</button></div></div>` : "";
+    body.innerHTML = conversation + steps + options + review;
+    body.querySelectorAll("[data-option]").forEach((button) => button.onclick = () => botPost("send", {text: button.dataset.option, level: "read"}, button));
+    body.querySelectorAll("[data-cancel]").forEach((button) => button.onclick = async () => { if (await botPost("proposal-cancel", {}, button)) $("bot").classList.remove("open"); });
+    body.querySelectorAll("[data-confirm]").forEach((button) => button.onclick = async () => { if (await botPost("proposal-confirm", {}, button) && state.bot?.proposal_state === "created") $("bot").classList.remove("open"); });
+  } else body.innerHTML = empty + bubbles + steps + request;
   body.querySelectorAll("[data-allow]").forEach((button) => button.onclick = () => botPost("answer", { allow: button.dataset.allow === "1" }, button));
   if (bottom || bot.busy) body.scrollTop = body.scrollHeight;
 }
@@ -1395,7 +1462,7 @@ async function botPost(action, payload, button) {
     $("bot-msg").textContent = error.message;
     return false;
   } finally {
-    if (button) button.disabled = false;
+    if (button) button.disabled = button.id === "bot-send" && !!state.bot?.busy;
   }
 }
 
@@ -1423,8 +1490,14 @@ function openBot() {
   $("bot-text").focus();
 }
 
-$("bot-open").onclick = openBot;
-$("bot-close").onclick = () => $("bot").classList.remove("open");
+$("bot-open").onclick = async () => {
+  if (state.bot?.mode === "proposal" && ["created", "cancelled"].includes(state.bot.proposal_state)) {
+    if (!await botPost("proposal-restore", {})) return;
+    botLevel = state.bot?.level || "board";
+  }
+  openBot();
+};
+$("bot-close").onclick = async () => { if (state.bot?.mode === "proposal" && !["created", "cancelled"].includes(state.bot.proposal_state)) { if (!await botPost("proposal-cancel", {}, $("bot-close"))) return; } $("bot").classList.remove("open"); };
 $("bot-level").onchange = () => { botLevel = $("bot-level").value; renderBot(); };
 $("bot-text").oninput = () => { $("bot-msg").textContent = ""; };
 $("bot-text").onkeydown = (event) => {
@@ -1434,10 +1507,11 @@ $("bot-text").onkeydown = (event) => {
 };
 $("bot-send").onclick = async () => {
   const text = $("bot-text").value.trim();
-  if (!text) { $("bot-msg").textContent = "Escribe qué le pasa al tablero."; return; }
+  if (!text) { $("bot-msg").textContent = state.bot?.mode === "proposal" ? "Escribe tu respuesta." : "Escribe qué le pasa al tablero."; return; }
   if (await botPost("send", { text, level: botLevel, feature: botAbout }, $("bot-send"))) $("bot-text").value = "";
 };
 $("bot-stop").onclick = () => botPost("stop", {}, $("bot-stop"));
+$("bot-cancel").onclick = async () => { if (await botPost("proposal-cancel", {}, $("bot-cancel"))) $("bot").classList.remove("open"); };
 $("bot-new").onclick = async () => { if (await botPost("new", {}, $("bot-new"))) { botLevel = "board"; botAbout = selected; } };
 
 function connect() {

@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from contextlib import ExitStack
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,7 +34,10 @@ portal = importlib.import_module("board-server")
 SIZES = {"default": 960, "stress": 320, "before-mobile": 429, "after-mobile": 431,
          "before-tablet": 759, "after-tablet": 761, "large-text": 960,
          "desktop": 1440, "narrow": 390}
-ELEMENTS = """nodes => nodes.map(node => {
+ELEMENTS = """nodes => nodes.filter((node, index, all) => {
+    const style = getComputedStyle(node);
+    return !node.closest("details:not([open])") && node.getClientRects().length && style.visibility !== "hidden" && all.findIndex(other => other.dataset.testid === node.dataset.testid && other.getClientRects().length && getComputedStyle(other).visibility !== "hidden") === index;
+}).map(node => {
     const rect = node.getBoundingClientRect();
     const text = node.innerText.trim();
     const clipsVertically = getComputedStyle(node).overflowY !== 'visible';
@@ -108,7 +112,11 @@ def run_steps(page, origin, steps, password):
         elif "goto" in step:
             page.goto(origin + step["goto"])
         elif "click" in step:
-            page.get_by_test_id(step["click"]).click()
+            page.get_by_test_id(step["click"]).first.click()
+        elif "fill" in step:
+            page.get_by_test_id(step["fill"]["id"]).fill(step["fill"]["value"])
+        elif "wait" in step:
+            page.get_by_test_id(step["wait"]).first.wait_for()
         elif "hover" in step:
             page.get_by_test_id(step["hover"]).hover()
         elif "focus" in step:
@@ -123,23 +131,73 @@ def run_steps(page, origin, steps, password):
             raise ValueError(f"Paso desconocido en screens.json: {step}")
 
 
-def capture(browser, root, output, index, frame, size, width):
+@contextmanager
+def board_fixture(config):
+    # The board's own isolated repository/server fixture provides real HTTP routes.
+    original_argv = sys.argv[:]
+    sys.argv = [str(ROOT / "scripts/test_feature_board.py"), os.environ.get("FEATURE_FLOW_DIR", "/opt/project-workflow-skills/plugins/project-workflow/skills/feature-flow")]
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        fixtures = importlib.import_module("test_feature_board")
+    finally:
+        sys.argv = original_argv
+    class Fixture(fixtures.HttpBoard, fixtures.BoardCase):
+        pass
+    case = Fixture()
+    case.setUp()
+    try:
+        if config.get("empty"):
+            case.write_index([])
+            case.git("add", fixtures.INDEX)
+            case.git("commit", "-m", "test: empty backlog")
+        case.serve()
+        replies = config.get("replies", [])
+        def execute(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), **kwargs):
+            if config.get("error"):
+                raise fixtures.board_module.WorkflowError(config["error"])
+            for response in replies:
+                if response["contains"] in prompt:
+                    return response["value"], "visual-session"
+            return config["fallback"], "visual-session"
+        with patch.object(fixtures.board_module, "execute", side_effect=execute):
+            yield case.base + "/?t=t"
+    finally:
+        case.doCleanups()
+
+
+def capture(browser, root, output, index, frame, size, width, fixtures):
     password = secrets.token_urlsafe(24)
     screen, state = frame["frame"].split("/")
     name = f"{index:02}-{screen}-{state}" + ("" if size == "default" else f"-{size}")
-    with tempfile.TemporaryDirectory(dir=root) as directory, serve(Path(directory), password) as origin:
-        context = browser.new_context(ignore_https_errors=True, viewport={"width": width, "height": 900})
+    with ExitStack() as stack:
+        if "fixture" in frame:
+            origin = stack.enter_context(board_fixture(fixtures[frame["fixture"]]))
+        else:
+            directory = stack.enter_context(tempfile.TemporaryDirectory(dir=root))
+            origin = stack.enter_context(serve(Path(directory), password))
+        context = browser.new_context(ignore_https_errors=True, viewport={"width": width, "height": 900}, reduced_motion="reduce")
         try:
             page = context.new_page()
+            if "fixture" in frame:
+                page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(status=200, content_type="application/javascript", body="window.marked={parse:s=>s};window.DOMPurify={sanitize:s=>s};"))
             run_steps(page, origin, frame.get("steps", []), password)
             if size == "large-text":
                 page.evaluate("document.documentElement.style.zoom = 2")
+            page.wait_for_timeout(500)
             elements = page.locator("[data-testid]").evaluate_all(ELEMENTS)
             data = {"screen": screen, "state": state, "size": size,
                     "viewport": {"width": width, "height": 900}, "elements": elements}
             output.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=output / f"{name}.png", full_page=True)
             (output / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
+            for extra in frame.get("extra_captures", []):
+                if extra.get("size") != size:
+                    continue
+                for label in extra.get("expand", []):
+                    page.get_by_text(label, exact=True).click()
+                if extra.get("scroll_to"):
+                    page.get_by_test_id(extra["scroll_to"]).scroll_into_view_if_needed()
+                page.screenshot(path=output / f"{name}-{extra['name']}.png", full_page=True)
         finally:
             context.close()
 
@@ -173,7 +231,7 @@ def main():
         try:
             for index, frame in frames:
                 for size in ([args.size] if args.size else sizes):
-                    capture(browser, directory, folder / "screenshots", index, frame, size, widths[size])
+                    capture(browser, directory, folder / "screenshots", index, frame, size, widths[size], plan.get("fixtures", {}))
         finally:
             browser.close()
 
