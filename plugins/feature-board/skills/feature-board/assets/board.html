@@ -629,14 +629,6 @@ function drawingHand(x, y, { sleeve, shadow, cuff, pen, cap }) {
   ];
 }
 
-// Tap the first tile, drag a divider, then tap the second tile.
-function drawScreen(x, y, marks, colour) {
-  return [
-    ...gaze(x < 9 ? -1 : 0, true), ...line(6, 14, 2, "P"), ...marks,
-    ...drawingHand(x, y, { sleeve: "O", shadow: "o", cuff: "J", pen: "v", cap: colour }),
-  ];
-}
-
 // The loupe follows the right eye. Keep its rim, handle and gripping hand together.
 const inspectorLooks = expressions();
 const scan = [-1, 0, 1, 0];
@@ -1030,6 +1022,99 @@ function tangledPlan(i) {
   ];
 }
 
+const designerHead = [
+  "......pP..........",
+  "...pPPPPPPPP......",
+  "..PXXPPPPPPPp.....",
+  ".PXXPPPPPPPPpp....",
+  ".pPPppppppppppp...",
+  "..kTOkkSSSSkTTk...",
+  "..TkTSSSSSSSSTk...",
+  ".kTkSSSSSSSSSskT..",
+  ".kTksRSSSSSSRskT..",
+  ".kkYksSSRRSSskYk..",
+];
+const stylus = { sleeve: "O", shadow: "o", cuff: "W", pen: "W", cap: "P" };
+const mockup = ["LLLLLLLLLLLL", "FAAAAAAAAAAF", "FggggggggggF", "FgPPgLLLLggF", "FgPPggggCCgF", "FggggggggggF", "llllllllllll"];
+
+function drawScreen(i) {
+  const x = [6, 8, 10, 11, 10, 11][i];
+  const y = [15, 14, 14, 14, 15, 13][i];
+  return [
+    ...gaze(Math.sign(x - 9), true),
+    ...paint(["LLLLLLLLLLLL", "FAAAAAAAAAAF", ...Array(4).fill("FggggggggggF"), "llllllllllll"], 3, 11),
+    ...paint(["PP", "PP"], 5, 14), ...line(8, 14, Math.min(4, i + 1), "L"),
+    ...line(10, 15, Math.max(0, i - 3), "c"), ...grip(2, 14), ...drawingHand(x, y, stylus),
+    [x, y - 1, "L"], [x + 1, y - 2, "L"], [x + 2, y - 3, "L"],
+  ];
+}
+
+// Raise alternate corners of the tablet, keeping both hands on the bezel.
+function studyDesign(i) {
+  const tilt = [0, -1, 0, 1][i];
+  const top = (x) => i === 0 ? 11 : 10 + Number((x - 6) * tilt > 0);
+  return [
+    ...gaze(tilt, true),
+    ...designerHead.slice(0, 5).flatMap((row, y) => [...row].map((_, x) => [x, y, row[x - tilt] || "."])),
+    ...line(3, 17, 12, "L"),
+    ...mockup.flatMap((row, y) => [...row].map((c, x) => [3 + x, top(x) + y, c])),
+    ...grip(2, top(0) + 3), ...grip(14, top(11) + 3),
+  ];
+}
+
+function swatches(i) {
+  // Six sample cards pivot around a shared pin.
+  const finger = 2 + Math.round(i * 2.4);
+  const cards = teamColours.map((c, n) => Array.from({ length: 6 }, (_, j) => {
+    const x = 8 + Math.round((n - 2.5) * j / 2);
+    const y = 16 - j + Math.round(Math.abs(n - 2.5) * j / 7);
+    return line(x, y, 2, j === 5 && n === i ? "W" : c);
+  }).flat());
+  return [
+    ...gaze(Math.floor(i / 2) - 1, true), ...cards.flat(), ...cards[i],
+    ...grip(6, 16), ...grip(10, 16), ...line(8, 16, 2, "I"), ...line(8, 17, 2, "L"),
+    ...grip(finger, 14), [finger, 13, "S"], ...line(finger + 1, 16, 2, "W"),
+  ];
+}
+
+function pixelHeart(i) {
+  const pulse = i === 4;
+  const shape = pulse ? ["..###...###..", ".#####.#####.", "#############", ".###########.", "...#######...", "....#####....", "......#......"]
+    : ["...##...##...", "..####.####..", "..#########..", "...#######...", "....#####....", ".....###.....", "......#......"];
+  const strokes = paint(shape.map((row, j) => {
+    const band = Math.max(0, j - 1);
+    return row.replaceAll("#", band <= i + 2 ? teamColours[band] : "L");
+  }), 2, 10);
+  return [
+    ...gaze(0, true), ...paint([...Array(7).fill("FFFFFFFFFFFFF"), "LLLLLLLLLLLLL"], 2, 10),
+    ...strokes, ...grip(1, 14),
+    ...(i < 3 ? drawingHand(11 - i, 13 + i, stylus) : grip(14, 14)),
+  ];
+}
+
+function inspiration(i) {
+  const c = teamColours[i];
+  const x = i % 2 ? 15 : 0;
+  return [
+    ...gaze(1), ...paint(["..P", "..W", ".W.", ".W.", "K.."], 14, i < 2 ? 7 - i : 5),
+    ...(i < 2 ? [...grip(14, 10 - i), ...paint(["WW", "Oo"], 14, 12 - i)] : []),
+    ...paint(["." + c + ".", c + "W" + c, "." + c + "."], x, i % 3),
+    [17 - x, 2, teamColours[(i + 2) % 6]],
+  ];
+}
+
+function discardSketch(i) {
+  const [x, y] = [[8, 13], [9, 12], [11, 10], [13, 6], [14, 3], [15, 6]][i];
+  const paper = i === 0 ? ["WWWWWWWW", "WlWIIWWW", "WWIWWlWW", "WgWWgWgW", "IIIIIIII"]
+    : i === 1 ? [".WWW.", "WgWIW", "IWIWg", ".IgI."] : [".Wg", "WIW", ".gI"];
+  return [
+    ...gaze(i < 2 ? 0 : 1, i < 3), ...line(8, 9, 2, "h"),
+    ...paint(paper, i === 0 ? 5 : i === 1 ? 7 : x, y),
+    ...(i === 3 ? paint(["OO", "WW", "oo"], 15, 11) : []),
+    ...grip([4, 6, 8, 6, 5, 4][i], 14), ...grip([12, 11, 12, 14, 15, 15][i], [14, 13, 12, 10, 11, 13][i]),
+  ];
+}
+
 const BUDDIES = {
   // 18×18 doubles cleanly at 36px. Green headphones, hoodie and a terminal prompt.
   developer: {
@@ -1111,34 +1196,30 @@ const BUDDIES = {
   // Designer in a raspberry beret, composing a screen.
   designer: {
     rows: [
-      "......pP..........",
-      "....PPPPPPP.......",
-      "..PPXXPPPPPpp.....",
-      ".pPXPPPPPPPPpp....",
-      ".ppPPppppppppp....",
-      "..kTTkkSSSSkTk....",
-      "..TkTSSSSSSSSTk...",
-      "..kkSSSSSSSSSsk...",
-      ".kTksRSSSSSSRskT..",
-      ".kkYksSSRRSSskYk..",
+      ...designerHead,
       ".TkkoOssssssOokT..",
-      "..oOJJOWWWWOJJOo..",
-      ".oOOFFFFFFFFFFOOo.",
-      ".OPkFAAAAAAAAFkOo.",
-      ".OOkFWWWWWWWWFkCo.",
-      ".oSSFWWWWWWWWFSSo.",
-      "..ssFgIIIIIIgFss..",
-      "....LLLLLLLLLL....",
+      ".kTOWWWOOOOWWWOTk.",
+      ".oOOOOWWWWWWOOOOo.",
+      ".WWWOOOOWWOOOOWWW.",
+      ".oOOOOWWWWWWOOOOo.",
+      ".WWWOOOOOOOOOOWWW.",
+      "..ooOOOOOOOOOOoo..",
+      "....oooooooooo....",
     ],
     acts: {
-      ...expressions(),
-      edit: [1.6, [
-        drawScreen(7, 14, [], "P"),
-        drawScreen(8, 15, line(6, 15, 3, "l"), "I"),
-        drawScreen(11, 15, line(6, 15, 6, "l"), "I"),
-        drawScreen(11, 14, [...line(6, 15, 6, "l"), ...line(10, 14, 2, "c"), [2, 10, "Y"], [1, 11, "Y"], [3, 11, "Y"], [2, 12, "Y"]], "C"),
-      ]],
-      run: [1.2, [2, 4, 6, 8].map((n) => [...gaze(0, true), ...line(5, 14, 8, "V"), ...line(5, 15, n, "A")])],
+      edit: [1.8, [0, 1, 2, 3, 4, 5].map(drawScreen)],
+      read: [2.4, [0, 1, 2, 3].map(studyDesign)],
+      search: [2.4, [0, 1, 2, 3, 4, 5].map(swatches)],
+      run: [1.8, [0, 1, 2, 3, 4, 5].map(pixelHeart)],
+      think: [2.4, [0, 1, 2, 3, 4, 5].map(inspiration)],
+      blocked: [1.8, [0, 1, 2, 3, 4, 5].map(discardSketch)],
+      sleep: [3, [0, 1, 2].map((i) => [
+        ...Array.from({ length: 18 }, (_, y) => line(0, y, 18, ".")).flat(),
+        ...paint(designerHead.slice(0, 5), -1, 3), ...paint(designerHead.slice(5), 0, 8),
+        ...line(5, 10, 3, "F"), ...line(10, 10, 3, "F"),
+        ...paint(["LLLLLLLLLLLLLL", "FAAAAAAAAAAAAF", "FggggggggggggF", "FggPPgLLLggCgF", "llllllllllllll"], 2, 13),
+        ...grip(4, 13), ...grip(11, 13), ...(i ? zed(3 - i) : []),
+      ])],
     },
   },
   // Inspector with a brass badge, a notebook and a magnifying glass.
