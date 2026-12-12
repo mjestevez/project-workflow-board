@@ -1315,6 +1315,20 @@ class Manifest:
                                                                      for item in role.get("deny_read", [])),
                  f"role {name}: deny_read must be a list of file patterns")
             need(role.get("avatar", "robot") in AVATARS, f"role {name} has an unknown avatar; use one of {', '.join(AVATARS)}")
+        need(self.models.get("operator") in (None, *self.profiles), "models.operator must name a profile")
+        variants = self.models.get("variants", {})
+        need(isinstance(variants, dict), "models.variants must be an object")
+        expanded = dict(self.roles)
+        for name, variant in variants.items():
+            need(ROLE_NAME.fullmatch(name) and name not in self.roles and isinstance(variant, dict)
+                 and isinstance(variant.get("role"), str) and variant["role"] in self.roles
+                 and isinstance(variant.get("profile"), str) and variant["profile"] in self.profiles
+                 and isinstance(variant.get("label"), str) and variant["label"].strip()
+                 and all(spec["label"] != variant["label"] for spec in expanded.values()),
+                 f"invalid model variant {name}: needs a unique name and label, base role and profile")
+            expanded[name] = {**self.roles[variant["role"]], "label": variant["label"],
+                              "profile": variant["profile"], "base_role": variant["role"]}
+        self.roles = expanded
         guide = self.orchestrator.get("guide")
         need(isinstance(guide, str) and (self.folder / guide).is_file()
              and self.orchestrator.get("profile") in (None, *self.profiles)
@@ -1390,14 +1404,13 @@ class Manifest:
         role = next((role for role in self.roles.values() if node in (role.get("node"), role.get("then"))), None)
         return role.get("avatar", "robot") if role else self.orchestrator.get("avatar", ORCHESTRATOR_AVATAR)
 
-    def step_avatar(self, item):
+    def step_role(self, item):
         """The character of whoever did a step: the launched role on a launch, the subagent on its own steps, the
         orchestrator otherwise (its subagents run in the foreground, so its own step means they ended)."""
         name = item.get("launch")
         if name not in self.roles:
             name = next((key for key, role in self.roles.items() if role["label"] == item.get("who")), None)
-        return (self.roles[name].get("avatar", "robot") if name
-                else self.orchestrator.get("avatar", ORCHESTRATOR_AVATAR))
+        return self.roles.get(name, self.orchestrator)
 
     def launch_node(self, name, current, placed=False):
         """Where a launch of a role places the item: where the orchestrator placed it, when it placed it on one of the
@@ -1521,6 +1534,8 @@ def role_instructions(manifest, name, state):
     rules = " ".join(filter(None, [BOARD_RULES, manifest.rules, f'Do not edit {", ".join(manifest.protected)}: only '
                                                                  "closing changes it." if manifest.protected else ""]))
     suffix = fill(spec.get("task_suffix", ""), baseline=state.get("initial_head"))
+    if "base_role" in spec:
+        suffix += f" Your workflow CLI and handoff role is {spec['base_role']}, never {name}."
     report = fill(spec["report"], subject_rule=manifest.subject.get("rule", SUBJECT_RULE))
     return (f'You are the {spec["label"]} ({name}) of the feature board\'s flow. Read {skill} and act as that role for '
             f'the item the orchestrator gives you, in the worktree {state["path"]} on branch {state["branch"]}. '
@@ -2893,7 +2908,7 @@ class Board:
                     pass
             self.add_step(feed, item)
             if name == state["id"]:
-                self.avatars[name] = self.flow.step_avatar(item)
+                self.show_actor(name, self.flow.step_role(item), state)
         if feed["children"] and time.time() - feed["polled"] >= CHILD_POLL:
             feed["polled"] = time.time()
             for child_id, child in list(feed["children"].items())[-3:]:
@@ -2906,7 +2921,7 @@ class Board:
                 for item in steps:
                     self.add_step(feed, item)
                 if steps and name == state["id"]:
-                    self.avatars[name] = self.flow.step_avatar(steps[-1])
+                    self.show_actor(name, self.flow.step_role(steps[-1]), state)
                 if steps:
                     child["seen"] = max(item["at"] for item in steps)
 
@@ -2924,6 +2939,13 @@ class Board:
         entries = [entry for entry in json_lines(chunk[:end].decode("utf-8", "replace"))
                    if entry.get("at", 0) >= feed["started"]]
         return guard_launches(entries, self.flow.roles, self.flow.matchers, feed["guard"], include_steps=True)
+
+    def show_actor(self, ident, spec, state):
+        parent = spec is self.flow.orchestrator
+        profile = (state.get("orchestrator") or {}).get("profile") if parent else None
+        model = self.flow.model(profile or spec.get("profile"), self.args.executor)
+        self.model_view[ident] = f'{model["model"]} · {model.get("effort", "")}'.rstrip(" ·") if model else None
+        self.avatars[ident] = spec.get("avatar", ORCHESTRATOR_AVATAR if parent else "robot")
 
     def add_step(self, feed, item):
         if item.get("child"):
@@ -4919,7 +4941,9 @@ class Bot:
                 "type": "object", "additionalProperties": False, "required": list(fields),
                 "properties": {field: {"type": "string"} for field in fields}},
                 board.root, board.args.timeout, log, "Feature board · operador", resume=chat.get("session"),
-                fields=fields, access={"level": level, "dirs": dirs})
+                fields=fields, access={"level": level, "dirs": dirs},
+                model=board.flow.model(board.flow.models["operator"], board.args.executor)
+                if board.flow.models.get("operator") else None)
             string_fields(result, fields)
             require(all(isinstance(result.get(field), str) for field in fields), "El operador devolvió un resultado inválido")
             chat = read_json(self.path(ident))

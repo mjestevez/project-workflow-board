@@ -1549,7 +1549,7 @@ class BoardTest(BoardCase):
 
         def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None,
                  model=None, access=None, deny_read=(), max_read_lines=0, autonomy=None):
-            calls.append({"prompt": prompt, "resume": resume, "level": access["level"]})
+            calls.append({"prompt": prompt, "resume": resume, "level": access["level"], "model": model})
             if len(calls) == 1:
                 release.wait(10)
                 return {"reply": "Falta Docker.", "level": "full", "action": "brew install docker"}, "s1"
@@ -1571,6 +1571,7 @@ class BoardTest(BoardCase):
             view = bot.view()
             self.assertEqual(view["request"], {"level": "full", "action": "brew install docker"})
             self.assertEqual([m["who"] for m in view["messages"]], ["user", "bot"])
+            self.assertEqual(calls[0]["model"], {"model": "gpt-6-luna", "effort": "medium"})
             self.assertIn("operator of a feature board", calls[0]["prompt"])
             self.assertIn("User: Docker no arranca", calls[0]["prompt"])
             self.assertIn("The user is looking at example", calls[0]["prompt"])
@@ -1805,6 +1806,29 @@ class BoardTest(BoardCase):
         with self.assertRaises(board_module.WorkflowError):
             self.board.quota_choice("example", "stop")
 
+    def test_EJE_001_native_profiles_follow_the_role_and_review_scope(self):
+        flow = self.board.flow
+        state = {"path": str(self.root), "branch": "example"}
+        args, _ = board_module.agent_definitions("claude", flow, state, self.root)
+        agents = json.loads(args[1])
+        board_module.agent_definitions("codex", flow, state, self.root)
+        guard = board_module.guard_config(flow, state)["roles"]
+        for name, spec in flow.roles.items():
+            base = spec.get("base_role", name)
+            strong = name in ("complex-planner", "recurring-implementer")
+            intensive = name in ("implementer", "validator", "visual")
+            self.assertEqual(guard[name], guard[base])
+            self.assertEqual(agents[name]["model"], "opus" if strong else "sonnet")
+            self.assertEqual(agents[name]["effort"], "high" if intensive or name == "prototyper" else "medium")
+            config = (self.root / (name + ".toml")).read_text()
+            self.assertIn('model = "gpt-6.2-sol"' if strong else 'model = "gpt-6.1-terra"', config)
+            self.assertIn('model_reasoning_effort = "high"' if intensive else 'model_reasoning_effort = "medium"', config)
+            if name != base:
+                self.assertIn("handoff role is " + base, agents[name]["prompt"])
+        self.assertEqual(set(agents), {"planner", "prototyper", "implementer", "validator", "visual",
+                                       "complex-planner", "recurring-implementer", "focused-validator", "focused-visual"})
+        self.assertEqual(flow.model(flow.models["operator"], "claude"), {"model": "haiku", "effort": "medium"})
+
     def test_TECH_executors_receive_the_model_and_effort(self):
         seen = []
 
@@ -1900,6 +1924,8 @@ class BoardTest(BoardCase):
                                 (lambda data: data["gates"].update(review={}), "gates are per gate stage"),
                                 (lambda data: data["cli"]["commands"].pop("stage-plan"), "brief and stage-plan"),
                                 (lambda data: data["nodes"][2]["branch"].update(after="prototipo"), "branch prototipo needs after"),
+                                (lambda data: data["models"].update(operator="cheap"), "models.operator"),
+                                (lambda data: data["models"].update(variants={"planner": {}}), "invalid model variant"),
                                 (lambda data: data["roles"]["planner"].update(profile="cheap"), "role planner names an unknown model profile"),
                                 (lambda data: data["models"]["profiles"]["light"]["codex"].update(effort="huge"), "model profiles need"),
                                 (lambda data: data["roles"]["planner"].update(avatar="pirate"), "unknown avatar"),
@@ -2199,7 +2225,12 @@ class OrchestratorTest(BoardCase):
         back = {"type": "assistant", "message": {"content": [{"type": "text", "text": "El validador acepta"}]}}
         self.assertEqual(avatar_after(launch), flow.roles["validator"]["avatar"])
         self.assertEqual(avatar_after(own), flow.roles["validator"]["avatar"])
+        self.assertEqual(self.view()["model"], "sonnet · high")
+        launch["message"]["content"][0]["input"]["subagent_type"] = "focused-validator"
+        self.assertEqual(avatar_after(launch, own), flow.roles["validator"]["avatar"])
+        self.assertEqual(self.view()["model"], "sonnet · medium")
         self.assertEqual(avatar_after(back), flow.orchestrator["avatar"])
+        self.assertEqual(self.view()["model"], "haiku · medium")
         self.assertEqual(flow.orchestrator["avatar"], "conductor")
         self.assertNotEqual(flow.roles["validator"]["avatar"], "conductor")
 

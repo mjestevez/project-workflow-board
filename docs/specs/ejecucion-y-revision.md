@@ -33,11 +33,19 @@ El Board entrega los eventos al orquestador del elemento y conserva la sesión p
   - Dada una lectura, búsqueda, edición o ejecución de pruebas,
   - cuando el tablero recibe el evento del subagente,
   - entonces resume la acción y, si puede identificarlo, el fichero o la operación del flujo. El resumen de actividad no copia órdenes completas, argumentos privados ni contenido de parches. Una solicitud bloqueada se identifica como tal y el inicio de una prueba no implica que haya pasado.
+- **Scenario: Modelo del agente activo**
+  - Dado un flujo con perfiles por rol para Codex o Claude,
+  - cuando el orquestador delega o recupera el control,
+  - entonces la tarjeta muestra el modelo y esfuerzo configurados para quien actúa. Las variantes mantienen la skill, las restricciones de lectura, el avatar y el contrato de entrega del rol original.
+- **Scenario: Elección de perfil según el trabajo**
+  - Dada una tarea de Project Workflow con los perfiles predeterminados,
+  - cuando se prepara el plan, se implementa o se valida,
+  - entonces el orquestador reserva Sol u Opus Medium para planes complejos y reparaciones del mismo hallazgo abierto en dos entregas distintas. La implementación ordinaria y las revisiones completas usan Terra o Sonnet High. La revisión focalizada con evidencia reutilizable usa Terra o Sonnet Medium. El delta y el plan ordinario usan Medium y el prototipo usa Terra Medium o Sonnet High.
 - **Scenario: Continuidad del mismo rol**
   - Dadas varias acciones del mismo subagente sin cambio de rol,
   - cuando el tablero vuelve a consultar el registro, incluso si la última línea estaba incompleta,
   - entonces incorpora cada paso completo una sola vez, sin contar cada acción como otro lanzamiento o reparación.
-- Evidence: [feature-board.py](../../plugins/feature-board/skills/feature-board/scripts/feature-board.py) — `Board.turn`, `Board.refresh_log`, `guard_launches`, `Board.agent_view`. [read_guard.py](../../plugins/feature-board/skills/feature-board/scripts/read_guard.py) — `activity`.
+- Evidence: [feature-board.py](../../plugins/feature-board/skills/feature-board/scripts/feature-board.py) — `agent_definitions`, `Board.show_actor`, `Board.turn`, `Board.refresh_log`, `guard_launches`, `Board.agent_view`. [read_guard.py](../../plugins/feature-board/skills/feature-board/scripts/read_guard.py) — `activity`.
 
 ### EJE-002 — Decisión en una puerta
 
@@ -95,6 +103,10 @@ El tablero permite iniciar una conversación nueva con el operador para definir 
   - Dada la lista de Propuestas de un proyecto sin elementos,
   - cuando la persona la consulta,
   - entonces también ve el botón `+` para iniciar una propuesta.
+- **Scenario: Perfil del operador**
+  - Dado el perfil ligero de Project Workflow,
+  - cuando se inicia o continúa un chat o una propuesta,
+  - entonces el operador usa Luna Medium en Codex o Haiku Medium en Claude, salvo personalización del perfil.
 - **Scenario: Inicio de la conversación**
   - Dado el tablero de un proyecto abierto,
   - cuando la persona pulsa `+`,
@@ -115,7 +127,7 @@ El tablero permite iniciar una conversación nueva con el operador para definir 
   - Dada una conversación previa con el operador,
   - cuando la persona cancela o confirma la nueva propuesta y vuelve a abrir el operador,
   - entonces recupera la conversación anterior sin mezclarla con la sesión de propuesta.
-- Evidence: [feature-board.py](../../plugins/feature-board/skills/feature-board/scripts/feature-board.py) — `Bot.proposal_new`, `Bot.proposal_restore`, `Bot.proposal_cancel`. [Pruebas del recorrido](../../scripts/test_proposal_browser.py).
+- Evidence: [feature-board.py](../../plugins/feature-board/skills/feature-board/scripts/feature-board.py) — `Bot.turn`, `Bot.proposal_new`, `Bot.proposal_restore`, `Bot.proposal_cancel`. [Pruebas del recorrido](../../scripts/test_proposal_browser.py).
 
 ### EJE-005 — Historial de reparaciones
 
@@ -209,3 +221,4 @@ Con Project Workflow 0.32.0, el implementador comprueba el candidato antes de en
 | 2026-12-12 | 6e111bf | +EJE-006 · Lectura de decisiones |
 | 2026-12-12 | Revisión de referencias | EJE-003 · Evidencia de pausa y reanudación |
 | 2026-12-12 | Project Workflow 440a3fa | +EJE-007 · Medición previa, revisión independiente y recurrencia |
+| 2026-12-12 | Project Workflow 0.33.0 | EJE-001 y EJE-004 · Perfiles por rol, variante y operador |
