@@ -2817,10 +2817,25 @@ class ReadGuardTest(unittest.TestCase):
             (["bash", "-lc", "rg confidential src"], "Busca en el código"),
             ("python3 -B tools/workflow.py verify-handoff example --actor implementer",
              "Ejecuta workflow verify-handoff"),
+            ("python3 -B scripts/report.py confidential", "Ejecuta python3 report.py"),
+            ("python3 -c 'print(1)' confidential.py", "Ejecuta código en python3"),
+            ("python3 - <<'PY'\nprint(Path('private/test.py').read_text())\nprint('confidential.py')\nPY",
+             "Ejecuta código en python3 sobre test.py"),
+            ("python3 -m unittest confidential", "Ejecuta python3 -m unittest"),
+            ("rg -n confidential src/main.ts", "Busca en main.ts"),
+            ("cat docs/one.md docs/two.md", "Lee one.md, two.md"),
             ("TOKEN=confidential npm test", "Ejecuta pruebas"),
             ("curl -H 'Authorization: confidential' https://example.invalid", "Ejecuta un comando"),
         ]:
             self.guard("Bash", {"command": command}, agent="implementer")
+            self.assertEqual(json.loads(log.read_text().splitlines()[-1])["activity"], expected)
+        for tool, data, expected in [
+            ("Read", {"filePath": "private/file.md"}, "Lee file.md"),
+            ("view_image", {"path": "private/frame.png"}, "Lee frame.png"),
+            ("apply_patch", {"changes": {"private/app.py": {}}}, "Edita app.py"),
+            ("apply_patch", "*** Update File: private/a.py\n+confidential\n*** Add File: b.js", "Edita a.py, b.js"),
+        ]:
+            self.guard(tool, data, agent="implementer")
             self.assertEqual(json.loads(log.read_text().splitlines()[-1])["activity"], expected)
         self.assertNotIn("confidential", log.read_text())
         self.assertNotIn("private/", log.read_text())

@@ -26,7 +26,7 @@ En una tarea en marcha, la tarjeta muestra el último paso y la pestaña **Agent
 
 ## Historial de reparaciones
 
-Todas las tarjetas incluyen **Reparaciones** junto a **Resumen**, incluso si todavía no hay devoluciones. La pestaña muestra las devoluciones funcionales y visuales del registro de entregas de la tarea, incluso después de archivarla. Los reenvíos con los mismos hallazgos antes de una nueva entrega y los informes incompletos se muestran por separado y quedan fuera del contador de rondas. Para tareas antiguas sin entregas registradas se conserva el historial del tablero.
+Todas las tarjetas incluyen **Reparaciones** entre **Decisiones** e **Historial** cuando ambas están disponibles, incluso si todavía no hay devoluciones. La pestaña muestra las devoluciones funcionales y visuales del registro de entregas de la tarea, incluso después de archivarla. Los reenvíos con los mismos hallazgos antes de una nueva entrega y los informes incompletos se muestran por separado y quedan fuera del contador de rondas. Para tareas antiguas sin entregas registradas se conserva el historial del tablero.
 
 En las métricas, `defect_returns` cuenta envíos, `rounds` agrupa las rondas por resultado y `resubmissions` e `invalid_returns` indican los envíos repetidos o incompletos. Las pausas por cuota y los reintentos de ejecución no generan devoluciones de validación.
 
