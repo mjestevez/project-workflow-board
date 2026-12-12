@@ -629,15 +629,6 @@ function drawingHand(x, y, { sleeve, shadow, cuff, pen, cap }) {
   ];
 }
 
-function writeNote(x, lifted = false) {
-  const ink = lifted ? 4 : x - 8;
-  return [
-    ...gaze(x < 10 ? -1 : 0, true),
-    ...line(8, 15, 5, "W"), ...line(8, 15, ink, "L"),
-    ...drawingHand(x, lifted ? 14 : 15, { sleeve: "V", shadow: "v", cuff: "X", pen: "U", cap: "R" }),
-  ];
-}
-
 // Tap the first tile, drag a divider, then tap the second tile.
 function drawScreen(x, y, marks, colour) {
   return [
@@ -948,6 +939,97 @@ function secondScreen(i) {
   ];
 }
 
+// The planner keeps her loose hair, shifting the outer locks as she turns.
+const plannerHead = [
+  "......BBBBB.......",
+  "....BYYJYYBBB.....",
+  "...BYJJYYBYYBB....",
+  "..BYYJBBbBBYYBb...",
+  "..BYBBbSSSsbBYBb..",
+  "..BJbSSSSSSSSBYb..",
+  "..BYbSSSSSSSSBJb..",
+  ".BBYsSSSSSSSsBYb..",
+  ".BYBssSSSSSSssBBb.",
+  ".BYbbsSSRRSSsbBYb.",
+];
+const pencil = { sleeve: "V", shadow: "v", cuff: "X", pen: "Y", cap: "P" };
+function plannerLook(dx, down = true) {
+  const x = dx < 0 ? 0 : 17;
+  return [...gaze(dx, down), ...(dx ? [[x, 9, "B"], [x, 10, "Y"], [x, 11, "b"]] : [])];
+}
+
+function writeNote(i) {
+  const x = [8, 10, 11, 6, 7, 9][i];
+  const y = [15, 15, 15, 16, 15, 13][i];
+  return [
+    ...plannerLook(Math.sign(x - 9)), ...line(8, 15, Math.min(4, i * 2), "L"),
+    ...[[5, 15, "c"], [6, 16, "c"], [7, 15, "c"]].slice(0, Math.max(0, i - 2)),
+    ...drawingHand(x, y, pencil),
+  ];
+}
+
+function turnPage(i) {
+  const y = [11, 10, 10, 10, 10, 11][i];
+  const fold = [12, 12, 11, 9, 6, 12][i];
+  return [
+    ...plannerLook([-1, 0, 1, 0, -1, 0][i]),
+    ...paint(["bWlWWlWWlWb", "bWWWWWWWWWb", "bWLLLWWLLWb", "bWWWWWWWWWb",
+      "bWLLLLLLWWb", "bWWWWWWWWWb", "bbbbbbbbbbb"], 4, y),
+    ...Array.from({ length: 5 }, (_, j) => line(fold, y + j + 1, 13 - fold, "g")).flat(),
+    ...line(4, 17, 11, "b"), ...line(2, 15, 2, "V"), ...line(2, 16, 2, "v"),
+    ...paint(["VV", "Xv", "Vv"], 14, 14), ...grip(3, y + 3),
+    ...line(fold + 3, y + 4, 13 - fold, "V"), ...line(fold + 3, y + 5, 13 - fold, "v"),
+    ...grip(fold + 1, y + 3),
+  ];
+}
+
+const planBoard = paint(["IIIIIIIIIIIIII", ...Array(6).fill("IFFFFFFFFFFFFI"), "llllllllllllll"], 2, 10);
+function taskMap(i) {
+  const x = [3, 8, 13][i % 3];
+  return [
+    ...plannerLook(i % 3 - 1), ...planBoard,
+    ...paint([".I...I....I.", ".IIIIIIIIII.", ".I...I....I."], 3, 13),
+    ...teamColours.flatMap((c, n) => paint([c + c, c + c], 3 + n % 3 * 5, n < 3 ? 11 : 15)),
+    ...line(x, i < 3 ? 13 : 14, 2, "W"), ...grip(1, 14), ...grip(15, 14),
+  ];
+}
+
+function placeNote(i) {
+  const x = 3 + i % 3 * 4;
+  const y = i < 3 ? 11 : 14;
+  return [
+    ...plannerLook(i % 3 - 1), ...planBoard,
+    ...paint(Array(6).fill("LFFFL"), 6, 11),
+    ...teamColours.slice(0, i + 1).flatMap((c, n) =>
+      paint([c.repeat(3), c + c + "J"], 3 + n % 3 * 4, n < 3 ? 11 : 14)),
+    ...grip(1, 14), ...paint(["XXV", ".VVv", "..vv"], x + 2, y + 1),
+    ...grip(x + 1, y + 2), [x + 1, y + 1, "S"],
+  ];
+}
+
+function idea(i) {
+  const lit = i >= 2;
+  return [
+    ...plannerLook(1, false), ...drawingHand(9, i % 2 ? 10 : 11, pencil),
+    ...paint(["VVv", "XVv", "Vv.", "vv."], 14, 12),
+    ...[1, 2, 3, 4, 5].flatMap((y) => line(y === 1 || y === 4 ? 13 : 12, y, 5, ".")),
+    ...paint(lit ? [".YYY.", "YJWJY", "YJJJY", ".YYY.", ".FFF.", "..I.."]
+      : [".III.", "IFFFI", "IFFFI", ".III.", ".FFF.", "..I.."], 13, 1),
+    ...(i === 2 ? [[12, 0, "J"], [17, 0, "J"], [11, 2, "J"], [12, 5, "J"]] : []),
+  ];
+}
+
+function tangledPlan(i) {
+  const x = [9, 10, 12, 10][i];
+  return [
+    ...plannerLook(scan[i], false), [5, 5, "b"], [6, 4, "b"], [11, 4, "b"], [12, 5, "b"],
+    ...line(8, 9, 2, "h"), ...planBoard,
+    ...paint(["CC.RRRR...PP", "CCRR..R.RRPP", "..R.RRRRR...", "..RRR.R.RR..", "EER.RRR..ROO", "EE........OO"], 3, 11),
+    ...line(x, 14, 16 - x, "V"), ...line(x, 15, 16 - x, "v"), ...grip(x, 14), [x, 13, "S"], ...grip(1, 14),
+    [16, 4 + i, "A"], [16, 5 + i, "g"],
+  ];
+}
+
 const BUDDIES = {
   // 18×18 doubles cleanly at 36px. Green headphones, hoodie and a terminal prompt.
   developer: {
@@ -1001,34 +1083,29 @@ const BUDDIES = {
   // Planner with a checklist and a moving pencil.
   planner: {
     rows: [
-      "......BBBBB.......",
-      "....BYYJYYBBB.....",
-      "...BYJJYYBYYBB....",
-      "...BYYBBbBBYYBb...",
-      "..BYBBbSSSsbBBb...",
-      "..BBbSSSSSSSSBb...",
-      "..BYbSSSSSSSSBb...",
-      "..BBsSSSSSSSSsB...",
-      "..BYssSSSSSSssB...",
-      "..BBbsSSRRSSsbBb..",
-      "..BbvVssssssVvbB..",
-      "..bvVXXWllWXXVvb..",
-      "..VXbJJIIIIJJbVv..",
-      ".vVVbWcWLLWWWbVVv.",
-      ".vVVbWWWWWWWWbVvv.",
-      ".vSSbWcWLLLWWbSSv.",
-      "..ssbWWWWWWWWbss..",
+      ...plannerHead,
+      ".BBbXVssssssVXbBb.",
+      ".bbvVXXWllWXXVvbb.",
+      "..VXbWlWWlWWlbVv..",
+      ".vVVbcWcWLLWWbCCv.",
+      ".vVVbWcWWWWWWbVvv.",
+      ".vSSbWWWWWWWWbPPv.",
+      "..ssbWWWWWWWWbvv..",
       "....bbbbbbbbbb....",
     ],
     acts: {
-      ...expressions(),
-      edit: [1.2, [writeNote(8), writeNote(10), writeNote(11), writeNote(9, true)]],
-      think: [2.4, [1, 2, 3].map((n) => [...gaze(1), ...line(15, 1, n, "W"),
-        [3, 9, n === 2 ? "Y" : "B"], [2, 10, n === 2 ? "B" : "."],
-        ...drawingHand(11, 11, { sleeve: "V", shadow: "v", cuff: "X", pen: "U", cap: "R" }),
-        ...line(14, 13, 2, "V"), ...line(14, 14, 2, "V")])],
-      run: [1.6, [0, 3, 5, 6].map((n) => [...gaze(0, true), [6, 13, "W"], [6, 15, "W"],
-        ...[[5, 13, "c"], [6, 14, "c"], [7, 13, "c"], [5, 15, "c"], [6, 16, "c"], [7, 15, "c"]].slice(0, n)])],
+      edit: [1.8, [0, 1, 2, 3, 4, 5].map(writeNote)],
+      read: [2.4, [0, 1, 2, 3, 4, 5].map(turnPage)],
+      search: [2.4, [0, 1, 2, 3, 4, 5].map(taskMap)],
+      run: [3, [0, 1, 2, 3, 4, 5].map(placeNote)],
+      think: [2.8, [0, 1, 2, 3].map(idea)],
+      blocked: [1.8, [0, 1, 2, 3].map(tangledPlan)],
+      sleep: [3, [0, 1, 2].map((i) => [
+        ...Array.from({ length: 14 }, (_, j) => line(0, j, 18, ".")).flat(),
+        ...paint(plannerHead, 0, 4), ...line(5, 11, 3, "F"), ...line(10, 11, 3, "F"),
+        ...paint(["P...", ".Y..", "..Y.", "...K"], 0, 6),
+        ...grip(4, 14), ...grip(12, 14), ...line(7, 15, 4, "L"), ...(i ? zed(3 - i) : []),
+      ])],
     },
   },
   // Designer in a raspberry beret, composing a screen.
