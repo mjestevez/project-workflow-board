@@ -1,0 +1,182 @@
+{
+  "schema": 1,
+  "findings": {
+    "visual:VIS-1": {
+      "id": "VIS-1",
+      "category": "visual",
+      "state": "closed",
+      "evidence": "navegacion-portal/reposo, hover-foco y estrecho (todos los tamaños): `check-visual cerrar-sesion-rojo --stage implementation` informa «missing portal.navegacion, portal.navegacion.tableros, portal.navegacion.agentes». En plugins/feature-board/skills/feature-board/scripts/board-server.py, función page(), solo el botón Cerrar sesión tiene data-testid (portal.navegacion.cerrar-sesion); el <nav class=\"navigation\"> y los enlaces Tableros y Agentes no lo tienen, aunque el prototipo y el plan los dan por existentes. Arreglo: añadir data-testid=\"portal.navegacion\" al <nav>, \"portal.navegacion.tableros\" al enlace de href \"/\" y \"portal.navegacion.agentes\" al de href \"/agents\", en ese orden en el DOM, sin cambiar estilos. Verification after fix: `python scripts/dump_portal_screens.py cerrar-sesion-rojo` y `check-visual cerrar-sesion-rojo --stage implementation` sin hallazgos para esos data-id; la pestaña no pierde aria-current.",
+      "opened": {
+        "handoff": "h-3",
+        "candidate": "52f965fc40e21fbc49f8a2ae5725da9bdda65ef9"
+      },
+      "closed": {
+        "handoff": "h-7",
+        "candidate": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532"
+      },
+      "closure": "Candidato dc76fe8. Tras regenerar los dumps (12 dumps JSON, 16 capturas) y ejecutar verify-handoff --actor visual, `check-visual cerrar-sesion-rojo --stage implementation` devuelve findings [] (antes informaba «missing portal.navegacion, portal.navegacion.tableros, portal.navegacion.agentes»). Cada dump de reposo, hover-foco y estrecho (960, 320, 1440, 390) lista, en orden, portal.navegacion, portal.navegacion.tableros, portal.navegacion.agentes y portal.navegacion.cerrar-sesion, todos con truncated false. La pestaña activa conserva aria-current (board-server.py page(): aria-current sigue tras data-testid) y se ve resaltada en cian en las capturas."
+    }
+  },
+  "handoffs": [
+    {
+      "id": "h-1",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "a0ec3a0da88502f500967bc18a24d47d98cea837",
+      "at": 1797089124.7857618,
+      "summary": "Botón Cerrar sesión en rojo (#ff7890) con contorno tenue y hover/foco con borde pleno y resplandor, solo CSS; prueba de CSS con contraste AA; dump ampliado a la feature. verify-handoff passed.",
+      "legacy_markdown": false,
+      "evidence_record": "f09227e2d7138b58599b041e9f8cccce3ec3154dbb85ad96e0ea7f4a7fd74ad9",
+      "problems": [],
+      "seal": "d6f7b17ad8fdb09d19b9cb1159d012b7884752c7ef95c043c3471a54652b399b"
+    },
+    {
+      "id": "h-2",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "a0ec3a0da88502f500967bc18a24d47d98cea837",
+      "at": 1797089166.127511,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "criteria": [
+        {
+          "id": "rojo-reposo",
+          "result": "Pasa: .nav-logout usa color var(--red) (#ff7890) y border-color #ff789080 con fondo transparente; la prueba OPE-003 lo afirma."
+        },
+        {
+          "id": "contraste-aa",
+          "result": "Pasa: la prueba calcula el contraste de #ff7890 sobre --bg (>= 4.5) y el color no cambia en hover/foco."
+        },
+        {
+          "id": "hover-foco",
+          "result": "Pasa: hover y focus-visible mantienen texto rojo, fondo transparente, borde rojo pleno y box-shadow 0 0 12px #ff789059; sin cian ni panel."
+        },
+        {
+          "id": "diseno-estrecho",
+          "result": "Pasa: ninguna regla toca padding, tamano, posicion ni display; las reglas de forma y de 430px existentes siguen intactas."
+        },
+        {
+          "id": "comportamiento-salida",
+          "result": "Pasa: sin cambios en board-server.py; la prueba existente de cierre de sesion sigue en el gate."
+        },
+        {
+          "id": "estados-visuales",
+          "result": "No aceptado por el validador funcional: lo juzga el validador visual (no se abrieron capturas)."
+        },
+        {
+          "id": "aspecto-real",
+          "result": "Escenario manual del usuario; queda para la revision final."
+        }
+      ],
+      "evidence_record": "3a2d120cf5ad847a133b21044c35fd264f013209fcea8ceb8ec678881d55a425",
+      "problems": [],
+      "seal": "267a307603c7a2ade1d05e87115e40c6900f484e8c6b6b42fba650f31bd32477"
+    },
+    {
+      "id": "h-3",
+      "role": "visual",
+      "outcome": "polish",
+      "candidate": "52f965fc40e21fbc49f8a2ae5725da9bdda65ef9",
+      "at": 1797089297.5826714,
+      "summary": "",
+      "legacy_markdown": false,
+      "findings": [
+        {
+          "id": "VIS-1",
+          "evidence": "navegacion-portal/reposo, hover-foco y estrecho (todos los tamaños): `check-visual cerrar-sesion-rojo --stage implementation` informa «missing portal.navegacion, portal.navegacion.tableros, portal.navegacion.agentes». En plugins/feature-board/skills/feature-board/scripts/board-server.py, función page(), solo el botón Cerrar sesión tiene data-testid (portal.navegacion.cerrar-sesion); el <nav class=\"navigation\"> y los enlaces Tableros y Agentes no lo tienen, aunque el prototipo y el plan los dan por existentes. Arreglo: añadir data-testid=\"portal.navegacion\" al <nav>, \"portal.navegacion.tableros\" al enlace de href \"/\" y \"portal.navegacion.agentes\" al de href \"/agents\", en ese orden en el DOM, sin cambiar estilos. Verification after fix: `python scripts/dump_portal_screens.py cerrar-sesion-rojo` y `check-visual cerrar-sesion-rojo --stage implementation` sin hallazgos para esos data-id; la pestaña no pierde aria-current."
+        }
+      ],
+      "problems": [],
+      "seal": "13369962a8d40569e491e6888e6c7b21b9bbf1829376a251cad8e1016b5b0d83"
+    },
+    {
+      "id": "h-4",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532",
+      "at": 1797089456.3285356,
+      "summary": "Repara VIS-1: data-testid en nav y enlaces Tableros/Agentes; test OPE; dump script y ENVIRONMENT.md revisados y conservados.",
+      "legacy_markdown": false,
+      "evidence_record": "e3d21e6cb6f460f8f39222c1864c0bb2d777c616f6c6807b748d785b77257bf9",
+      "problems": [],
+      "seal": "d40bb24ce477c546f4427986463ed808824bc5f173af4628379b37cdebcc2d1d"
+    },
+    {
+      "id": "h-5",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532",
+      "at": 1797089460.1502337,
+      "summary": "Repara VIS-1: data-testid en nav y enlaces Tableros/Agentes; test OPE; dump script y ENVIRONMENT.md revisados y conservados.",
+      "legacy_markdown": false,
+      "evidence_record": "e3d21e6cb6f460f8f39222c1864c0bb2d777c616f6c6807b748d785b77257bf9",
+      "problems": [],
+      "seal": "898a63a6e44195815989226991e6245f0e4f0dd6790d289ede3fc9fa0a262f49"
+    },
+    {
+      "id": "h-6",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532",
+      "at": 1797089503.227888,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "criteria": [
+        {
+          "id": "rojo-reposo",
+          "result": "Pasa: verify-handoff resultado 0; el CSS no cambia desde a0ec3a0 y h-5 solo añade data-testid en page(); la prueba OPE comprueba los cuatro data-testid y su orden."
+        },
+        {
+          "id": "contraste-aa",
+          "result": "Pasa: sin cambios de CSS ni de colores desde la aceptación anterior; verify-handoff resultado 0."
+        },
+        {
+          "id": "hover-foco",
+          "result": "Pasa: estilos intactos; el botón sigue siendo button type=submit con la clase nav-item nav-logout; verify-handoff resultado 0."
+        },
+        {
+          "id": "diseno-estrecho",
+          "result": "Pasa: CSS sin cambios; los data-testid no alteran el layout; verify-handoff resultado 0. El aspecto en pantalla queda para el validador visual."
+        },
+        {
+          "id": "comportamiento-salida",
+          "result": "Pasa: el formulario POST /logout y las rutas del servidor no cambian en el diff; aria-current=page se conserva y la prueba OPE lo comprueba junto al href y el testid; check-tests sin problemas; verify-handoff resultado 0."
+        },
+        {
+          "id": "estados-visuales",
+          "result": "No aceptado aquí: criterio del validador visual (VIS-1 sigue abierto y lo cierra él)."
+        },
+        {
+          "id": "aspecto-real",
+          "result": "No aceptado aquí: criterio del validador visual."
+        }
+      ],
+      "evidence_record": "9fe3339d34882de7b583bb0f0d5850db205a5002257214f8a3fcf11ec2765c1f",
+      "problems": [],
+      "seal": "94964bbca16a20bffe964a7a677f165e4be42196773bd09d01495adc91290a95"
+    },
+    {
+      "id": "h-7",
+      "role": "visual",
+      "outcome": "accept",
+      "candidate": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532",
+      "at": 1797089573.6091344,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [
+        {
+          "id": "VIS-1",
+          "evidence": "Candidato dc76fe8. Tras regenerar los dumps (12 dumps JSON, 16 capturas) y ejecutar verify-handoff --actor visual, `check-visual cerrar-sesion-rojo --stage implementation` devuelve findings [] (antes informaba «missing portal.navegacion, portal.navegacion.tableros, portal.navegacion.agentes»). Cada dump de reposo, hover-foco y estrecho (960, 320, 1440, 390) lista, en orden, portal.navegacion, portal.navegacion.tableros, portal.navegacion.agentes y portal.navegacion.cerrar-sesion, todos con truncated false. La pestaña activa conserva aria-current (board-server.py page(): aria-current sigue tras data-testid) y se ve resaltada en cian en las capturas."
+        }
+      ],
+      "evidence_record": "88722b61699b3d62f54d2e8d574249700eab99aa61f311ce4af09a55dc0ed21d",
+      "problems": [],
+      "seal": "17ef3e5a37bf4ded409a3ac2cf8d71f50167ba84cfb734cb9992876cc4ec525a"
+    }
+  ],
+  "repair_counts": {
+    "visual": 1
+  }
+}

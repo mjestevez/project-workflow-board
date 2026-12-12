@@ -236,6 +236,15 @@ input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: var(-
   cursor: pointer;
   font: inherit;
   text-align: left;
+  color: var(--red);
+  border-color: #ff789080;
+}
+
+.nav-logout:hover, .nav-logout:focus-visible {
+  color: var(--red);
+  background: transparent;
+  border-color: var(--red);
+  box-shadow: 0 0 12px #ff789059;
 }
 
 main.access {

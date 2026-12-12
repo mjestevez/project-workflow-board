@@ -2,6 +2,7 @@ import http.client
 import importlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -340,6 +341,12 @@ class RemoteBoardTest(unittest.TestCase):
                     status, body = self.request(route, cookie=cookie)
                     self.assertEqual(status, 200)
                     self.assertIn(b"portal.navegacion.cerrar-sesion", body)
+                    ids = [b'data-testid="portal.navegacion"', b'data-testid="portal.navegacion.tableros"',
+                           b'data-testid="portal.navegacion.agentes"', b'data-testid="portal.navegacion.cerrar-sesion"']
+                    self.assertEqual([body.index(item) for item in ids], sorted(body.index(item) for item in ids))
+                    current = b'href="%s" data-testid="portal.navegacion.%s" aria-current=page' % (
+                        (b"/", b"tableros") if route == "/" else (b"/agents", b"agentes"))
+                    self.assertIn(current, body)
 
     def test_OPE_003_session_survives_restart_and_expires_at_30_days(self):
         now = [1000.0]
@@ -356,6 +363,45 @@ class RemoteBoardTest(unittest.TestCase):
                 self.assertIn(b"acceso.formulario.titulo", self.request("/", cookie=cookie)[1])
                 self.assertEqual(self.request("/boards/example/api/state", cookie=cookie)[0], 401)
                 self.assertEqual(self.request("/projects", form={}, cookie=cookie)[0], 401)
+
+    def test_OPE_003_logout_button_matches_close_board_style_with_aa_contrast_and_same_shape(self):
+        css = (ROOT / "plugins/feature-board/skills/feature-board/assets/portal.css").read_text(encoding="utf-8")
+        css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+        def rules(selector):
+            found = {}
+            for match in re.finditer(r"(?m)^([^{}@]+)\{([^{}]*)\}", css):
+                if selector in [part.strip() for part in match.group(1).split(",")]:
+                    for name, value in re.findall(r"([\w-]+)\s*:\s*([^;]+?)\s*(?:;|$)", match.group(2)):
+                        found[name] = value
+            return found
+
+        def luminance(color):
+            channels = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+        red = re.search(r"--red:\s*(#[0-9a-fA-F]{6})", css).group(1)
+        background = re.search(r"--bg:\s*(#[0-9a-fA-F]{6})", css).group(1)
+        high, low = sorted((luminance(red), luminance(background)), reverse=True)
+        self.assertGreaterEqual((high + 0.05) / (low + 0.05), 4.5)
+        self.assertEqual(red, "#ff7890")
+
+        resting = rules(".nav-logout")
+        self.assertEqual(resting["color"], "var(--red)")
+        self.assertEqual(resting["border-color"], "#ff789080")
+        self.assertEqual(resting["background"], "transparent")
+        for state in (".nav-logout:hover", ".nav-logout:focus-visible"):
+            active = rules(state)
+            self.assertEqual(active["color"], "var(--red)")
+            self.assertEqual(active["background"], "transparent")
+            self.assertEqual(active["border-color"], "var(--red)")
+            self.assertEqual(active["box-shadow"], "0 0 12px #ff789059")
+            self.assertNotIn("cyan", " ".join(active.values()))
+            self.assertNotIn("panel", " ".join(active.values()))
+        shape = {"padding", "width", "height", "margin", "position", "display", "gap", "border-radius", "border-width"}
+        for selector in (".nav-logout", ".nav-logout:hover", ".nav-logout:focus-visible"):
+            self.assertFalse(shape & set(rules(selector)), selector)
 
     def test_OPE_003_logout_and_credential_change_revoke_sessions(self):
         with tempfile.TemporaryDirectory() as directory:

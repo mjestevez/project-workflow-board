@@ -78,6 +78,18 @@ El portal con autenticación protege el panel, las operaciones y los tableros qu
   - Dada una petición al portal sin sesión válida,
   - cuando solicita una operación protegida o intenta acceder directamente a un tablero servido por el portal,
   - entonces el portal no entrega datos protegidos ni ejecuta operaciones protegidas.
+- **Scenario: Aspecto del botón Cerrar sesión**
+  - Dada una sesión activa en el portal,
+  - cuando la persona ve la navegación del portal,
+  - entonces el botón Cerrar sesión se ve con el estilo del botón Cerrar tablero del tablero (texto e icono en el rojo del portal `#ff7890`, contorno rojo tenue), con un contraste de texto WCAG AA sobre el fondo oscuro, distinto de las pestañas.
+- **Scenario: Cerrar sesión con ratón o foco**
+  - Dada una sesión activa en el portal,
+  - cuando la persona pasa el ratón por el botón Cerrar sesión o este recibe el foco,
+  - entonces conserva el texto rojo y su contorno pasa a rojo pleno con un resplandor rojo suave, como Cerrar tablero, y no se parece a la pestaña activa (cian).
+- **Scenario: Cerrar sesión en diseño estrecho**
+  - Dada una sesión activa y una pantalla estrecha en la que la navegación ocupa varias líneas,
+  - cuando la persona ve la navegación,
+  - entonces el botón Cerrar sesión conserva su tamaño y posición, con el estilo de Cerrar tablero.
 
 ## Related Areas
 
@@ -90,3 +102,4 @@ El portal con autenticación protege el panel, las operaciones y los tableros qu
 | --- | --- | --- |
 | 2026-12-12 | spec-baseline | Línea base del comportamiento existente |
 | 2026-12-12 | sesion-persistente-portal | ~OPE-003 |
+| 2026-12-12 | cerrar-sesion-rojo | ~OPE-003 |

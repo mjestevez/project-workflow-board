@@ -19,10 +19,10 @@
       "operacion-local-y-remota"
     ],
     "depends_on": [],
-    "status": "draft",
+    "status": "done",
     "visual": true,
-    "path": "docs/features/cerrar-sesion-rojo",
+    "path": "docs/features/archive/cerrar-sesion-rojo",
     "created": "2026-12-12",
-    "closed": null
+    "closed": "2026-12-12"
   }
 ]

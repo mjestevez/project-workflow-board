@@ -356,14 +356,14 @@ def agents_page(agents, signed_in=False):
 def page(title, content, current=None, summary="", refresh=False, signed_in=False, access=False):
     reload = '<meta http-equiv="refresh" content="2;url=/agents">' if refresh else ""
     links = "".join(
-        f'<a class="nav-item" href="{href}"{" aria-current=page" if href == current else ""}>{icon(symbol)}{label}</a>'
-        for href, label, symbol in (("/", "Tableros", "grid"), ("/agents", "Agentes", "agents"))
+        f'<a class="nav-item" href="{href}" data-testid="portal.navegacion.{testid}"{" aria-current=page" if href == current else ""}>{icon(symbol)}{label}</a>'
+        for href, label, symbol, testid in (("/", "Tableros", "grid", "tableros"), ("/agents", "Agentes", "agents", "agentes"))
     )
     if signed_in:
         links += f'''<form action="/logout" method="post">
             <button type="submit" class="nav-item nav-logout" data-testid="portal.navegacion.cerrar-sesion">
                 {icon("power")}Cerrar sesión</button></form>'''
-    navigation = "" if access else f'<nav class="navigation" aria-label="Navegación principal">{links}</nav>'
+    navigation = "" if access else f'<nav class="navigation" aria-label="Navegación principal" data-testid="portal.navegacion">{links}</nav>'
     subtitle = f'<p class="summary">{escape(summary)}</p>' if summary else ""
     heading = "" if access else f'<div class="page-title"><h1>{escape(title)}</h1>{subtitle}</div>'
     main_class = "shell access" if access else "shell"

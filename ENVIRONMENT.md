@@ -32,7 +32,7 @@ python -m pip install playwright
 python -m playwright install chromium
 ```
 
-El **screen dump** se ejecuta con `python scripts/dump_portal_screens.py sesion-persistente-portal`. Usa `--frame acceso/inicial --size default` para generar solo una captura. Las capturas y su geometría se guardan en la carpeta `screenshots` de la feature. El comando usa un servicio HTTPS temporal y OpenSSL para su certificado efímero. Puedes indicar el ejecutable con `OPENSSL` y reutilizar un Chromium instalado con `PORTAL_CHROMIUM`. Estas herramientas solo se usan para la revisión visual.
+El **screen dump** se ejecuta con `python scripts/dump_portal_screens.py sesion-persistente-portal` o `python scripts/dump_portal_screens.py cerrar-sesion-rojo` (tamaños `default`, `stress`, `desktop` y `narrow`). Usa `--frame acceso/inicial --size default` para generar solo una captura. Las capturas y su geometría se guardan en la carpeta `screenshots` de la feature. El comando usa un servicio HTTPS temporal y OpenSSL para su certificado efímero. Puedes indicar el ejecutable con `OPENSSL` y reutilizar un Chromium instalado con `PORTAL_CHROMIUM`. Estas herramientas solo se usan para la revisión visual.
 
 ## Services
 

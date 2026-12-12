@@ -1,0 +1,78 @@
+{
+  "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532",
+  "environment_key": "21facd3ab00ac75a0f39b91413d1d16bc56fd3c9ec601ba51c7c3fe8b6e6d2fa",
+  "revision": "c6ad4e5a52f2b9f2493cc5060fe3229c0b82ca62ae28bb47c640caabdc7632d2",
+  "plan": "3fd14c40ac01573f9b138c8430c3a7f7ed464fc0d41fa7c16e2ee26d1aa40fec",
+  "partial": false,
+  "prototype": "2a1db56deb1c9b399c6ddec580c3f9d0410ba635a71fa450086d362db8425861",
+  "actor": "visual",
+  "results": {},
+  "dumps": {
+    "01-navegacion-portal-reposo-desktop.json": {
+      "json": "1075cb6f81ab8ad1bd34d4cee886dce951906224a4a1935689b8e179a9e2f7bc",
+      "png": "b08e4820f63ac0686ff66ea46dec3da5f9108be27fc937992e87db30a3b5858b",
+      "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532"
+    },
+    "01-navegacion-portal-reposo-narrow.json": {
+      "json": "968d3a76d1ace594bdcd561b4100e33b5a9a94ae07e6f9d640992c10a6cc8fd0",
+      "png": "e2483371409bd2da32f5c45976b81396214e32e1659566bea0a567330ce58837",
+      "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532"
+    },
+    "01-navegacion-portal-reposo-stress.json": {
+      "json": "6e99f1d7d83149701af03e29e78ac9680493b3c754e9a825ad7bb83ece237284",
+      "png": "5f09fa668ed931fd8fcad43d6dd4a19cf3bebd8d52a213549147569e61a39539",
+      "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532"
+    },
+    "01-navegacion-portal-reposo.json": {
+      "json": "18866176fe4290b720ee728fc730c115f174ccbe07b2c708b0c8ac0968006e8e",
+      "png": "b4a10227e88d401288942fc209eb64303827442c766a2666541b01e3493b0378",
+      "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532"
+    },
+    "02-navegacion-portal-hover-foco-desktop.json": {
+      "json": "b568382e1f9825e93551e3db80ffb1d576f66cfa8243fdc6d77b01b10441cb96",
+      "png": "491bc51a8b730f97cac078a385bdaf1e670a0e0ceb3ed3a9d8c6ee836ff5225f",
+      "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532"
+    },
+    "02-navegacion-portal-hover-foco-narrow.json": {
+      "json": "086d9eb3ccdd75ce76b69900508656efdf602ae05292fb6651c9868498771cd0",
+      "png": "a9c85985e6fff89cf49fe83da11ad12457b41997986a23a180914a346c41ee04",
+      "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532"
+    },
+    "02-navegacion-portal-hover-foco-stress.json": {
+      "json": "3e2262f0bab66bc8a7779f22947f146e59c7de3f6165a9fd69681de04a7ff3f0",
+      "png": "1efc39a91d78717fd56f601f875ecda77864203cb50897232b0be0f3bdae8233",
+      "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532"
+    },
+    "02-navegacion-portal-hover-foco.json": {
+      "json": "3e95865b55ec1aca231c03642485e263b61f6f34eaf3fe3482083653bf03d1d7",
+      "png": "60539b1761b670b6cc03637145552a3370e579864f838bb9b3fab2b3dc573be9",
+      "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532"
+    },
+    "03-navegacion-portal-estrecho-desktop.json": {
+      "json": "65e101cdb6954080dcf894b45bafb1c36f101cadcf0663a83d270c7ff81e37f8",
+      "png": "b08e4820f63ac0686ff66ea46dec3da5f9108be27fc937992e87db30a3b5858b",
+      "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532"
+    },
+    "03-navegacion-portal-estrecho-narrow.json": {
+      "json": "773207167e4c0ec115a1b805614330a684455d2f44e3a3cffb4b8576697c681f",
+      "png": "e2483371409bd2da32f5c45976b81396214e32e1659566bea0a567330ce58837",
+      "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532"
+    },
+    "03-navegacion-portal-estrecho-stress.json": {
+      "json": "bb469a0dc00ed80f869034f2d755aee79453af7ea46396c1fe9c814afaa770de",
+      "png": "5f09fa668ed931fd8fcad43d6dd4a19cf3bebd8d52a213549147569e61a39539",
+      "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532"
+    },
+    "03-navegacion-portal-estrecho.json": {
+      "json": "fcdfef908771005ba69ee7107e5f9c060f911a5a78eb05ad739d9d1bb0109e75",
+      "png": "b4a10227e88d401288942fc209eb64303827442c766a2666541b01e3493b0378",
+      "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532"
+    }
+  },
+  "gate": false,
+  "gates": {},
+  "passed": true,
+  "known_failures": [],
+  "at": 1797089542.3701472,
+  "findings": []
+}

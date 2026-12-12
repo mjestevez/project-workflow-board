@@ -1,0 +1,34 @@
+{
+  "tree": "dc76fe8152258ddd6fcd1e81caeb6cf58f750532",
+  "environment_key": "21facd3ab00ac75a0f39b91413d1d16bc56fd3c9ec601ba51c7c3fe8b6e6d2fa",
+  "revision": "c6ad4e5a52f2b9f2493cc5060fe3229c0b82ca62ae28bb47c640caabdc7632d2",
+  "plan": "3fd14c40ac01573f9b138c8430c3a7f7ed464fc0d41fa7c16e2ee26d1aa40fec",
+  "partial": false,
+  "prototype": "2a1db56deb1c9b399c6ddec580c3f9d0410ba635a71fa450086d362db8425861",
+  "actor": "validator",
+  "results": {
+    "rojo-reposo": 0,
+    "contraste-aa": 0,
+    "hover-foco": 0,
+    "diseno-estrecho": 0,
+    "comportamiento-salida": 0
+  },
+  "dumps": {},
+  "gate": true,
+  "gates": {
+    "static": {
+      "seal": "70920874d8ce6920d46175d0c68adfd666433e29fc23c3adae9a10021da77a42",
+      "cached": true
+    },
+    "standard": {
+      "seal": "69a9ec30cc201f610e58fe8e8f282d1ae8cbf4ec33b1d624fa8eb588c5a429e2",
+      "cached": true,
+      "outcome": "baseline"
+    }
+  },
+  "passed": true,
+  "known_failures": [
+    "__main__.BoardTest.test_TECH_the_planner_launched_again_shows_on_the_plan"
+  ],
+  "at": 1797089491.7688522
+}
