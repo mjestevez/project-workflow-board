@@ -1639,7 +1639,7 @@ class BoardTest(BoardCase):
         bot.save({"id": "race-index", "session": None, "level": "read", "request": None, "messages": [],
                   "mode": "proposal", "proposal_state": "confirm", "proposal": proposal})
         original_read = Path.read_bytes
-        index = self.root / INDEX
+        index = self.board.root / INDEX
         reads = []
         def racing_read(path):
             if path == index:
@@ -2577,6 +2577,38 @@ class KnownErrorTest(unittest.TestCase):
             os.utime(outside, (old, old))
             self.assertFalse(board_module.remove_stale_lock(f"Unable to create '{outside}': File exists", Path(folder)))
 
+    def test_TECH_repair_history_survives_cleanup_and_separates_resubmissions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            folder = Path("docs/features/x")
+            state = {"path": str(root / "work"), "repair_log": [{"outcome": "polish"}]}
+            def history():
+                return board_module.repair_history(state, board_module.workflow_ledger(state, root, folder))
+
+            self.assertEqual(history(), state["repair_log"])
+            path = root / "work" / folder / "handoff-ledger.json"
+            path.parent.mkdir(parents=True)
+            finding = {"role": "validator", "outcome": "revise", "findings": [{"id": "A", "evidence": "X"}]}
+            events = [finding, finding, {"role": "implementer", "outcome": "implemented"},
+                      finding, dict(finding, problems=["missing field"])]
+            path.write_text(json.dumps({"handoffs": events}))
+            self.assertEqual([row["kind"] for row in history()], ["repair", "repeat", "repair", "invalid"])
+            archived = root / "docs/features/archive/x/handoff-ledger.json"
+            archived.parent.mkdir(parents=True)
+            path.rename(archived)
+            self.assertEqual(len(board_module.repair_rounds(history())), 2)
+            store = root / ".git/project-workflow-board"
+            store.mkdir(parents=True)
+            (store / "x.json").write_text(json.dumps({"integrated_head": "abc"}))
+            [metrics] = board_module.board_metrics(store)
+            self.assertEqual((metrics["rounds"], metrics["resubmissions"], metrics["invalid_returns"]),
+                             ({"revise": 2}, 1, 1))
+            self.assertFalse(metrics["first_pass"])
+            archived.write_text(json.dumps({"handoffs": [{"role": "validator", "outcome": "accept"}]}))
+            self.assertTrue(board_module.board_metrics(store)[0]["first_pass"])
+            archived.write_text("invalid")
+            self.assertEqual(history(), state["repair_log"])
+
     def test_TECH_metrics_summarize_each_item(self):
         with tempfile.TemporaryDirectory() as folder:
             store = Path(folder)
@@ -2968,4 +3000,5 @@ class CliAdapterTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    import gate_report
+    gate_report.main()

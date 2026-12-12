@@ -1,7 +1,7 @@
 """Dump the portal's screens for a feature's visual review, against a temporary HTTPS instance.
 
-The script is the same for every feature: what to capture lives in the feature's `screens.json`, which the visual
-validator writes:
+The script is the same for every feature: what to capture lives in the feature's `screens.json`, which the implementer
+prepares for the visual validator:
 
     {"sizes": ["default", "stress", "desktop"],
      "frames": [{"frame": "navegacion-portal/hover", "steps": [{"login": "ok"}, {"hover": "portal.navegacion.salir"}]}]}

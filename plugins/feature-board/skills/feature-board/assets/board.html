@@ -1036,7 +1036,7 @@ function renderPanel(full) {
   (f.artifacts || []).forEach((a) => tabs.push(["art:" + a.id, a.label]));
   if (f.branch) tabs.push(["diff", "Diff"]);
   if (f.feed && f.feed.length) tabs.push(["agent", "Agente"]);
-  if ((f.repair_log || []).length) tabs.push(["repairs", `Reparaciones (${f.repair_log.length})`]);
+  if ((f.repair_log || []).length) tabs.push(["repairs", `Reparaciones (${f.repairs})`]);
   if ((f.decisions || []).length) tabs.push(["decisions", `Decisiones (${f.decisions.length})`]);
   if (f.trail && f.trail.length) tabs.push(["trail", "Historial"]);
   if (!tabs.some(([key]) => key === tab)) tab = "summary";
@@ -1099,7 +1099,7 @@ async function renderBody(f) {
     const when = (at) => new Date(at * 1000).toLocaleString("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     const md = (text) => DOMPurify.sanitize(marked.parse(text));
     body.innerHTML = notice + [...f.repair_log].reverse().map((item) => `<article class="repair-round">
-      <header><b>⟳ Ronda ${item.round}</b><span>${esc(item.who)} · ${esc(item.outcome)}</span><time>${when(item.at)}</time></header>
+      <header><b>${item.kind === "repeat" ? "Reenvío" : item.kind === "invalid" ? "Entrega incompleta" : `⟳ Ronda ${esc(item.round)}`}</b><span>${esc(item.who)} · ${esc(item.outcome)}</span><time>${when(item.at)}</time></header>
       ${item.summary ? `<h4>Dónde falló</h4><div class="md">${md(item.summary)}</div>` : ""}
       ${item.brief ? `<h4>Qué se mandó a reparar</h4><div class="md">${md(item.brief)}</div>` : ""}</article>`).join("");
   } else if (tab === "decisions") {
@@ -1301,6 +1301,7 @@ function update(data, full) {
   const changed = !previous || !current || previous.status !== current.status || previous.summary !== current.summary || previous.updated !== current.updated
     || (previous.trail || []).length !== (current.trail || []).length || previous.returned !== current.returned
     || previous.repairs !== current.repairs
+    || previous.repair_log?.length !== current.repair_log?.length
     || (previous.feed || []).length !== (current.feed || []).length || previous.agent?.at !== current.agent?.at;
   renderPanel(full || changed);
 }

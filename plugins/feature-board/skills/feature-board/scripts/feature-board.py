@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from functools import lru_cache
 import os
 import platform
 from pathlib import Path
@@ -1669,6 +1670,69 @@ def read_json(path, default=None):
         return default
 
 
+@lru_cache(maxsize=128)
+def cached_handoffs(path, inode, modified, size):
+    # The workflow replaces its ledger atomically. Never modify the objects shared across snapshots.
+    return read_json(path)
+
+
+def workflow_ledger(state, root, folder):
+    """Prefer the live or archived workflow ledger. Legacy boards kept the returns in their own state."""
+    for checkout in (state.get("path"), root):
+        if not checkout:
+            continue
+        try:
+            base = Path(checkout).resolve() / folder
+        except (OSError, RuntimeError):
+            continue
+        for location in (base, base.parent / "archive" / base.name):
+            path = location / "handoff-ledger.json"
+            try:
+                info = path.stat()
+                if path.resolve() != path.absolute() or not path.is_file():
+                    continue
+                ledger = cached_handoffs(path, info.st_ino, info.st_mtime_ns, info.st_size)
+            except (OSError, RuntimeError):
+                continue
+            if not isinstance(ledger, dict) or not isinstance(ledger.get("handoffs"), list):
+                continue
+            return ledger
+    return {}
+
+
+def repair_history(state, ledger):
+    """Project workflow submissions without counting the same report twice."""
+    events, seen, count = [], set(), 0
+    for item in ledger.get("handoffs", []):
+        if not isinstance(item, dict):
+            continue
+        outcome = item.get("outcome")
+        if item.get("role") == "implementer" or outcome == "accept":
+            seen.clear()
+        if outcome not in ("revise", "polish"):
+            continue
+        findings = item.get("findings") or []
+        if not isinstance(findings, list):
+            continue
+        key = (outcome, json.dumps(findings, sort_keys=True))
+        invalid = bool(item.get("problems"))
+        repeat = bool(item.get("duplicate_of") or (findings and key in seen))
+        if not invalid and not repeat:
+            count += 1
+            seen.add(key)
+        events.append({"at": item.get("at", 0), "round": count, "outcome": outcome,
+                       "who": "Validador visual" if outcome == "polish" else "Validador",
+                       "kind": "invalid" if invalid else "repeat" if repeat else "repair",
+                       "summary": str(item.get("summary") or ""),
+                       "brief": "\n".join(f"- {row.get('id')}: {row.get('evidence')}"
+                                          for row in findings if isinstance(row, dict))})
+    return events or state.get("repair_log", [])
+
+
+def repair_rounds(events):
+    return [event for event in events if event.get("kind") not in ("invalid", "repeat")]
+
+
 def verification_attempts(folder):
     """The workflow's verify-handoff attempts with an explicit outcome, from its JSONL log (schema 2) or the older
     JSON list, whose entries may lack passed when the run was interrupted. Mirrors the workflow's `attempts`."""
@@ -2490,6 +2554,8 @@ class Board:
                     status, detail = "approval", ""
                 else:
                     status, detail = "idle", ""
+            ledger = workflow_ledger(state, self.root, self.flow.values(state["id"])["folder"])
+            history = repair_history(state, ledger)
             features.append({
                 "id": state["id"], "title": titles.get(state["id"], state.get("title", state["id"])),
                 "node": node, "status": status, "detail": detail, "stage": state["stage"],
@@ -2501,7 +2567,8 @@ class Board:
                 "artifacts": self.artifacts(state),
                 "updated": state.get("updated", 0), "ended_at": state.get("ended_at"),
                 "trail": self.trail(state), **self.returned(state),
-                "quiet": quiet // 60 if quiet >= QUIET_AFTER else 0, "repairs": self.repairs(state), "editing": editing,
+                "quiet": quiet // 60 if quiet >= QUIET_AFTER else 0, "editing": editing,
+                "repairs": len(repair_rounds(history)) if history else self.repairs(state),
                 **self.agent_view(state),
                 "avatar": (self.avatars.get(state["id"]) or self.flow.node_avatar(node)) if status == "paused"
                 else self.avatars.get(state["id"]) if running or status == "blocked" else None,
@@ -2510,7 +2577,7 @@ class Board:
                 "paused_by_user": bool((state.get("paused") or {}).get("manual")),
                 "pausing": self.pausing.get(state["id"]) if running else None,
                 "model": self.model_view.get(state["id"]) if running else None,
-                "repair_log": state.get("repair_log", []), "spent": self.spent(state["id"]),
+                "repair_log": history, "spent": self.spent(state["id"]),
                 "quota_notice": self.notices.get(state["id"], "") if running else "",
             })
         features = self.closed_elsewhere(features, entries, states)
@@ -5126,15 +5193,24 @@ def board_metrics(store, since=0.0):
             elif "known_error" in row and (row.get("at") or 0) >= since:
                 known[row["known_error"]] = known.get(row["known_error"], 0) + 1
         tokens = [row.get("tokens") or {} for row in calls]
-        rounds = [entry for entry in state.get("repair_log", []) if (entry.get("at") or 0) >= since]
-        handoffs = state.get("handoffs") or []
+        ledger = workflow_ledger(state, store.parent.parent, Path("docs/features") / ident)
+        history = repair_history(state, ledger)
+        returns = [entry for entry in history if (entry.get("at") or 0) >= since]
+        rounds = repair_rounds(returns)
+        handoffs = ledger.get("handoffs") or state.get("handoffs") or []
         defects = [item for item in handoffs if item["outcome"] in ("revise", "polish")]
-        opens = [item for item in (state.get("findings") or {}).values() if item["state"] == "open"]
+        findings = ledger.get("findings", state.get("findings")) or {}
+        opens = [item for item in findings.values() if item["state"] == "open"]
         expected = {"planner", "implementer", "validator"} | ({"prototyper", "visual"} if state.get("visual") else set())
         first_pass = bool(state.get("integrated_head") and expected <= {event["role"] for event in handoffs}
                           and not opens and not defects and all(event.get("passed") for event in handoffs)
                           and not any(action["action"] in ("revise", "answer", "retry", "diagnose")
                                       for action in state.get("actions", ())))
+        if ledger.get("handoffs"):
+            # Modern ledgers do not include planning. Count only verdicts from validators actually involved.
+            verdicts = [h for h in handoffs if h.get("role") in ("validator", "visual")]
+            first_pass = bool(state.get("integrated_head") and verdicts and not opens
+                              and all(h.get("outcome") == "accept" and not h.get("problems") for h in verdicts))
         report.append({
             "id": ident, "calls": len(calls),
             "started_at": started, "mode": state.get("mode"), "visual": state.get("visual"),
@@ -5143,7 +5219,10 @@ def board_metrics(store, since=0.0):
                 "escalated" if state.get("escalated") else "blocked" if state.get("blocked") else
                 "exception" if state.get("error") else state.get("stage", "incomplete")),
             "integrated_head": state.get("integrated_head"), "integrated_tree": state.get("integrated_tree"),
-            "first_pass": first_pass, "defect_returns": len(defects), "open_findings": opens,
+            "first_pass": first_pass and not history, "open_findings": opens,
+            "defect_returns": len(returns) if history else len(defects),
+            "resubmissions": sum(entry.get("kind") == "repeat" for entry in returns),
+            "invalid_returns": sum(entry.get("kind") == "invalid" for entry in returns),
             "self_corrections": sum(len(event.get("self_corrections", ())) for event in handoffs),
             "handoffs": handoffs, "actions": state.get("actions", []),
             "agent_minutes": round(sum((row.get("process_exited") or row["started"]) - row["started"]
