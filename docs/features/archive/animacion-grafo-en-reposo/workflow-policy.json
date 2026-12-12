@@ -1,0 +1,10 @@
+{
+  "mode": "automatic",
+  "policy_version": 1,
+  "contract": 10,
+  "auto_gates": [
+    "design",
+    "implementation"
+  ],
+  "visual": true
+}

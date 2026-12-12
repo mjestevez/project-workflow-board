@@ -1,0 +1,12 @@
+{
+  "sizes": ["default", "stress", "desktop", "large-text"],
+  "fixtures": {
+    "idle": {"statuses": {"example": "paused", "other": "queued"}},
+    "working": {"statuses": {"example": "working", "other": "queued"}}
+  },
+  "frames": [
+    {"frame": "tablero/grafo-en-reposo", "fixture": "idle", "reduced_motion": "no-preference", "steps": [{"wait": "tablero.grafo.conexiones"}]},
+    {"frame": "tablero/grafo-en-trabajo", "fixture": "working", "reduced_motion": "no-preference", "steps": [{"wait": "tablero.grafo.conexiones"}]},
+    {"frame": "tablero/grafo-reposo-movimiento-reducido", "fixture": "idle", "reduced_motion": "reduce", "steps": [{"wait": "tablero.grafo.conexiones"}]}
+  ]
+}

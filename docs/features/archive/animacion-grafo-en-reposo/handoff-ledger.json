@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "findings": {},
+  "handoffs": [
+    {
+      "id": "h-1",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "c92e683269e3cdc7166321994fb6be05dbfc5d1d",
+      "at": 1797114182.1978319,
+      "summary": "EJE-009 implementado: animación de reposo en todas las conexiones con movimiento reducido y transición en vivo; cuatro escenarios Chromium y precheck de 12 marcos aprobados. Gate estándar con fallo previo reproducido en base.",
+      "legacy_markdown": false,
+      "evidence_record": "29cfed610315bd58532f40a74461325ab98d70bce61975c8b6d23753dc2e7fec",
+      "problems": [],
+      "seal": "cff8268131d8f16139bc7d6108b2864e62f5cc597c6d7e18274f514013f4fc67"
+    },
+    {
+      "id": "h-2",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "c92e683269e3cdc7166321994fb6be05dbfc5d1d",
+      "at": 1797114263.6933362,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "criteria": [
+        {
+          "id": "EJE-009-idle",
+          "result": "pass — Chromium comprueba movimiento continuo en las variantes normal, lateral y reparación, con período de 3,2 s frente a 0,8 s durante el trabajo."
+        },
+        {
+          "id": "EJE-009-queue",
+          "result": "pass — actualizar tareas en cola y pausadas conserva los mismos trazos y animaciones activas."
+        },
+        {
+          "id": "EJE-009-transition",
+          "result": "pass — con dos agentes cambia a trabajo, permanece así hasta terminar el último y vuelve a reposo sin recarga."
+        },
+        {
+          "id": "EJE-009-reduced-motion",
+          "result": "pass — al activar movimiento reducido se detienen todos los trazos y al desactivarlo se reanudan sin recarga."
+        }
+      ],
+      "evidence_record": "72ec7684097da04ed9b2ce78811a814871e8f923c479298c6d43270080cbc0c1",
+      "problems": [],
+      "seal": "d464272fdb4d3194ffcc09b9a39ae12e168517a64b9e3955d05e987b6b0b74fb"
+    },
+    {
+      "id": "h-3",
+      "role": "visual",
+      "outcome": "accept",
+      "candidate": "c92e683269e3cdc7166321994fb6be05dbfc5d1d",
+      "at": 1797114331.5902915,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "evidence_record": "3a07afc1f7c234b947739d16a208c314de97fe1c749fc05c9a7125ab7a70af3d",
+      "problems": [],
+      "seal": "534e3111346a98226aae41cf2bed4b33a0912e988a6878d648044a5b9ae7d960"
+    }
+  ],
+  "repair_counts": {}
+}

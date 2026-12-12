@@ -55,7 +55,7 @@ ELEMENTS = """nodes => nodes.filter((node, index, all) => {
         if (clipX) { left = Math.max(left, x); right = Math.min(right, x + parent.clientWidth * scaleX); }
         if (clipY) { top = Math.max(top, y); bottom = Math.min(bottom, y + parent.clientHeight * scaleY); }
     }
-    const text = node.innerText.trim();
+    const text = (node.innerText || node.textContent || "").trim();
     const clipsVertically = getComputedStyle(node).overflowY !== 'visible';
     return {
         id: node.dataset.testid,
@@ -171,6 +171,17 @@ def board_fixture(config):
             case.git("commit", "-m", "test: empty backlog")
         if "artifacts" in config:
             case.artifact_fixture(**config["artifacts"])
+        if "statuses" in config:
+            snapshot = case.board.snapshot
+            def fixture_snapshot():
+                state = snapshot()
+                for feature in state["features"]:
+                    if feature["id"] in config["statuses"]:
+                        feature["status"] = config["statuses"][feature["id"]]
+                return state
+            stack = patch.object(case.board, "snapshot", side_effect=fixture_snapshot)
+            stack.start()
+            case.addCleanup(stack.stop)
         case.serve()
         replies = config.get("replies", [])
         def execute(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), **kwargs):
@@ -196,7 +207,7 @@ def capture(browser, root, output, index, frame, size, width, fixtures):
         else:
             directory = stack.enter_context(tempfile.TemporaryDirectory(dir=root))
             origin = stack.enter_context(serve(Path(directory), password))
-        context = browser.new_context(ignore_https_errors=True, viewport={"width": width, "height": 900}, reduced_motion="reduce")
+        context = browser.new_context(ignore_https_errors=True, viewport={"width": width, "height": 900}, reduced_motion=frame.get("reduced_motion", "reduce"))
         try:
             page = context.new_page()
             if "fixture" in frame:

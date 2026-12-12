@@ -224,6 +224,27 @@ Las pestañas Prototipo y Capturas ofrecen abrir su documento HTML disponible en
   - cuando la persona consulta o utiliza las funciones existentes de esas pestañas,
   - entonces el contenido y comportamiento actuales permanecen disponibles.
 
+### EJE-009 — Conexiones del grafo en reposo
+
+El grafo del tablero anima sutilmente todas sus conexiones mientras ningún agente trabaja, a un ritmo más lento que la animación habitual durante el trabajo. La animación de reposo respeta la preferencia del sistema por movimiento reducido y conserva el diseño existente.
+
+- **Scenario: Grafo en reposo**
+  - Dado un tablero abierto sin agentes trabajando y sin preferencia de movimiento reducido,
+  - cuando se muestra el grafo,
+  - entonces todas las líneas que conectan sus nodos se animan de forma continua a un ritmo más lento que durante el trabajo.
+- **Scenario: Tareas pausadas o en cola**
+  - Dado un tablero sin agentes trabajando con tareas pausadas o en cola,
+  - cuando se muestra el grafo o se actualizan esas tareas sin iniciar un agente,
+  - entonces todas sus conexiones mantienen la animación de reposo.
+- **Scenario: Inicio y fin del trabajo**
+  - Dado un tablero cuyo grafo está en reposo,
+  - cuando un agente empieza a trabajar,
+  - entonces termina la animación de reposo y se muestra la animación habitual de trabajo; cuando deja de trabajar el último agente, vuelve la animación de reposo.
+- **Scenario: Movimiento reducido**
+  - Dado un tablero sin agentes trabajando y con la preferencia del sistema de movimiento reducido activa,
+  - cuando se muestra el grafo o cambia esa preferencia mientras está abierto,
+  - entonces las conexiones permanecen quietas en reposo; al desactivar la preferencia vuelve la animación de reposo.
+
 ## Related Areas
 
 - [contrato-y-admision](./contrato-y-admision.md)
@@ -244,3 +265,4 @@ Las pestañas Prototipo y Capturas ofrecen abrir su documento HTML disponible en
 | 2026-12-12 | Project Workflow 440a3fa | +EJE-007 · Medición previa, revisión independiente y recurrencia |
 | 2026-12-12 | Project Workflow 0.33.0 | EJE-001 y EJE-004 · Perfiles por rol, variante y operador |
 | 2026-12-12 | abrir-html-en-pestana-nueva | +EJE-008 |
+| 2026-12-12 | animacion-grafo-en-reposo | +EJE-009 |

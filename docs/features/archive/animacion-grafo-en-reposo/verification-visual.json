@@ -1,0 +1,78 @@
+{
+  "tree": "c92e683269e3cdc7166321994fb6be05dbfc5d1d",
+  "environment_key": "21facd3ab00ac75a0f39b91413d1d16bc56fd3c9ec601ba51c7c3fe8b6e6d2fa",
+  "revision": "b8a2f2250f077687bdf3365fb24ea628306807c636a9747b18e9c37a2a40f04f",
+  "plan": "90bb8c07e4f949b4070df08a56438728176a7482dffb855bd3a180fc0326f165",
+  "partial": false,
+  "prototype": "d0662c922bc70801f0bba5ee78592634e188e8f56882bc004674e55a849946e2",
+  "actor": "visual",
+  "results": {},
+  "dumps": {
+    "01-tablero-grafo-en-reposo-desktop.json": {
+      "json": "7fe69b0b581ff962793df2ad4133547f554d98b66477955931cfb1562570642c",
+      "png": "9d9fbf6eec25e6613fa84fd760ee94a5314008826a34fe4b53245024f8d45b9d",
+      "tree": "c92e683269e3cdc7166321994fb6be05dbfc5d1d"
+    },
+    "01-tablero-grafo-en-reposo-large-text.json": {
+      "json": "38f077b6eb64bd51090a92b49d02279e323eabcb61e9aa0bd8fc4bd32a911748",
+      "png": "425025ee4bf898e49b3bd7d5b982057d96508783e9de93d32d7179608e15a0f9",
+      "tree": "c92e683269e3cdc7166321994fb6be05dbfc5d1d"
+    },
+    "01-tablero-grafo-en-reposo-stress.json": {
+      "json": "b6ba723d8fbf9fdcf39b5c82f51e5fe896d44c4d76bbec6d862bbd9b337fad05",
+      "png": "540fec8e926afb6860840be710a62b2e0945a01761717f38d565cd8a034fa1c4",
+      "tree": "c92e683269e3cdc7166321994fb6be05dbfc5d1d"
+    },
+    "01-tablero-grafo-en-reposo.json": {
+      "json": "bd6cc19218f878cc6e4ed3d2c8eb73a93f05743a77abb6ae586ba61bcd67ae54",
+      "png": "986f87499672daf853c584afa5f2cfc52a247e53c6ece04e58d332fbc3e4fef7",
+      "tree": "c92e683269e3cdc7166321994fb6be05dbfc5d1d"
+    },
+    "02-tablero-grafo-en-trabajo-desktop.json": {
+      "json": "69a681d2a911021caabb3df48c804ca5c759396ed594a91ff2825d5ad4beadb5",
+      "png": "a3e77503d58176513eb52ba1492a0c35335cb3c4f6cfefd5ecfffab36e007eb2",
+      "tree": "c92e683269e3cdc7166321994fb6be05dbfc5d1d"
+    },
+    "02-tablero-grafo-en-trabajo-large-text.json": {
+      "json": "2ca735d12faad5b8ee478f5d2826af25c21eb036dd8a743b4de4031f794b45c1",
+      "png": "f43aca535f4e7f0df4c2d1d8f134e7d1ce31a8e2b0bb2523058e19708a42d938",
+      "tree": "c92e683269e3cdc7166321994fb6be05dbfc5d1d"
+    },
+    "02-tablero-grafo-en-trabajo-stress.json": {
+      "json": "562c77341f764bf13dba48f27012b9b54913df19228ecda70a39e3e51ecc78ff",
+      "png": "49e11b4cfed9979aed4a8624d83f0ca4cc8b6b13a1b0ea4d908467d8d4ec7a3e",
+      "tree": "c92e683269e3cdc7166321994fb6be05dbfc5d1d"
+    },
+    "02-tablero-grafo-en-trabajo.json": {
+      "json": "4d32ad63fa69f0d40a6e425a048844ecdc3b604267212e754d2e24de94fef7e5",
+      "png": "ca78979c8f3cd2f8ebef514a1e20360a205c562b42882f6cda33ced66e83fb57",
+      "tree": "c92e683269e3cdc7166321994fb6be05dbfc5d1d"
+    },
+    "03-tablero-grafo-reposo-movimiento-reducido-desktop.json": {
+      "json": "c06c224c95e4b1fe61265be41c1ece9686464fb90cb5b6a69804287e228ec1cb",
+      "png": "a7716e7bce91459d12ee78b6ba146fe335c94da83caf602d66c46b63047cdb0d",
+      "tree": "c92e683269e3cdc7166321994fb6be05dbfc5d1d"
+    },
+    "03-tablero-grafo-reposo-movimiento-reducido-large-text.json": {
+      "json": "7160634eb6e3103fbfb0128306c36108c08f20aeea36527811d2a8ce56a0bea0",
+      "png": "5f6cb7504137ebb6f02e5ea3732e5f1ae46582067ee3b603cb0d1dc4bee8db2b",
+      "tree": "c92e683269e3cdc7166321994fb6be05dbfc5d1d"
+    },
+    "03-tablero-grafo-reposo-movimiento-reducido-stress.json": {
+      "json": "16e83bc5f87deaac931984295bfb877d80a8d3145cf624b191953c1c3142ed19",
+      "png": "efe0048649e9313f22dbd8932f7f20e54f4e36a83055027a7135be8125b70833",
+      "tree": "c92e683269e3cdc7166321994fb6be05dbfc5d1d"
+    },
+    "03-tablero-grafo-reposo-movimiento-reducido.json": {
+      "json": "424f2d8ee461255e64ef936c2dbc9d0283819eaa36f2daf422da61fa298d3874",
+      "png": "dda9fec8fe8660454a44f84d101390019221b01e21cd57640288bc91d97c2a55",
+      "tree": "c92e683269e3cdc7166321994fb6be05dbfc5d1d"
+    }
+  },
+  "gate": false,
+  "gates": {},
+  "passed": true,
+  "known_failures": [],
+  "at": 1797114314.0848436,
+  "findings": []
+}

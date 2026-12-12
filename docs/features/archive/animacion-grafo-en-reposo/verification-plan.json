@@ -1,0 +1,9 @@
+{
+  "scenarios": [
+    {"id":"EJE-009-idle","entry":"Board abierto, renderizado del grafo","data":"Fixture con conexiones normales, opcionales y de reparación, sin agentes trabajando y movimiento normal","expected":"Cada variante anima continuamente sus guiones más lento que durante el trabajo","command":"${VISUAL_PYTHON:-python3} scripts/test_graph_browser.py GraphBrowser.test_EJE_009_idle","environment":"Chromium headless, servidor Board local aislado"},
+    {"id":"EJE-009-queue","entry":"Actualización de estado del Board abierto","data":"Tareas pausadas y en cola sin agentes trabajando, con actualizaciones sucesivas","expected":"Todas las conexiones siguen animadas en reposo sin reinicio por actualización irrelevante","command":"${VISUAL_PYTHON:-python3} scripts/test_graph_browser.py GraphBrowser.test_EJE_009_queue","environment":"Chromium headless, servidor Board local aislado"},
+    {"id":"EJE-009-transition","entry":"Actualización de estado del Board abierto","data":"Inicio y finalización de varios agentes sucesivos sin recarga","expected":"La animación de trabajo permanece hasta acabar el último agente y vuelve la de reposo","command":"${VISUAL_PYTHON:-python3} scripts/test_graph_browser.py GraphBrowser.test_EJE_009_transition","environment":"Chromium headless, servidor Board local aislado"},
+    {"id":"EJE-009-reduced-motion","entry":"Board abierto en reposo y preferencia del navegador","data":"Alternar prefers-reduced-motion durante la sesión","expected":"Las líneas se detienen al activar reducción y vuelven a animarse al desactivarla","command":"${VISUAL_PYTHON:-python3} scripts/test_graph_browser.py GraphBrowser.test_EJE_009_reduced_motion","environment":"Chromium headless, servidor Board local aislado"}
+  ],
+  "dump":"${VISUAL_PYTHON:-python3} scripts/dump_portal_screens.py animacion-grafo-en-reposo"
+}

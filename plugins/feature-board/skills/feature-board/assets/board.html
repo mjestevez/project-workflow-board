@@ -67,6 +67,8 @@ main { padding: 8px 24px 32px; position: relative; }
 .wires path.side { stroke: var(--violet); }
 .wires path.repair { stroke: var(--magenta); }
 .wires circle { fill: var(--cyan); opacity: .8; filter: drop-shadow(0 0 4px var(--cyan)); }
+.idle .wires path { animation: wire 3.2s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .idle .wires path { animation: none; } }
 .flowing .wires path { animation: wire .8s linear infinite; opacity: .95; filter: drop-shadow(0 0 4px var(--cyan)); }
 .node { --node-color: var(--violet); }
 .node.gate, .node.wait { --node-color: var(--amber); }
@@ -372,7 +374,7 @@ function renderBoard() {
   $("executor").textContent = state.executor || "…";
   renderQuota();
   const working = state.features.some((f) => f.status === "working");
-  $("track").className = "track" + (working ? " flowing" : "");
+  $("track").className = "track" + (working ? " flowing" : " idle");
   LABELS = Object.fromEntries(state.nodes.map((node) => [node.id, node.label]));
   ICONS = Object.fromEntries(state.nodes.map((node) => [node.id, node.icon]));
   GATES = new Set(state.nodes.filter((node) => node.kind === "gate").map((node) => node.id));
@@ -495,7 +497,7 @@ function drawWires() {
   });
   // Rewriting the same wires would restart their flow; only touch them when a path moved.
   const wires = track.querySelector(".wires");
-  if (!wires) track.insertAdjacentHTML("afterbegin", `<svg class="wires" aria-hidden="true">${paths}${dots}</svg>`);
+  if (!wires) track.insertAdjacentHTML("afterbegin", `<svg class="wires" data-testid="tablero.grafo.conexiones" aria-hidden="true">${paths}${dots}</svg>`);
   else if (wires.dataset.key !== paths + dots) wires.innerHTML = paths + dots;
   track.querySelector(".wires").dataset.key = paths + dots;
 }
