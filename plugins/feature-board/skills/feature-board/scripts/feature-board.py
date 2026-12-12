@@ -1673,6 +1673,35 @@ def launch_step(at, who, role, data, child=None):
                 name or "subagent")
 
 
+def tool_step(at, who, name, data, *, call_id=None, state=None):
+    item = step(at, who, describe_tool(name, data))
+    if item["what"].startswith("Ejecuta "):
+        if call_id:
+            item["call_id"] = call_id
+        metadata = state.get("metadata") if state else None
+        if isinstance(metadata, dict) and state.get("status") == "completed" and metadata.get("exit") == 0:
+            item["succeeded_at"] = time.time()
+    return item
+
+
+def confirm_command(executor, event, latest):
+    """Only acknowledge the current command. Late results must not replace newer activity."""
+    if not latest or not latest.get("call_id"):
+        return
+    if executor == "codex" and event.get("type") == "item.completed":
+        item = event.get("item") or {}
+        if (item.get("type") or item.get("item_type")) == "command_execution" and item.get("id") == latest["call_id"] \
+                and item.get("exit_code") == 0 and item.get("status") == "completed":
+            latest["succeeded_at"] = time.time()
+    elif executor == "claude" and event.get("type") == "user":
+        message = event.get("message") or {}
+        content = message.get("content") if isinstance(message, dict) else None
+        for result in content if isinstance(content, list) else []:
+            if isinstance(result, dict) and result.get("type") == "tool_result" and result.get("is_error") is False \
+                    and result.get("tool_use_id") == latest["call_id"]:
+                latest["succeeded_at"] = time.time()
+
+
 def parse_agent_line(executor, event, now, roles, matchers=()):
     """Translate one line of an executor's event stream into board steps.
 
@@ -1694,7 +1723,7 @@ def parse_agent_line(executor, event, now, roles, matchers=()):
                 child = CHILD.search(output)
                 steps.append(launch_step(at, who_main, role, data, {"id": child[1], "who": role[0]} if child else None))
             else:
-                steps.append(step(at, who_main, describe_tool(part.get("tool"), data)))
+                steps.append(tool_step(at, who_main, part.get("tool"), data, state=state))
         elif event.get("type") == "text" and part.get("text", "").strip():
             steps.append(step(at, who_main, said(part["text"])))
     elif executor == "claude":
@@ -1711,14 +1740,14 @@ def parse_agent_line(executor, event, now, roles, matchers=()):
                         roles[item.get("id")] = role
                         steps.append(launch_step(now, who, role, data))
                     else:
-                        steps.append(step(now, who, describe_tool(item.get("name"), data)))
+                        steps.append(tool_step(now, who, item.get("name"), data, call_id=item.get("id")))
                 elif item.get("type") == "text" and item.get("text", "").strip():
                     steps.append(step(now, who, said(item["text"])))
     elif executor == "codex" and event.get("type") in {"item.started", "item.completed"}:
         item = event.get("item") or {}
         kind = item.get("type") or item.get("item_type")
         if kind == "command_execution" and event["type"] == "item.started":
-            steps.append(step(now, who_main, describe_tool("shell", item)))
+            steps.append(tool_step(now, who_main, "shell", item, call_id=item.get("id")))
         elif kind == "file_change":
             paths = [change.get("path") for change in item.get("changes") or []]
             steps.append(step(now, who_main, "Edita " + ", ".join(short_path(path) for path in paths)))
@@ -1764,7 +1793,8 @@ def child_steps(export, who, since):
             continue
         for item in message.get("content") or []:
             if item.get("type") == "tool":
-                steps.append(step(at, who, describe_tool(item.get("name"), (item.get("state") or {}).get("input"))))
+                state = item.get("state") or {}
+                steps.append(tool_step(at, who, item.get("name"), state.get("input"), state=state))
             elif item.get("type") == "text" and item.get("text", "").strip():
                 steps.append(step(at, who, said(item["text"])))
     return [item for item in steps if item["what"]]
@@ -2902,9 +2932,10 @@ class Board:
                 end = chunk.rfind(b"\n") + 1
                 feed["offset"] += end
                 now = time.time()
-                items = [item for event in json_lines(chunk[:end].decode("utf-8", "replace"))
-                         for item in parse_agent_line(self.args.executor, event, now, feed["roles"],
-                                                      self.flow.matchers)]
+                for event in json_lines(chunk[:end].decode("utf-8", "replace")):
+                    recent = items or feed["steps"]
+                    confirm_command(self.args.executor, event, recent[-1] if recent else None)
+                    items.extend(parse_agent_line(self.args.executor, event, now, feed["roles"], self.flow.matchers))
         except OSError:
             pass
         # A child can be busy while the parent stream is silent or has not been created yet.
@@ -2973,9 +3004,13 @@ class Board:
         del feed["steps"][:-300]
 
     def agent_view(self, state):
-        steps = [{"at": item["at"], "who": item["who"], "what": item["what"]}
-                 for item in (self.feeds.get(state["id"]) or {}).get("steps", [])]
-        return {"agent": steps[-1] if steps and state.get("running") else None, "feed": steps[-40:]}
+        recent = (self.feeds.get(state["id"]) or {}).get("steps", [])[-40:]
+        steps = [{"at": item["at"], "who": item["who"], "what": item["what"]} for item in recent]
+        agent = steps[-1] if steps and state.get("running") else None
+        if agent and recent[-1].get("succeeded_at"):
+            # Expire the pose in the snapshot so even a quiet stream sends the next frame.
+            agent = {**agent, "command_success": time.time() - recent[-1]["succeeded_at"] < 3}
+        return {"agent": agent, "feed": steps}
 
     def decisions(self, state):
         """The orchestrator's latest decisions from the item's decision log (`decide`), newest last."""
