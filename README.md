@@ -196,3 +196,7 @@ Indica a la suite la ruta de un checkout compatible de Project Workflow. Las pru
 python -B scripts/test_feature_board.py /ruta/project-workflow-skills/plugins/project-workflow/skills/feature-flow
 python -B scripts/test_board_server.py /ruta/project-workflow-skills/plugins/project-workflow/skills/feature-flow
 ```
+
+## Galería del equipo
+
+Ejecuta `node scripts/galeria.cjs` desde la raíz y abre `docs/equipo/equipo.html` en el navegador. Selecciona una actividad para comparar las animaciones o pulsa un nombre para ver todos sus estados. Los nombres se usan solo en la galería. El manifiesto sigue asignando los personajes por rol.
