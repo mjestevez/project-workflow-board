@@ -170,6 +170,8 @@ El modo local sigue disponible desde la skill y desde la CLI. En modo servidor, 
 
 ## Pruebas
 
+El [harness](AGENTS.md) reúne el brief, las especificaciones vigentes y el flujo de trabajo para contribuir al Board. Ejecuta `bash init.sh` para lanzar las dos suites y consulta [ENVIRONMENT.md](ENVIRONMENT.md) para configurar la skill de referencia.
+
 Indica a la suite la ruta de un checkout compatible de Project Workflow. Las pruebas crean repositorios temporales y simulan las sesiones del agente.
 
 ```bash

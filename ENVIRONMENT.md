@@ -1,0 +1,35 @@
+# Entorno de verificación
+
+## Required
+
+- `git` — check: `git --version`
+- `python3` >= 3.9 — check: `python3 --version` — platform: linux
+- `python3` >= 3.9 — check: `python3 --version` — platform: macos
+- `python` >= 3.9 — check: `python --version` — platform: windows
+- `bash` — check: `bash --version`
+
+## Optional
+
+- `codex` — check: `codex --version` — Comprobación manual con Codex.
+- `claude` — check: `claude --version` — Comprobación manual con Claude Code.
+- `opencode` — check: `opencode --version` — Comprobación manual con OpenCode.
+- `docker` — check: `docker --version` — Comprobación manual de la gestión de contenedores.
+
+Las suites simulan las sesiones del agente y no necesitan el daemon de Docker.
+
+## Setup
+
+El Board usa la biblioteca estándar de Python. Para las suites, configura `FEATURE_FLOW_DIR` con la ruta absoluta de la skill `feature-flow` compatible. Por defecto `init.sh` busca un checkout hermano de `project-workflow-skills`. Si Python se llama `python` en la shell, ejecuta `PYTHON=python bash init.sh`.
+
+## Services
+
+Las suites utilizan repositorios temporales y levantan el servidor HTTP de prueba en loopback. Para una prueba manual en navegador, usa los comandos del [README](README.md).
+
+## Static checks
+
+- `bash -n init.sh`
+
+## Known Issues
+
+- En Windows, el checkout necesita soporte para enlaces simbólicos para abrir `CLAUDE.md` como enlace. Git puede materializarlo como un archivo con la ruta de destino si `core.symlinks` está desactivado.
+- Las suites crean repositorios y usan procesos y sockets locales. Ejecútalas en un entorno que permita estas operaciones. La prueba de pseudoterminal de la suite del portal solo se ejecuta en Linux.
