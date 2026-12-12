@@ -383,6 +383,20 @@ class BoardTest(HttpBoard, BoardCase):
         self.board.archive("example")
         self.assertFalse(any(item["id"] == "example" for item in self.board.snapshot()["features"]))
 
+    def test_GIT_001_GIT_003_local_checkout_and_integration(self):
+        self.assertEqual(self.git("remote"), "")
+        state = self.act("start")
+        checkout = Path(state["path"])
+        self.assertNotEqual(checkout, self.root)
+        self.assertEqual(self.git("branch", "--show-current", cwd=checkout), "feature/example")
+        self.assertEqual(self.git("remote", cwd=checkout), "")
+        self.act("approve")
+        state = self.act("approve")
+        self.assertEqual(state["stage"], "done", state.get("error"))
+        self.assertEqual(self.git("rev-parse", "main"), state["head"])
+        self.assertEqual((self.root / "app.txt").read_text(), "initial")
+        self.assertEqual(self.git("remote"), "")
+
     def test_TECH_validation_verdict_tolerates_markup_and_rejects_the_rest(self):
         accepted = ["- Verdict: accept\n", "- Verdict: **accept**\n", "- Verdict: accept   \n",
                     "- **Verdict:** Accept\n", "* Verdict: `accept`\n", "- Veredicto: aceptado\n",

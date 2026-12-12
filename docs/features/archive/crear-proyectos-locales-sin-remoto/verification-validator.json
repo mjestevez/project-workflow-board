@@ -1,0 +1,74 @@
+{
+  "tree": "19f85b87aad482092e8384f886c4ee7c16ff516c",
+  "environment_key": "21facd3ab00ac75a0f39b91413d1d16bc56fd3c9ec601ba51c7c3fe8b6e6d2fa",
+  "revision": "2dfffb3a1444b444c4c4ef4473cee22a2ff3de08ee5c3416c65606d96e394ae5",
+  "plan": "a26c6c0ab4580bc547412df6d7911a04a1372b8b6e8da4e130e01901e6bdeb36",
+  "partial": false,
+  "prototype": "75f959108dbc8941b839952f7e71d27d230d0483060e1742482873eab609e598",
+  "actor": "validator",
+  "results": {
+    "LOCAL-CREATE": 0,
+    "LOCAL-INVALID": 0,
+    "LOCAL-FAIL": 0,
+    "LOCAL-OPEN": 0,
+    "LOCAL-GIT": 0,
+    "REMOTE-REGRESSION": 0,
+    "LOCAL-BROWSER": 0
+  },
+  "dumps": {},
+  "gate": true,
+  "gates": {
+    "static": {
+      "seal": "d156d5e7dd8e5cf1ecebe159b9bc071839a2324034608c2117294a356b1f0760",
+      "cached": true
+    },
+    "standard": {
+      "seal": "5e013ff720f371f9bf9c1495f848c02fa9aaf0d453d0bf0d7b6acaccd2608304",
+      "cached": true,
+      "outcome": "baseline"
+    }
+  },
+  "passed": true,
+  "known_failures": [
+    "__main__.BoardTest.test_TECH_the_planner_launched_again_shows_on_the_plan"
+  ],
+  "at": 1797111430.4188266,
+  "gate_cases": {
+    "LOCAL-CREATE": {
+      "environment": "python",
+      "tests": [
+        "test_OPE_004_local_create"
+      ]
+    },
+    "LOCAL-INVALID": {
+      "environment": "python",
+      "tests": [
+        "test_OPE_004_local_invalid"
+      ]
+    },
+    "LOCAL-FAIL": {
+      "environment": "python",
+      "tests": [
+        "test_OPE_004_local_failure_retry"
+      ]
+    },
+    "LOCAL-OPEN": {
+      "environment": "python",
+      "tests": [
+        "test_OPE_002_local_open"
+      ]
+    },
+    "LOCAL-GIT": {
+      "environment": "python",
+      "tests": [
+        "test_GIT_001_GIT_003_local_checkout_and_integration"
+      ]
+    },
+    "REMOTE-REGRESSION": {
+      "environment": "python",
+      "tests": [
+        "test_OPE_002_OPE_003_register_clone_open_stream_and_reopen"
+      ]
+    }
+  }
+}

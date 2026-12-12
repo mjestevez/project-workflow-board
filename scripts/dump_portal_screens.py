@@ -71,7 +71,8 @@ def serve(root, password):
                     "-addext", "subjectAltName=IP:127.0.0.1"], check=True, capture_output=True)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(cert, key)
-    catalog = portal.Catalog(root / "state", {})
+    workflow = os.environ.get("FEATURE_FLOW_DIR")
+    catalog = portal.Catalog(root / "state", {"feature-flow": Path(workflow)} if workflow else {})
     agents = catalog.agents
     with portal.ThreadingHTTPServer(("127.0.0.1", 0), None) as server:
         origin = f"https://127.0.0.1:{server.server_port}"

@@ -1,8 +1,13 @@
 """Cross-screen checks using the production templates and an isolated project."""
 import os
+import ssl
+import subprocess
 import sys
+import tempfile
+import threading
 import unittest
-from unittest.mock import Mock
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 from playwright.sync_api import sync_playwright
 
@@ -10,9 +15,64 @@ from render_ui_catalog import portal, render
 
 sys.argv.insert(1, os.environ.get("FEATURE_FLOW_DIR", "../project-workflow-skills/plugins/project-workflow/skills/feature-flow"))
 from test_feature_board import BoardCase, HttpBoard
+from dump_portal_screens import openssl
 
 
 class VisualSystem(HttpBoard, BoardCase):
+    def test_OPE_004_OPE_002_local_project_creation_and_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cert, key = root / "cert.pem", root / "key.pem"
+            subprocess.run([openssl(), "req", "-x509", "-newkey", "rsa:2048", "-keyout", str(key),
+                            "-out", str(cert), "-days", "1", "-nodes", "-subj", "/CN=localhost",
+                            "-addext", "subjectAltName=IP:127.0.0.1"], check=True, capture_output=True)
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(cert, key)
+            catalog = portal.Catalog(root / "state", {"feature-flow": Path(os.environ["FEATURE_FLOW_DIR"])})
+            with portal.ThreadingHTTPServer(("127.0.0.1", 0), None) as server:
+                origin = f"https://127.0.0.1:{server.server_port}"
+                server.RequestHandlerClass = portal.handler(catalog, [origin], "test-password")
+                server.socket = tls.wrap_socket(server.socket, server_side=True)
+                worker = threading.Thread(target=server.serve_forever)
+                worker.start()
+                try:
+                    with patch.object(catalog.agents, "executable", return_value="codex"), sync_playwright() as pw:
+                        browser = pw.chromium.launch()
+                        page = browser.new_page(ignore_https_errors=True, viewport={"width": 320, "height": 850})
+                        page.goto(origin)
+                        page.get_by_label("Usuario", exact=True).fill("board")
+                        page.get_by_label("Contraseña", exact=True).fill("test-password")
+                        page.get_by_test_id("acceso.formulario.entrar").click()
+                        page.get_by_role("link", name="Proyecto local", exact=True).focus()
+                        self.assertTrue(page.get_by_role("link", name="Proyecto local", exact=True).evaluate("el => el === document.activeElement"))
+                        page.keyboard.press("Enter")
+                        field = page.get_by_test_id("portal.alta.nombre-local")
+                        field.fill("mi-proyecto")
+                        page.get_by_test_id("portal.alta.crear-local").click()
+                        card = page.get_by_test_id("portal.proyecto-local.ficha")
+                        self.assertTrue(card.get_by_test_id("portal.proyecto-local.origen").is_visible())
+                        self.assertEqual(card.locator('[name="push"]').count(), 0)
+                        self.assertEqual(card.locator('[action$="/refresh"]').count(), 0)
+                        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+                        page.get_by_role("link", name="Proyecto local", exact=True).click()
+                        page.get_by_test_id("portal.alta.nombre-local").fill("MI-PROYECTO")
+                        page.get_by_test_id("portal.alta.crear-local").click()
+                        self.assertTrue(page.get_by_test_id("portal.alta.error-local").is_visible())
+                        page.evaluate("document.documentElement.style.fontSize = '200%'")
+                        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+                        page.get_by_test_id("portal.proyecto-local.levantar").click()
+                        self.assertIsNotNone(catalog.active("mi-proyecto"))
+                        browser.close()
+                finally:
+                    info = catalog.active("mi-proyecto")
+                    if info:
+                        import urllib.request
+                        request = urllib.request.Request(f'http://127.0.0.1:{info["port"]}/api/close', data=b'{"mode":"now"}',
+                                                         headers={"X-Board-Token": info["token"], "Content-Type": "application/json"})
+                        urllib.request.urlopen(request, timeout=10).close()
+                    server.shutdown()
+                    worker.join()
+
     def test_OPE_002_return_only_when_hosted_board_is_closed(self):
         root = "https://panel.test/boards/example/"
         closed = False

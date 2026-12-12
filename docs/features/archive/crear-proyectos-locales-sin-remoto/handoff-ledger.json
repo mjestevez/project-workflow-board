@@ -1,0 +1,181 @@
+{
+  "schema": 1,
+  "findings": {
+    "visual:VIS-LOCAL-CONTROL-CONTRAST": {
+      "id": "VIS-LOCAL-CONTROL-CONTRAST",
+      "category": "visual",
+      "state": "closed",
+      "evidence": "Bordes RGB(65,65,107): 1,93:1 frente a la superficie del formulario y 2,07:1 frente al interior de los selectores; mínimo 3:1. Afecta portal.alta.nombre-local y portal.proyecto-local.rama, agente y workflow.",
+      "opened": {
+        "handoff": "h-4",
+        "candidate": "ba7d828341b0d8d98e0dd86e50361d18d35cfc15"
+      },
+      "closed": {
+        "handoff": "h-7",
+        "candidate": "19f85b87aad482092e8384f886c4ee7c16ff516c"
+      },
+      "closure": "Las capturas actuales muestran borde RGB(133,133,165), contraste 5,56:1 contra interior y 5,11:1 y 4,89:1 contra superficies medidas; supera 3:1. verify-handoff visual sin hallazgos."
+    }
+  },
+  "handoffs": [
+    {
+      "id": "h-1",
+      "role": "implementer",
+      "outcome": "phase",
+      "candidate": "d23647db6e18018f3d6df3393afc19a2788304e9",
+      "at": 1797110532.9106567,
+      "summary": "Fase 1 completada: catálogo y repositorio local, apertura sin remoto y pruebas focales HTTP/Git; pendiente fase 2 de portal y entrega.",
+      "legacy_markdown": false,
+      "problems": [],
+      "seal": "d03e410676213b21dbaa3a7b3000f19757d1b977f52cef59b245f62b52300633"
+    },
+    {
+      "id": "h-2",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "ba7d828341b0d8d98e0dd86e50361d18d35cfc15",
+      "at": 1797110915.3299704,
+      "summary": "Implementación completa: creación y apertura local desde el portal, aislamiento e integración sin remoto; verificaciones y geometría registradas en progreso.",
+      "legacy_markdown": false,
+      "evidence_record": "3a608fa879cef1d2d152878bd319418e20d7c16746b2bf3857f4a29b5b8350cf",
+      "problems": [],
+      "seal": "06b31706bbd9c956dcf924b2324f121c92e97b5161e85f93672cea61499c993a"
+    },
+    {
+      "id": "h-3",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "ba7d828341b0d8d98e0dd86e50361d18d35cfc15",
+      "at": 1797111012.6467118,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "criteria": [
+        {
+          "id": "LOCAL-CREATE",
+          "result": "pass — alta HTTP crea README, commit, rama y catálogo sin remotos."
+        },
+        {
+          "id": "LOCAL-INVALID",
+          "result": "pass — nombres vacíos, inválidos y duplicados preservan los datos."
+        },
+        {
+          "id": "LOCAL-FAIL",
+          "result": "pass — fallos de carpeta, init y commit no registran; reintento correcto."
+        },
+        {
+          "id": "LOCAL-OPEN",
+          "result": "pass — apertura y reapertura sin búsqueda de remoto; refresco y publicación forzados rechazados."
+        },
+        {
+          "id": "LOCAL-GIT",
+          "result": "pass — checkout aislado e integración local con contenido y sin remoto."
+        },
+        {
+          "id": "REMOTE-REGRESSION",
+          "result": "pass — registro, clonación y reapertura con remoto."
+        },
+        {
+          "id": "LOCAL-BROWSER",
+          "result": "pass — recorrido persistente en Chromium con alta, error, ficha y apertura."
+        }
+      ],
+      "evidence_record": "e4020a8e7896eed3891593de2d127e72bbc8e9aba5a3e9505386d6fc45b5c66d",
+      "problems": [],
+      "seal": "78793e33967118341839bbc1aeadfaac8321bfdd86d6abbb9a8ab644241853f4"
+    },
+    {
+      "id": "h-4",
+      "role": "visual",
+      "outcome": "polish",
+      "candidate": "ba7d828341b0d8d98e0dd86e50361d18d35cfc15",
+      "at": 1797111181.7728155,
+      "summary": "",
+      "legacy_markdown": false,
+      "findings": [
+        {
+          "id": "VIS-LOCAL-CONTROL-CONTRAST",
+          "evidence": "Bordes RGB(65,65,107): 1,93:1 frente a la superficie del formulario y 2,07:1 frente al interior de los selectores; mínimo 3:1. Afecta portal.alta.nombre-local y portal.proyecto-local.rama, agente y workflow."
+        }
+      ],
+      "problems": [],
+      "seal": "4a718683f1d180ac90f29fbb7ab8a08a4b69f7e0722cbf85c2c23cfbb8127559"
+    },
+    {
+      "id": "h-5",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "19f85b87aad482092e8384f886c4ee7c16ff516c",
+      "at": 1797111364.270383,
+      "summary": "Reparado VIS-LOCAL-CONTROL-CONTRAST en bordes de controles locales; solo presentación, contraste y geometría comprobados.",
+      "legacy_markdown": false,
+      "evidence_record": "e17b458ebab76438d52067514406eb028b31f6ad5c5c7681fa22cafd177287f8",
+      "problems": [],
+      "seal": "8ea351196aa69cf0dc54316b83a864acada9adde8755e483a6c5e5e0a0dfd312"
+    },
+    {
+      "id": "h-6",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "19f85b87aad482092e8384f886c4ee7c16ff516c",
+      "at": 1797111446.5102563,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "criteria": [
+        {
+          "id": "LOCAL-CREATE",
+          "result": "pass — escenario verificado en h-3 y verify-handoff actual."
+        },
+        {
+          "id": "LOCAL-INVALID",
+          "result": "pass — escenario verificado en h-3 y verify-handoff actual."
+        },
+        {
+          "id": "LOCAL-FAIL",
+          "result": "pass — escenario verificado en h-3 y verify-handoff actual."
+        },
+        {
+          "id": "LOCAL-OPEN",
+          "result": "pass — escenario verificado en h-3 y verify-handoff actual."
+        },
+        {
+          "id": "LOCAL-GIT",
+          "result": "pass — escenario verificado en h-3 y verify-handoff actual."
+        },
+        {
+          "id": "REMOTE-REGRESSION",
+          "result": "pass — escenario verificado en h-3 y verify-handoff actual."
+        },
+        {
+          "id": "LOCAL-BROWSER",
+          "result": "pass — recorrido persistente en Chromium: creación, error, ficha y apertura tras cambio de bordes CSS."
+        }
+      ],
+      "evidence_record": "caca942a81cdbc0397204cd08ab3ff705ff1ac5f922176278953aedcd53b8692",
+      "problems": [],
+      "seal": "9effd433b8b2f80f12c82660e9a6adf5f9ff87059e06f490a7a22b823c32c7d3"
+    },
+    {
+      "id": "h-7",
+      "role": "visual",
+      "outcome": "accept",
+      "candidate": "19f85b87aad482092e8384f886c4ee7c16ff516c",
+      "at": 1797111576.5405068,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [
+        {
+          "id": "VIS-LOCAL-CONTROL-CONTRAST",
+          "evidence": "Las capturas actuales muestran borde RGB(133,133,165), contraste 5,56:1 contra interior y 5,11:1 y 4,89:1 contra superficies medidas; supera 3:1. verify-handoff visual sin hallazgos."
+        }
+      ],
+      "evidence_record": "0fac1bf6c79fa82963c34efb2417512e675c557a4aa620c5abb79fae14de7379",
+      "problems": [],
+      "seal": "6ab157238cd702110bba67a54b3fa8d9292e198d6609445a29e0e5fc40d660fe"
+    }
+  ],
+  "repair_counts": {
+    "visual": 1
+  }
+}

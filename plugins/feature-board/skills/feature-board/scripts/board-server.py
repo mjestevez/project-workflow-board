@@ -46,8 +46,10 @@ def icon(name):
     return f'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-{name}"/></svg>'
 
 
-def button(label, symbol, tone="secondary", disabled=False):
-    return (f'<button type="submit" class="action {tone}"{" disabled" if disabled else ""}>'
+def button(label, symbol, tone="secondary", disabled=False, testid=""):
+    identifier = f' data-testid="{testid}"' if testid else ""
+    return (f'<button type="submit" class="action {tone}"{" disabled" if disabled else ""}'
+            f'{identifier}>'
             f'{icon(symbol)}{escape(label)}</button>')
 
 
@@ -101,22 +103,53 @@ class Catalog:
         refs = self.git("ls-remote", "--heads", "--", remote)
         return sorted(line.split("\trefs/heads/", 1)[1] for line in refs.splitlines())
 
-    def add(self, name, remote):
+    def add(self, name, remote, origin="remote"):
         if not re.fullmatch(PROJECT, name, re.IGNORECASE | re.ASCII):
             raise ValueError("El nombre admite letras, números y guiones.")
         folder = self.project(name.lower())
-        remote = repository_url(remote)
+        if origin not in ("remote", "local"):
+            raise ValueError("Elige un tipo de proyecto válido.")
+        if origin == "remote":
+            remote = repository_url(remote)
         with self.lock:
             if folder.exists():
                 raise ValueError("Ya existe un proyecto con ese nombre.")
-            if any(config["remote"] == remote for _, config in self.projects()):
+            if origin == "remote" and any(config.get("remote") == remote for _, config in self.projects()):
                 raise ValueError("Ya existe un proyecto con esa URL.")
-            branches = self.branches(remote)
+            branches = self.branches(remote) if origin == "remote" else []
             with tempfile.TemporaryDirectory(dir=self.root) as temporary:
                 staged = Path(temporary) / "project"
                 staged.mkdir()
-                engine.write_json(staged / "project.json", {"name": name, "remote": remote, "branches": branches})
-                staged.rename(folder)
+                config = {"name": name, "branches": branches}
+                if origin == "local":
+                    initial = staged / "initial"
+                    initial.mkdir()
+                    self.git("init", cwd=initial)
+                    (initial / "README.md").write_text(f"# {name}\n", encoding="utf-8")
+                    self.git("add", "--", "README.md", cwd=initial)
+                    self.git("-c", "user.name=Workflow Board", "-c", "user.email=workflow-board@localhost",
+                             "commit", "-m", "Initial commit", cwd=initial)
+                    branch = self.git("symbolic-ref", "--short", "HEAD", cwd=initial).strip()
+                    workspace = staged / f"branch-{hashlib.sha256(branch.encode()).hexdigest()}"
+                    workspace.mkdir()
+                    initial.rename(workspace / "checkout")
+                    config.update(origin="local", branches=[branch], branch=branch)
+                else:
+                    config["remote"] = remote
+                engine.write_json(staged / "project.json", config)
+                # mkdir reserves the name without ever replacing an existing directory.
+                try:
+                    folder.mkdir()
+                except FileExistsError:
+                    raise ValueError("Ya existe un proyecto con ese nombre.") from None
+                try:
+                    for child in staged.iterdir():
+                        if child.name != "project.json":
+                            child.rename(folder / child.name)
+                    (staged / "project.json").rename(folder / "project.json")
+                except BaseException:
+                    shutil.rmtree(folder)
+                    raise
 
     def config(self, name):
         config = engine.read_json(self.project(name) / "project.json")
@@ -134,6 +167,8 @@ class Catalog:
     def refresh(self, name):
         with self.lock:
             config = self.config(name)
+            if config.get("origin") == "local":
+                raise ValueError("Un proyecto local no tiene ramas remotas que actualizar.")
             config["branches"] = self.branches(config["remote"])
             engine.write_json(self.project(name) / "project.json", config)
 
@@ -150,6 +185,9 @@ class Catalog:
     def start(self, name, branch, executor, workflow, push):
         with self.lock:
             config = self.config(name)
+            local = config.get("origin") == "local"
+            if local and push:
+                raise ValueError("Un proyecto local no se puede publicar sin remoto.")
             if self.active(name):
                 raise ValueError("Cierra el tablero activo antes de abrir otro para este proyecto.")
             if executor not in EXECUTORS or not self.agents.available(executor):
@@ -159,6 +197,8 @@ class Catalog:
             key = hashlib.sha256(branch.encode()).hexdigest()
             workspace = self.project(name) / f"branch-{key}"
             checkout = workspace / "checkout"
+            if local and (branch not in config["branches"] or not checkout.is_dir()):
+                raise ValueError("Elige una rama local del catálogo disponible.")
             if not checkout.is_dir():
                 if branch not in config["branches"]:
                     raise ValueError("Elige una rama del catálogo.")
@@ -167,7 +207,7 @@ class Catalog:
                     staged.mkdir()
                     self.git("clone", "--branch", branch, "--", config["remote"], str(staged / "checkout"))
                     staged.rename(workspace)
-            else:
+            elif not local:
                 self.git("fetch", "origin", f"refs/heads/{branch}", cwd=checkout)
                 self.git("merge", "--ff-only", "FETCH_HEAD", cwd=checkout)
             args = ["--base", branch, "--executor", executor, "--workflow", str(self.workflows[workflow])]
@@ -208,7 +248,7 @@ class Catalog:
                 shutil.rmtree(path, ignore_errors=True)
 
 
-def dashboard(catalog, signed_in=False):
+def dashboard(catalog, signed_in=False, local_form=False, error="", name_value=""):
     installed = [executor for executor in EXECUTORS if catalog.agents.available(executor)]
     cards = []
     for name, config in catalog.projects():
@@ -217,6 +257,12 @@ def dashboard(catalog, signed_in=False):
         branch = config.get("branch", "")
         branches = sorted(set(config["branches"]) | ({branch} if branch else set()))
         title = escape(config.get("name", name))
+        local = config.get("origin") == "local"
+        publish = '' if local else ('<label class="check"><input type="checkbox" name="push" '
+                                    + ('checked' if config.get("push") else '') + '> Publicar tras integrar</label>')
+        refresh = '' if local else (f'<form action="/projects/{name}/refresh" method="post">'
+                                   f'<button class="action secondary icon-only" title="Actualizar ramas" '
+                                   f'aria-label="Actualizar ramas de {title}">{icon("refresh")}</button></form>')
         tools = ""
         if active:
             controls = f"""<p class="metadata">{escape(active['base'])} · {escape(active['executor'])}</p>
@@ -226,22 +272,19 @@ def dashboard(catalog, signed_in=False):
         else:
             controls = f"""<form class="form-stack" action="/projects/{name}/start" method="post">
                 <div class="field-grid">
-                    <label>Rama <select name="branch" required>{options(branches, branch)}</select></label>
-                    <label>Agente <select name="executor" required>{options(installed, config.get('executor'))}</select></label>
-                    <label>Workflow <select name="workflow" required>
+                    <label>Rama <select name="branch" required {"data-testid=portal.proyecto-local.rama" if local else ""}>{options(branches, branch)}</select></label>
+                    <label>Agente <select name="executor" required {"data-testid=portal.proyecto-local.agente" if local else ""}>{options(installed, config.get('executor'))}</select></label>
+                    <label>Workflow <select name="workflow" required {"data-testid=portal.proyecto-local.workflow" if local else ""}>
                     {options(catalog.workflows, config.get('workflow'), {name: f"{name} · {version}" if (version := engine.plugin_version(folder)) else name
                                                          for name, folder in catalog.workflows.items()})}</select></label>
                 </div>
                 <div class="actions">
-                    {button("Levantar tablero", "play", "launch", disabled=not installed or not branches)}
-                    <label class="check"><input type="checkbox" name="push" {"checked" if config.get("push") else ""}>
-                    Publicar tras integrar</label>
+                    {button("Levantar tablero", "play", "launch", disabled=not installed or not branches, testid="portal.proyecto-local.levantar" if local else "")}
+                    {publish}
                 </div>
                 </form>"""
             tools = f"""<div class="actions project-tools">
-                <form action="/projects/{name}/refresh" method="post">
-                    <button class="action secondary icon-only" title="Actualizar ramas" aria-label="Actualizar ramas de {title}">{icon("refresh")}</button>
-                </form>
+                {refresh}
                 <button type="button" class="action danger icon-only" aria-haspopup="dialog"
                     title="Borrar proyecto" aria-label="Borrar proyecto {title}"
                     onclick="this.nextElementSibling.showModal()">{icon("trash")}</button>
@@ -259,9 +302,9 @@ def dashboard(catalog, signed_in=False):
                 </dialog>
             </div>"""
         status = '<span class="badge ready">Activo</span>' if active else '<span class="badge stopped">Sin arrancar</span>'
-        cards.append((not active, f"""<section class="card project-card{' active' if active else ''}">
+        cards.append((not active, f"""<section class="card project-card{' active' if active else ''}" {"data-testid=portal.proyecto-local.ficha" if local else ""}>
             <header class="panel-head"><span class="panel-mark">{icon("git")}</span>
-                <div class="panel-title"><h2>{title}</h2><p class="remote">{escape(config['remote'])}</p></div>
+                <div class="panel-title"><h2>{title}</h2><p class="remote" {"data-testid=portal.proyecto-local.origen" if local else ""}>{escape('Proyecto local' if local else config['remote'])}</p></div>
                 {status}{tools}
             </header>{controls}</section>"""))
     notice = "" if installed else '<p class="feedback">No hay agentes disponibles en el servidor.</p>'
@@ -269,16 +312,26 @@ def dashboard(catalog, signed_in=False):
     empty = f'<p class="card empty">{icon("git")} Aún no hay proyectos.</p>' if not cards else ""
     active_count = sum(not stopped for stopped, _ in cards)
     summary = f"{len(cards)} {'proyecto' if len(cards) == 1 else 'proyectos'} · {active_count} {'activo' if active_count == 1 else 'activos'}"
+    form = (f'''<form class="form-stack" action="/projects" method="post">
+                    <input type="hidden" name="origin" value="local">
+                    {f'<p class="feedback" role="alert" data-testid="portal.alta.error-local">{escape(error)}</p>' if error else ''}
+                    <label>Nombre <input name="name" data-testid="portal.alta.nombre-local" value="{escape(name_value, quote=True)}" required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{{0,62}}" placeholder="mi-proyecto"></label>
+                    <p class="metadata" data-testid="portal.alta.ayuda-local">Se creará un repositorio local sin remoto.</p>
+                    {button("Crear proyecto local", "plus", "primary", testid="portal.alta.crear-local")}
+                </form>''' if local_form else '''<form class="form-stack" action="/projects" method="post">
+                    <label>Nombre <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{0,62}"></label>
+                    <label>URL Git <input name="remote" required placeholder="git@github.com:equipo/proyecto.git"></label>
+                    ''' + button("Añadir proyecto", "plus", "primary") + '</form>')
     return page("Tableros", f"""
         {notice}<div class="workspace">
             <div class="project-list">{projects}{empty}</div>
             <section class="card add-project">
                 <header class="panel-head"><span class="panel-mark">{icon("plus")}</span><h2>Añadir proyecto</h2></header>
-                <form class="form-stack" action="/projects" method="post">
-                    <label>Nombre <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{{0,62}}"></label>
-                    <label>URL Git <input name="remote" required placeholder="git@github.com:equipo/proyecto.git"></label>
-                    {button("Añadir proyecto", "plus", "primary")}
-                </form>
+                <nav class="project-types" aria-label="Tipo de proyecto" data-testid="portal.alta.tipo">
+                    <a href="/" {'aria-current="page"' if not local_form else ''}>Repositorio remoto</a>
+                    <a href="/?tipo=local" {'aria-current="page"' if local_form else ''}>Proyecto local</a>
+                </nav>
+                {form}
             </section>
         </div>""", current="/", summary=summary, signed_in=signed_in)
 
@@ -583,14 +636,15 @@ def handler(catalog, origins, password, lan=None, proxies=(), throttle=None, *, 
                 if match:
                     return self.proxy(match[1], match[2])
                 if self.command == "GET" and path == "/":
-                    return self.reply(200, dashboard(catalog, signed_in=signed_in))
+                    local_form = parse_qs(urlsplit(self.path).query).get("tipo") == ["local"]
+                    return self.reply(200, dashboard(catalog, signed_in=signed_in, local_form=local_form))
                 if path == "/agents" and self.command == "GET":
                     return self.reply(200, agents_page(catalog.agents, signed_in=signed_in),
                                       Content_Security_Policy=PORTAL_CSP)
                 if self.command == "POST" and path.startswith("/agents/"):
                     return self.agent_action(path)
                 if self.command == "POST":
-                    return self.project_action(path)
+                    return self.project_action(path, signed_in)
                 return self.reply(404)
             except sqlite3.Error:
                 return self.reply(503)
@@ -606,11 +660,17 @@ def handler(catalog, origins, password, lan=None, proxies=(), throttle=None, *, 
                 raise ValueError("Tamaño de solicitud no válido.")
             return self.rfile.read(length)
 
-        def project_action(self, path):
+        def project_action(self, path, signed_in=False):
             form = parse_qs(self.body().decode("utf-8"))
             fields = {key: values[0] for key, values in form.items()}
             if path == "/projects":
-                catalog.add(fields.get("name", ""), fields.get("remote", ""))
+                try:
+                    catalog.add(fields.get("name", ""), fields.get("remote", ""), fields.get("origin", "remote"))
+                except (ValueError, engine.WorkflowError, subprocess.SubprocessError, OSError) as error:
+                    if fields.get("origin") != "local":
+                        raise
+                    return self.reply(409, dashboard(catalog, signed_in=signed_in, local_form=True,
+                                                     error=str(error), name_value=fields.get("name", "")))
             else:
                 match = re.fullmatch(rf"/projects/({PROJECT})/(start|refresh|close|delete)", path)
                 if not match:

@@ -1,0 +1,83 @@
+{
+  "sizes": [
+    "default",
+    "stress",
+    "desktop",
+    "large-text",
+    "before-mobile",
+    "after-mobile",
+    "before-tablet",
+    "after-tablet",
+    "before-workspace",
+    "after-workspace"
+  ],
+  "widths": {
+    "before-workspace": 899,
+    "after-workspace": 901
+  },
+  "frames": [
+    {
+      "frame": "portal/create-local",
+      "steps": [
+        {
+          "login": "ok"
+        },
+        {
+          "click_selector": "a[href='/?tipo=local']"
+        }
+      ]
+    },
+    {
+      "frame": "portal/create-local-error",
+      "steps": [
+        {
+          "login": "ok"
+        },
+        {
+          "click_selector": "a[href='/?tipo=local']"
+        },
+        {
+          "fill": {
+            "id": "portal.alta.nombre-local",
+            "value": "mi-proyecto"
+          }
+        },
+        {
+          "click": "portal.alta.crear-local"
+        },
+        {
+          "click_selector": "a[href='/?tipo=local']"
+        },
+        {
+          "fill": {
+            "id": "portal.alta.nombre-local",
+            "value": "MI-PROYECTO"
+          }
+        },
+        {
+          "click": "portal.alta.crear-local"
+        }
+      ]
+    },
+    {
+      "frame": "portal/local-project",
+      "steps": [
+        {
+          "login": "ok"
+        },
+        {
+          "click_selector": "a[href='/?tipo=local']"
+        },
+        {
+          "fill": {
+            "id": "portal.alta.nombre-local",
+            "value": "mi-proyecto"
+          }
+        },
+        {
+          "click": "portal.alta.crear-local"
+        }
+      ]
+    }
+  ]
+}

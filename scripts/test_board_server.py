@@ -188,6 +188,83 @@ class RemoteBoardTest(unittest.TestCase):
                             self.server.shutdown()
                             worker.join()
 
+    def test_OPE_004_local_create(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.catalog = remote.Catalog(Path(directory) / "state", {"feature-flow": WORKFLOW})
+            with self.serving(self.catalog):
+                self.sign_in()
+                status, body = self.request("/projects", form={"name": "Nuevo", "origin": "local"})
+                self.assertEqual(status, 303, body)
+                config = self.catalog.config("nuevo")
+                self.assertEqual(config["origin"], "local")
+                checkout, = self.catalog.checkouts("nuevo")
+                self.assertEqual((checkout / "README.md").read_text(), "# Nuevo\n")
+                def git(*args):
+                    return subprocess.check_output(["git", *args], cwd=checkout, text=True).strip()
+                self.assertEqual(git("remote"), "")
+                self.assertEqual(git("log", "-1", "--format=%s"), "Initial commit")
+                self.assertEqual(config["branches"], [git("symbolic-ref", "--short", "HEAD")])
+                page = self.request("/")[1]
+                self.assertIn(b"Proyecto local", page)
+                self.assertNotIn(b"/projects/nuevo/refresh", page)
+                self.assertNotIn(b"Publicar tras integrar", page)
+
+    def test_OPE_004_local_invalid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.catalog = remote.Catalog(Path(directory) / "state", {"feature-flow": WORKFLOW})
+            with self.serving(self.catalog):
+                self.sign_in()
+                self.assertEqual(self.request("/projects", form={"name": "Uno", "origin": "local"})[0], 303)
+                checkout, = self.catalog.checkouts("uno")
+                for name in ("", "../otro", "UNO"):
+                    self.assertEqual(self.request("/projects", form={"name": name, "origin": "local"})[0], 409)
+                self.assertEqual((checkout / "README.md").read_text(), "# Uno\n")
+                self.assertEqual([name for name, _ in self.catalog.projects()], ["uno"])
+
+    def test_OPE_004_local_failure_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.catalog = remote.Catalog(Path(directory) / "state", {"feature-flow": WORKFLOW})
+            real_git = self.catalog.git
+            real_mkdir = Path.mkdir
+            with self.serving(self.catalog):
+                self.sign_in()
+                for failure in ("folder", "init", "commit"):
+                    def git(*args, **kwargs):
+                        if failure in args:
+                            raise OSError("fallo inducido")
+                        return real_git(*args, **kwargs)
+                    def mkdir(path, *args, **kwargs):
+                        if failure == "folder" and path.name == "initial":
+                            raise OSError("fallo inducido")
+                        return real_mkdir(path, *args, **kwargs)
+                    with patch.object(self.catalog, "git", side_effect=git), patch.object(Path, "mkdir", mkdir):
+                        self.assertEqual(self.request("/projects", form={"name": "Nuevo", "origin": "local"})[0], 409)
+                    self.assertFalse(self.catalog.project("nuevo").exists())
+                    self.assertEqual(list(self.catalog.projects()), [])
+                self.assertEqual(self.request("/projects", form={"name": "Nuevo", "origin": "local"})[0], 303)
+
+    def test_OPE_002_local_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.catalog = remote.Catalog(Path(directory) / "state", {"feature-flow": WORKFLOW})
+            with patch.object(self.catalog.agents, "executable", return_value="codex"):
+                with self.serving(self.catalog):
+                    self.sign_in()
+                    self.assertEqual(self.request("/projects", form={"name": "Nuevo", "origin": "local"})[0], 303)
+                    branch = self.catalog.config("nuevo")["branch"]
+                    form = {"branch": branch, "executor": "codex", "workflow": "feature-flow", "push": "on"}
+                    self.assertEqual(self.request("/projects/nuevo/start", form=form)[0], 409)
+                    self.assertEqual(self.request("/projects/nuevo/refresh", form={})[0], 409)
+                    try:
+                        with patch.object(self.catalog, "branches", side_effect=AssertionError("remote lookup")):
+                            self.start("nuevo", branch)
+                            self.close("nuevo")
+                            self.start("nuevo", branch)
+                        self.assertEqual(self.catalog.active("nuevo")["base"], branch)
+                    finally:
+                        self.close("nuevo")
+                    checkout, = self.catalog.checkouts("nuevo")
+                    self.assertEqual(subprocess.check_output(["git", "remote"], cwd=checkout, text=True), "")
+
     def test_OPE_003_agent_management_requires_authentication_and_same_origin(self):
         with tempfile.TemporaryDirectory() as directory:
             catalog = remote.Catalog(Path(directory), {})

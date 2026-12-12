@@ -29,13 +29,17 @@ El comando del Board publica la interfaz en loopback.
 
 ### OPE-002 — Apertura desde el portal
 
-El portal prepara una instancia por proyecto con la configuración seleccionada.
+El portal prepara una instancia por proyecto con la configuración seleccionada, tanto para proyectos con remoto como para proyectos locales sin remoto.
 
 - **Scenario: Apertura desde el portal**
   - Dado un proyecto registrado sin tablero activo,
   - cuando la persona elige su rama, ejecutor y workflow y lo levanta,
   - entonces el portal prepara o reutiliza el clon de la rama y arranca la instancia.
 - Evidence: [board-server.py](../../plugins/feature-board/skills/feature-board/scripts/board-server.py) — `Catalog.start`.
+- **Scenario: Apertura de proyecto local**
+  - Dado un proyecto local sin tablero activo y con su commit inicial,
+  - cuando la persona elige su rama local inicial, ejecutor y workflow y lo levanta,
+  - entonces el portal prepara o reutiliza el checkout de esa rama y arranca la instancia sin consultar ni configurar un remoto.
 
 ### OPE-003 — Acceso al portal
 
@@ -91,6 +95,27 @@ El portal con autenticación protege el panel, las operaciones y los tableros qu
   - cuando la persona ve la navegación,
   - entonces el botón Cerrar sesión conserva su tamaño y posición, con el estilo de Cerrar tablero.
 
+### OPE-004 — Creación de proyectos locales
+
+El portal permite crear por nombre un proyecto en el almacenamiento configurado, con un repositorio Git local sin remoto, un archivo mínimo y un commit inicial. El catálogo distingue estos proyectos sin mostrar una URL ni ofrecer acciones que requieren remoto.
+
+- **Scenario: Crear un proyecto local**
+  - Dado el portal disponible y un nombre de proyecto válido y no registrado,
+  - cuando la persona solicita crear un proyecto local con ese nombre,
+  - entonces el portal crea su carpeta en el almacenamiento configurado, inicializa Git sin remoto, guarda un archivo mínimo en un commit inicial y muestra el proyecto en el catálogo.
+- **Scenario: Nombre no válido o repetido**
+  - Dado el formulario de creación local,
+  - cuando se solicita un nombre vacío, no válido o ya registrado sin distinguir mayúsculas de minúsculas,
+  - entonces el portal explica el error, conserva los proyectos y archivos existentes y no registra otro proyecto.
+- **Scenario: Fallo de preparación**
+  - Dado un nombre válido para un proyecto nuevo,
+  - cuando falla la creación de la carpeta, la inicialización de Git o el commit inicial,
+  - entonces el portal informa del fallo, no presenta el proyecto como creado y permite reintentar sin sobrescribir datos existentes.
+- **Scenario: Catálogo sin remoto**
+  - Dado un proyecto local creado,
+  - cuando la persona consulta su ficha y opciones de apertura,
+  - entonces no ve una URL de remoto ni acciones de actualización o publicación que requieran uno; sí puede elegir su rama local, ejecutor y workflow.
+
 ## Related Areas
 
 - [ejecucion-y-revision](./ejecucion-y-revision.md)
@@ -104,3 +129,4 @@ El portal con autenticación protege el panel, las operaciones y los tableros qu
 | 2026-12-12 | sesion-persistente-portal | ~OPE-003 |
 | 2026-12-12 | cerrar-sesion-rojo | ~OPE-003 |
 | 2026-12-12 | Revisión de referencias | OPE-001 a OPE-003 · Referencias por símbolo, sin cambio de comportamiento |
+| 2026-12-12 | crear-proyectos-locales-sin-remoto | +OPE-004, ~OPE-002 |
