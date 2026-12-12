@@ -203,6 +203,27 @@ Con Project Workflow 0.32.0, el implementador comprueba el candidato antes de en
   - entonces consulta a la persona y registra su decisión sobre otra ronda, la revisión del plan o la presentación de los hallazgos pendientes. La cifra de rondas no constituye una aceptación.
 - Evidence: Project Workflow `440a3fa` — `feature-propose/SKILL.md`, `feature-delta/SKILL.md`, `feature-prototyper/SKILL.md`, `feature-implementer/SKILL.md`, `feature-validator/SKILL.md`, `feature-visual-validator/SKILL.md`, `feature-flow/references/orchestrator.md` y `feature-flow/scripts/workflow.py` (`check_visual`, `handoff_submit`).
 
+### EJE-008 — Apertura independiente de prototipo y capturas
+
+Las pestañas Prototipo y Capturas ofrecen abrir su documento HTML disponible en una nueva pestaña del navegador, conservando el contenido y comportamiento existentes del tablero.
+
+- **Scenario: Abrir el prototipo disponible**
+  - Dado un elemento con HTML de prototipo disponible,
+  - cuando la persona abre Prototipo y pulsa el botón de apertura,
+  - entonces el HTML del prototipo se abre en una pestaña nueva y el tablero permanece abierto.
+- **Scenario: Abrir las capturas disponibles**
+  - Dado un elemento con HTML de capturas disponible y con imágenes referenciadas,
+  - cuando la persona abre Capturas y pulsa el botón de apertura,
+  - entonces el documento HTML completo se abre en una pestaña nueva con sus imágenes visibles y el tablero permanece abierto.
+- **Scenario: Documento ausente**
+  - Dada una pestaña cuyo HTML correspondiente no existe,
+  - cuando la persona consulta esa pestaña,
+  - entonces no aparece su botón de apertura, independientemente de la disponibilidad del documento de la otra pestaña.
+- **Scenario: Contenido existente**
+  - Dado un elemento con contenido en Prototipo o Capturas,
+  - cuando la persona consulta o utiliza las funciones existentes de esas pestañas,
+  - entonces el contenido y comportamiento actuales permanecen disponibles.
+
 ## Related Areas
 
 - [contrato-y-admision](./contrato-y-admision.md)
@@ -222,3 +243,4 @@ Con Project Workflow 0.32.0, el implementador comprueba el candidato antes de en
 | 2026-12-12 | Revisión de referencias | EJE-003 · Evidencia de pausa y reanudación |
 | 2026-12-12 | Project Workflow 440a3fa | +EJE-007 · Medición previa, revisión independiente y recurrencia |
 | 2026-12-12 | Project Workflow 0.33.0 | EJE-001 y EJE-004 · Perfiles por rol, variante y operador |
+| 2026-12-12 | abrir-html-en-pestana-nueva | +EJE-008 |

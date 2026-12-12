@@ -1,0 +1,159 @@
+{
+  "schema": 1,
+  "findings": {
+    "functional:EJE-008-hosted-images": {
+      "id": "EJE-008-hosted-images",
+      "category": "functional",
+      "state": "closed",
+      "evidence": "CSP sandbox produce origen opaco y omite la cookie SameSite=Lax de la petición de imagen; el portal exige sesión y responde 401. Reproducción Chromium: cookie en /open y ninguna en /image.",
+      "opened": {
+        "handoff": "h-2",
+        "candidate": "d4e0b0a8b6deb9d41cf1056fbfed84ee8a09806e"
+      },
+      "closed": {
+        "handoff": "h-4",
+        "candidate": "7fe886d6c6e746bc2422f4b363db11010f2e5d54"
+      },
+      "closure": "La prueba Chromium test_EJE_008_capturas_sesion_portal pasó con sesión HTTPS real: la imagen tiene naturalWidth > 0, el tablero permanece abierto, window.opener es null y una petición sin sesión recibe 401. El HTML incorpora imágenes autorizadas mediante Board.asset y conserva CSP sandbox."
+    }
+  },
+  "handoffs": [
+    {
+      "id": "h-1",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "d4e0b0a8b6deb9d41cf1056fbfed84ee8a09806e",
+      "at": 1797103455.2553256,
+      "summary": "EJE-008 implementado: acciones independientes para abrir prototipo y capturas en pestañas aisladas, con imágenes relativas autenticadas, vistas existentes y acceso por teclado. Cuatro recorridos Chromium y precheck visual de 16 mediciones superados. Gate final aceptado con un fallo conocido de línea base: BoardTest.test_TECH_the_planner_launched_again_shows_on_the_plan.",
+      "legacy_markdown": false,
+      "evidence_record": "2057cbd7e7fc214b921665df512f78e398903825c4e91bdab136140b17743555",
+      "problems": [],
+      "seal": "4246dc2400d4d8956a06deedbb0a8920f5615e31844ddb320b398e10fa9a8dab"
+    },
+    {
+      "id": "h-2",
+      "role": "validator",
+      "outcome": "revise",
+      "candidate": "d4e0b0a8b6deb9d41cf1056fbfed84ee8a09806e",
+      "at": 1797103607.6430209,
+      "summary": "",
+      "legacy_markdown": false,
+      "findings": [
+        {
+          "id": "EJE-008-hosted-images",
+          "evidence": "CSP sandbox produce origen opaco y omite la cookie SameSite=Lax de la petición de imagen; el portal exige sesión y responde 401. Reproducción Chromium: cookie en /open y ninguna en /image."
+        }
+      ],
+      "problems": [],
+      "seal": "9a4eb8855a15c844ee869e8f2ca036071606d4b40d18bc23bd5cc0a4ade65503"
+    },
+    {
+      "id": "h-3",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "7fe886d6c6e746bc2422f4b363db11010f2e5d54",
+      "at": 1797103935.6095185,
+      "summary": "EJE-008-hosted-images reparado incorporando imágenes autorizadas en el HTML aislado del portal; test Chromium HTTPS con sesión real y 401 sin sesión, prueba HTTP de límites, cinco recorridos Chromium y precheck visual de 16 mediciones pasan. verify-handoff pasa con el fallo conocido de línea base test_TECH_the_planner_launched_again_shows_on_the_plan.",
+      "legacy_markdown": false,
+      "evidence_record": "b2ac1b0ac8d5709d4551a7493686f687cb9afed5a506b8358737748fffe0580a",
+      "problems": [],
+      "seal": "ee7c92b7a46248e8ba50b97eec776359f2bc0062013eb6330bc66c8670143d82"
+    },
+    {
+      "id": "h-4",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "7fe886d6c6e746bc2422f4b363db11010f2e5d54",
+      "at": 1797104058.465141,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [
+        {
+          "id": "EJE-008-hosted-images",
+          "evidence": "La prueba Chromium test_EJE_008_capturas_sesion_portal pasó con sesión HTTPS real: la imagen tiene naturalWidth > 0, el tablero permanece abierto, window.opener es null y una petición sin sesión recibe 401. El HTML incorpora imágenes autorizadas mediante Board.asset y conserva CSP sandbox."
+        }
+      ],
+      "criteria": [
+        {
+          "id": "EJE-008-prototipo",
+          "result": "pass — verify-handoff ejecuta el recorrido de teclado y comprueba la pestaña nueva y el tablero abierto."
+        },
+        {
+          "id": "EJE-008-capturas",
+          "result": "pass — verify-handoff comprueba imagen y pestaña; prueba independiente del portal con sesión real también pasa."
+        },
+        {
+          "id": "EJE-008-ausencia",
+          "result": "pass — verify-handoff comprueba ambas combinaciones independientes de disponibilidad."
+        },
+        {
+          "id": "EJE-008-contenido",
+          "result": "pass — verify-handoff comprueba vistas previas y navegación existentes."
+        }
+      ],
+      "evidence_record": "fb1ecbada928b49baff55b32d05a5a3d42bd4343351e8bd6319fdd3f587b62a0",
+      "problems": [],
+      "seal": "b12ec2803e239649fea352cbed1a7ce414cbafeb7414ae05f97f49a22f3758dd"
+    },
+    {
+      "id": "h-5",
+      "role": "visual",
+      "outcome": "accept",
+      "candidate": "7fe886d6c6e746bc2422f4b363db11010f2e5d54",
+      "at": 1797104122.1709933,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "evidence_record": "01bde8999475b346bfcc4b4e1443db387684e9f587846fcc000fa49d487bb5b6",
+      "problems": [],
+      "seal": "6cd3c61de4a7c091e6ad5a693b4886740f7a24b3694d04ab461e36e725bf2ccf"
+    },
+    {
+      "id": "h-6",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c",
+      "at": 1797105344.0099382,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "criteria": [
+        {
+          "id": "EJE-008-prototipo",
+          "result": "pass — recorrido de teclado abre el documento y conserva el tablero, verificado en el árbol actualizado."
+        },
+        {
+          "id": "EJE-008-capturas",
+          "result": "pass — apertura e imagen verificadas, incluida sesión real HTTPS del portal; la galería incrustada también carga imágenes autenticadas."
+        },
+        {
+          "id": "EJE-008-ausencia",
+          "result": "pass — combinaciones independientes de disponibilidad verificadas."
+        },
+        {
+          "id": "EJE-008-contenido",
+          "result": "pass — vistas y controles existentes comprobados en los recorridos y en la galería del portal."
+        }
+      ],
+      "evidence_record": "7aa9777d4f99d115f0a46374b3e82d69af8bb90dfbd964ef56d183d14700bd4c",
+      "problems": [],
+      "seal": "276b8b2f60ef67672c5164a8b9a0bfa3df36d82cacb12dcb05f32f0beee318df"
+    },
+    {
+      "id": "h-7",
+      "role": "visual",
+      "outcome": "accept",
+      "candidate": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c",
+      "at": 1797105471.5220697,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "evidence_record": "c4cdb0983e9a77a1f6f0f0e637a6c7586b4ba15bddd240576de4bf5cc0bfc45f",
+      "problems": [],
+      "seal": "71c528485edc46af8727b693a5ee9f86acbe69427729204be10dd5d17606d992"
+    }
+  ],
+  "repair_counts": {
+    "functional": 1
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c",
+  "environment_key": "21facd3ab00ac75a0f39b91413d1d16bc56fd3c9ec601ba51c7c3fe8b6e6d2fa",
+  "revision": "c8741afe967241db7f4f5d161243bfcd2abca655f21370af8e7f37e60e3e5e36",
+  "plan": "286abba938a747c54c1832483dc46f6f64663b246301788e79294ad91f3b257c",
+  "partial": false,
+  "prototype": "1927e58f2424834243666aa80fb9da019981fc48254d2d35e3f58979b012cd3f",
+  "actor": "visual",
+  "results": {},
+  "dumps": {
+    "01-prototipo-disponible-desktop.json": {
+      "json": "832fb34cdf7f78aeb02b5fdfff5a3ed4a358cebd967c97ef95761b117a9b8719",
+      "png": "194241d7a4ab3ab59997bd470f9ab6a5344ece32fd853cf38eeffc3f89dc092e",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "01-prototipo-disponible-large-text.json": {
+      "json": "468fb86471f1b1211aadd3707755882ed800d398029aa357b65cc4862b11c4b6",
+      "png": "a7fd71dd9461c05524aa3b580279c85af7daba6e9a923bf62d007faa48f26f48",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "01-prototipo-disponible-stress.json": {
+      "json": "440eace47b30361aa12f62ab03fd4a03059b0b1e0c13c6bc884b017928b69795",
+      "png": "564c0a961afc2583548bd792a11d619e206fe627ffdf9bcc347dd1519613ce8e",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "01-prototipo-disponible.json": {
+      "json": "01ec2d54dc8a5cea50a4ace1f5e597cf9c746f3f05f9f0023fd905821d0b40a3",
+      "png": "447c5cb0d28ba7c5918e270500297ba4518dcf96e2315c639898ae6c7edd3154",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "02-prototipo-sin-html-desktop.json": {
+      "json": "fa1cf536bfa7c0a370d72999aa3cd2a00ab18403b6ddc5c8a15dc644a397173d",
+      "png": "0bb75f9b9f886b4cc13de5ec3151f9f87cc520b8fb3fa9ee52089828163ae69f",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "02-prototipo-sin-html-large-text.json": {
+      "json": "2c159782150de9245abd90cf26bfac48dca204a470ccc30eb46e83c2f456bfd0",
+      "png": "d544781b54dd5111615e26ad906a2cabc9980bd5cbb014cc040451198f6f52ac",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "02-prototipo-sin-html-stress.json": {
+      "json": "86b7b78952a5fc4e7e33d2184c99646bcd95a00eeef93309a94bcaf5ed4ae68f",
+      "png": "9e80f0552d3608b32852074015fa833e9be4f27b4f52e2d470e952b526596719",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "02-prototipo-sin-html.json": {
+      "json": "4ddf46c7812e8e1599f1369922772e0499ea4fa7afacf6223f23a4a1f8804964",
+      "png": "0fd5c4180a325f7e0ff011c4ffcbbfb6551aec4e49eefb661d377a30458fb917",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "03-capturas-disponible-desktop.json": {
+      "json": "4d32a4b1b244c836cdd01c73e109a7f26e97672890599229bc5fe6f25e964e88",
+      "png": "3aca01c528cc01f916ecc40fd72c05b6cb65424c4d03bcb68b905cad504ec931",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "03-capturas-disponible-large-text.json": {
+      "json": "d44c986b10edc462ea5955ca3361b873d7943d1bc8aa087eb164274fdeb6ac3f",
+      "png": "a9135913d414cb0feaff0cb38a47a5b2a14a09bf877c50ef7371e54f4e9e68a1",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "03-capturas-disponible-stress.json": {
+      "json": "1576d1122ea0f593c59920eaababb5135913a49e710d6988ae354c471890782b",
+      "png": "c2b5acf829d1e4788b15315e0e710b181dd8979cdda5f698372fec0f79e0823d",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "03-capturas-disponible.json": {
+      "json": "8be954338da9f6c371ad3ca00962666b70ad8b54c8282ee755c7f5adc16ccb71",
+      "png": "be465226749cbee1176a01ae707abd6c6d5b8ae00e94c6225d221a5e2fe21bba",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "04-capturas-sin-html-desktop.json": {
+      "json": "1528405dd5ac7ca9bebd8b972b700622c1c03d683f1411941695e4417cbe9669",
+      "png": "d7067968d5044046d3c41f6087a03832293d9728728272910f347f8624843f5a",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "04-capturas-sin-html-large-text.json": {
+      "json": "102c6b6b64405c38f2e0af9a5fb283d8ab926c7baef2c608db81602053ad305e",
+      "png": "8f342d95af82915ef09c8e9b8a75f890f72609033b38f3ce6954223b49857c66",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "04-capturas-sin-html-stress.json": {
+      "json": "ecff6eca4f1d7bcdd982ff22e3e0674d141d57f90c4f764f1ffec0b9c35ab2ff",
+      "png": "c8dc78866ef5dbc8f2d67b59b1fe0cf41d19aede2dc69acf11e90b303e29af98",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    },
+    "04-capturas-sin-html.json": {
+      "json": "ca814eae751862028900d713effb702e479b8f929063ec2838e095bfc8798aa1",
+      "png": "e1268269b2cd83974b598e3800663a2ee8f79b76fe49cf10ddc8cbf62e367932",
+      "tree": "5d3b58f447b9d1e305844b81b6df4d3a67aec95c"
+    }
+  },
+  "gate": false,
+  "gates": {},
+  "passed": true,
+  "known_failures": [],
+  "at": 1797105435.5003119,
+  "findings": []
+}

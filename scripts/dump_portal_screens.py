@@ -113,6 +113,8 @@ def run_steps(page, origin, steps, password):
             page.goto(origin + step["goto"])
         elif "click" in step:
             page.get_by_test_id(step["click"]).first.click()
+        elif "click_selector" in step:
+            page.locator(step["click_selector"]).first.click()
         elif "fill" in step:
             page.get_by_test_id(step["fill"]["id"]).fill(step["fill"]["value"])
         elif "wait" in step:
@@ -150,6 +152,8 @@ def board_fixture(config):
             case.write_index([])
             case.git("add", fixtures.INDEX)
             case.git("commit", "-m", "test: empty backlog")
+        if "artifacts" in config:
+            case.artifact_fixture(**config["artifacts"])
         case.serve()
         replies = config.get("replies", [])
         def execute(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), **kwargs):

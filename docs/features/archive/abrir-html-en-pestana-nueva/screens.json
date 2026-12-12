@@ -1,0 +1,102 @@
+{
+  "sizes": [
+    "default",
+    "stress",
+    "desktop",
+    "large-text"
+  ],
+  "frames": [
+    {
+      "frame": "prototipo/disponible",
+      "fixture": "prototipo-disponible",
+      "steps": [
+        {
+          "click_selector": ".chip[data-id=\"example\"]"
+        },
+        {
+          "click_selector": "[data-tab=\"art:prototype\"]"
+        },
+        {
+          "wait": "prototipo.acciones.contenedor"
+        },
+        {
+          "wait": "prototipo.acciones.abrir"
+        }
+      ]
+    },
+    {
+      "frame": "prototipo/sin-html",
+      "fixture": "prototipo-sin-html",
+      "steps": [
+        {
+          "click_selector": ".chip[data-id=\"example\"]"
+        },
+        {
+          "click_selector": "[data-tab=\"art:prototype\"]"
+        },
+        {
+          "wait": "prototipo.acciones.contenedor"
+        }
+      ]
+    },
+    {
+      "frame": "capturas/disponible",
+      "fixture": "capturas-disponible",
+      "steps": [
+        {
+          "click_selector": ".chip[data-id=\"example\"]"
+        },
+        {
+          "click_selector": "[data-tab=\"art:captures\"]"
+        },
+        {
+          "wait": "capturas.acciones.contenedor"
+        },
+        {
+          "wait": "capturas.acciones.abrir"
+        }
+      ]
+    },
+    {
+      "frame": "capturas/sin-html",
+      "fixture": "capturas-sin-html",
+      "steps": [
+        {
+          "click_selector": ".chip[data-id=\"example\"]"
+        },
+        {
+          "click_selector": "[data-tab=\"art:captures\"]"
+        },
+        {
+          "wait": "capturas.acciones.contenedor"
+        }
+      ]
+    }
+  ],
+  "fixtures": {
+    "prototipo-disponible": {
+      "artifacts": {
+        "prototype": true,
+        "captures": true
+      }
+    },
+    "prototipo-sin-html": {
+      "artifacts": {
+        "prototype": false,
+        "captures": true
+      }
+    },
+    "capturas-disponible": {
+      "artifacts": {
+        "prototype": true,
+        "captures": true
+      }
+    },
+    "capturas-sin-html": {
+      "artifacts": {
+        "prototype": true,
+        "captures": false
+      }
+    }
+  }
+}

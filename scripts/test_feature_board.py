@@ -1,4 +1,5 @@
 import contextlib
+import base64
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -110,6 +111,19 @@ class BoardCase(unittest.TestCase):
     """A repository with three drafts and the feature-flow manifest on the board."""
 
     strict_handoffs = False
+
+    def artifact_fixture(self, prototype=True, captures=True):
+        self.act("start")
+        state = self.act("approve")
+        folder = Path(state["path"]) / "docs/features/example"
+        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lS8AAAAASUVORK5CYII=")
+        for name, available in (("prototype", prototype), ("screenshots", captures)):
+            target = folder / name
+            target.mkdir(exist_ok=True)
+            (target / "image.png").write_bytes(png)
+            document = target / ("prototype.html" if name == "prototype" else "captures.html")
+            if available:
+                document.write_text(f'<html><body><h1>{name} completo</h1><img src="image.png"></body></html>', encoding="utf-8")
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -247,7 +261,32 @@ class BaseSyncTest(BoardCase):
         self.assertFalse(self.board.sync_base())
 
 
-class BoardTest(BoardCase):
+class BoardTest(HttpBoard, BoardCase):
+    def test_EJE_008_artifact_open_requires_token_and_restricts_assets(self):
+        self.artifact_fixture()
+        self.serve()
+        path = "/api/features/example/artifacts/captures"
+        with self.assertRaises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(self.base + path + "/__open__")
+        self.assertEqual(denied.exception.code, 403)
+        with urllib.request.urlopen(self.base + path + "/__open__?t=t") as response:
+            self.assertEqual(response.headers["Content-Security-Policy"], "sandbox allow-scripts")
+            self.assertIn(b'./image.png?t=t', response.read())
+        request = urllib.request.Request(self.base + path + "/__open__", headers={"X-Board-Token": "t"})
+        with urllib.request.urlopen(request) as response:
+            self.assertIn(b'data:image/png;base64,', response.read())
+        folder = Path(self.board.load("example")["path"]) / "docs/features/example/screenshots"
+        (folder / "captures.html").write_text('<img src="../feature.md"><img src="image.png">')
+        with urllib.request.urlopen(request) as response:
+            body = response.read()
+            self.assertIn(b'../feature.md', body)
+            self.assertEqual(body.count(b'data:image/png;base64,'), 1)
+        self.assertEqual(self.http("GET", path + "/%2e%2e/feature.md")[0], 409)
+        self.assertEqual(self.http("GET", path + "/feature.md")[0], 409)
+        request = urllib.request.Request(self.base + "/api/features/example/archive?t=t", data=b"{}", method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(request)
+        self.assertEqual(denied.exception.code, 403)
     def test_EJE_006_decisions_keep_the_last_twenty_choices_in_full(self):
         state = {"id": "example", "path": str(self.root)}
         rows = [{"at": i, "kind": "repair", "trigger": "Nuevo fallo",

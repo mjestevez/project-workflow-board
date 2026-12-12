@@ -1,6 +1,8 @@
 import argparse
+import base64
 from datetime import date, datetime
 import hashlib
+import html
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -20,7 +22,7 @@ import tempfile
 import threading
 import time
 import traceback
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 import urllib.request
 import uuid
 import webbrowser
@@ -5057,12 +5059,15 @@ def handler(board, token):
         def log_message(self, *args):
             pass
 
-        def reply(self, status, body, kind="application/json"):
+        def reply(self, status, body, kind="application/json", isolated=False):
             data = body if isinstance(body, bytes) else (
                 json.dumps(body, ensure_ascii=False) if kind == "application/json" else body).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", kind if kind.startswith("image/") else f"{kind}; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
+            if isolated:
+                self.send_header("Content-Security-Policy", "sandbox allow-scripts")
+                self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -5091,6 +5096,30 @@ def handler(board, token):
                 match = re.fullmatch(r"/api/features/([a-z0-9-]+)/artifacts/([a-z0-9-]+)(?:/(.+))?", url.path)
                 if match and ID.fullmatch(match[1]):
                     state = board.load(match[1])
+                    if match[3] == "__open__":
+                        file, _ = board.artifact(state, match[2])
+                        require(file is not None and file.suffix.lower() == ".html", "No existe ese documento HTML")
+                        query_token = parse_qs(url.query).get("t", [""])[0]
+                        def local(path):
+                            if re.match(r"(?:[a-z][a-z0-9+.-]*:|#|/)", path, re.I):
+                                return path
+                            # The portal's SameSite session cookie is absent on subresource requests
+                            # from the sandboxed document's opaque origin. Embed only images that the
+                            # existing artifact asset policy permits, in the authenticated response.
+                            if not query_token:
+                                try:
+                                    image = board.asset(state, match[2], unquote(urlparse(html.unescape(path)).path))
+                                    encoded = base64.b64encode(image.read_bytes()).decode("ascii")
+                                    return f"data:{IMAGES[image.suffix.lower()]};base64,{encoded}"
+                                except (WorkflowError, OSError, ValueError):
+                                    pass
+                            return "./" + quote(html.unescape(path), safe="/") + ("?t=" + quote(query_token, safe="") if query_token else "")
+                        text = file.read_text(encoding="utf-8")
+                        text = re.sub(r'''(\s(?:src|href)=)(["'])([^"']+)\2''',
+                                      lambda m: m[1] + m[2] + html.escape(local(m[3]), quote=True) + m[2], text, flags=re.I)
+                        text = re.sub(r'''url\((["']?)([^"')]+)\1\)''',
+                                      lambda m: "url(" + m[1] + local(m[2]) + m[1] + ")", text, flags=re.I)
+                        return self.reply(200, text, "text/html", isolated=True)
                     if match[3]:
                         image = board.asset(state, match[2], unquote(match[3]))
                         return self.reply(200, image.read_bytes(), IMAGES[image.suffix.lower()])
