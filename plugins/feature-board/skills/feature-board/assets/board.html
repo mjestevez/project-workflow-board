@@ -577,18 +577,32 @@ const baton = [[[15, 11, "Y"], [15, 12, "W"], [15, 13, "W"]],
   [[17, 11, "Y"], [16, 12, "W"], [15, 13, "W"]], [[17, 13, "Y"], [16, 13, "W"], [15, 13, "W"]]];
 const stamp = [11, 12, 11].map((y, i) => [...gaze(0, true), ...line(10, y, 2, "R"),
   ...line(9, y + 1, 4, "F"), ...(i === 2 ? line(9, 14, 4, "R") : [])]);
-// Keep the grip and cuff attached to the pencil as it writes, then lift them for the return stroke.
+
+// Anchor the fingers and sleeve to the tip, leaving the other hand on the frame.
+function drawingHand(x, y, { sleeve, shadow, cuff, pen, cap }) {
+  return [
+    ...line(14, 15, 2, shadow), ...line(14, 16, 2, "."),
+    ...line(x + 4, y, 12 - x, sleeve), ...line(x + 3, y + 1, 13 - x, shadow),
+    [x + 4, y, cuff], [x + 3, y, "S"], [x + 2, y, "s"], [x + 1, y, "S"],
+    [x + 2, y - 1, "S"], [x + 3, y - 1, "S"], [x + 2, y + 1, "s"],
+    [x, y, "K"], [x + 1, y - 1, pen], [x + 2, y - 2, pen], [x + 3, y - 3, cap],
+  ];
+}
+
 function writeNote(x, lifted = false) {
-  const y = lifted ? 14 : 15;
   const ink = lifted ? 4 : x - 8;
   return [
     ...gaze(x < 10 ? -1 : 0, true),
     ...line(8, 15, 5, "W"), ...line(8, 15, ink, "L"),
-    ...line(14, 15, 2, "v"), ...line(14, 16, 2, "."),
-    ...line(x + 4, y, 12 - x, "V"), ...line(x + 3, y + 1, 13 - x, "v"),
-    [x + 4, y, "X"], [x + 3, y, "S"], [x + 2, y, "s"], [x + 1, y, "S"],
-    [x + 2, y - 1, "S"], [x + 3, y - 1, "S"], [x + 2, y + 1, "s"],
-    [x, y, "K"], [x + 1, y - 1, "U"], [x + 2, y - 2, "U"], [x + 3, y - 3, "R"],
+    ...drawingHand(x, lifted ? 14 : 15, { sleeve: "V", shadow: "v", cuff: "X", pen: "U", cap: "R" }),
+  ];
+}
+
+// Tap the first tile, drag a divider, then tap the second tile.
+function drawScreen(x, y, marks) {
+  return [
+    ...gaze(x < 9 ? -1 : 0, true), ...line(6, 14, 2, "P"), ...marks,
+    ...drawingHand(x, y, { sleeve: "O", shadow: "o", cuff: "J", pen: "v", cap: "P" }),
   ];
 }
 
@@ -673,8 +687,12 @@ const BUDDIES = {
     ],
     acts: {
       ...expressions(),
-      edit: [1.6, [0, 1, 2, 3].map((n) => [...gaze(0, true), ...line(6, 14, 2, "P"),
-        ...line(10, 14, 2, n > 0 ? "c" : "W"), ...line(6, 15, n * 2, "l"), [6 + 2 * n, 15, "O"]])],
+      edit: [1.6, [
+        drawScreen(7, 14, []),
+        drawScreen(8, 15, line(6, 15, 3, "l")),
+        drawScreen(11, 15, line(6, 15, 6, "l")),
+        drawScreen(11, 14, [...line(6, 15, 6, "l"), ...line(10, 14, 2, "c")]),
+      ]],
       run: [1.2, [2, 4, 6, 8].map((n) => [...gaze(0, true), ...line(5, 14, 8, "V"), ...line(5, 15, n, "A")])],
     },
   },
