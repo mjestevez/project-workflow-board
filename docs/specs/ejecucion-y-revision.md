@@ -55,6 +55,10 @@ Una aprobación ejecuta la acción declarada para la puerta.
   - Dado un elemento detenido en una puerta con una acción configurada,
   - cuando se aprueba esa puerta,
   - entonces el Board tramita la acción del manifiesto, incluida la actualización de base o el cierre si corresponde.
+- **Scenario: Personaje de la persona que decide**
+  - Dada una aprobación pendiente fuera de la cola,
+  - cuando se muestra la tarjeta, el Product Owner consulta el plan, el prototipo si lo hay o el informe de revisión final. Ante una pregunta aparece en el aviso y conserva el personaje del agente bloqueado en la tarjeta si lo hay.
+  - Cuando el servidor confirma la aprobación o la petición de cambios, se muestra brevemente el gesto correspondiente. El personaje no ejecuta tareas ni ocupa un nodo.
 - **Scenario: Resumen para aprobar la propuesta**
   - Dada una tarea de Project Workflow que espera aprobación de diseño,
   - cuando la persona abre **Resumen**,

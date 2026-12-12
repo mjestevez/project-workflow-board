@@ -57,6 +57,38 @@ class GraphBrowser(HttpBoard, BoardCase):
         self.statuses.update(statuses)
         self.page.wait_for_selector(selector, timeout=6000)
 
+    def test_EJE_002_owner_poses_follow_the_decision(self):
+        def pose(**fields):
+            return self.page.evaluate("""fields => {
+                const card = document.createElement('div');
+                card.innerHTML = chip({id: 'example', title: 'Test', status: 'approval', stage: 'design', ...fields});
+                return card.querySelector('.buddy')?.title || '';
+            }""", fields)
+
+        prototype = [{"id": "prototype"}]
+        self.assertEqual(pose(), "plan")
+        self.assertEqual(pose(artifacts=prototype), "design")
+        self.assertEqual(pose(stage="implementation", artifacts=prototype), "review")
+        self.assertEqual(pose(queue_position=1), "")
+        self.assertEqual(pose(status="blocked"), "question")
+        self.assertEqual(pose(status="blocked", avatar="mechanic"), "blocked")
+        self.assertEqual(pose(status="working", avatar="developer"), "think")
+        self.assertEqual(pose(status="done"), "")
+
+    def test_EJE_002_owner_acknowledges_only_successful_decisions(self):
+        for action, ok, expected in [("approve", True, "approve"), ("revise", True, "changes"), ("approve", False, "")]:
+            result = self.page.evaluate("""async ([action, ok]) => {
+                const original = window.fetch;
+                window.fetch = async () => ({ok, json: async () => ok ? state : {error: 'Error'}});
+                try {
+                    await act({id: 'example'}, action, document.createElement('button'), 'Ajustar');
+                    return document.querySelector('#toast .buddy')?.title || '';
+                } finally {
+                    window.fetch = original;
+                }
+            }""", [action, ok])
+            self.assertEqual(result, expected)
+
     def test_EJE_009_idle(self):
         self.check_motion('3.2s')
 

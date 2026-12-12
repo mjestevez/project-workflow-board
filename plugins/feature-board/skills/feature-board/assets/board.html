@@ -178,6 +178,8 @@ iframe { width: 100%; height: 70vh; border: 1px solid var(--line); border-radius
 .chip.buddied .t, .chip.buddied .id { margin-right: 40px; }
 .chip.buddied { min-height: 52px; }
 .buddy { position: absolute; top: 6px; right: 6px; width: 36px; height: 36px; image-rendering: pixelated; pointer-events: none; }
+.toast.decision { border-color: var(--cyan); pointer-events: none; }
+.notice .buddy, .toast .buddy { position: static; display: inline-block; vertical-align: middle; margin-right: 10px; }
 .buddy svg { width: 100%; height: 100%; display: block; shape-rendering: crispEdges; }
 .buddy .f { opacity: 0; }
 .buddy.asleep svg { filter: saturate(.45) brightness(.75); }
@@ -360,7 +362,7 @@ body:has(.bot.open[data-testid="conversacion.panel.propuesta"]) > header button 
   </div>
 </aside>
 <div class="version" id="version"></div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 <div class="banner" id="banner"></div>
 <dialog class="dialog" id="dialog" aria-labelledby="dialog-title"></dialog>
 <div class="closed" id="closed"><div><h2>Tablero cerrado</h2><p>Vuelve a abrirlo desde la skill que lo lanzó. Todo sigue donde lo dejaste.</p></div></div>
@@ -594,7 +596,8 @@ function relate(id, on) {
 // ---- Pixel buddies -------------------------------------------------------------------------------------------
 // Sprites are square grids of strings, one character per pixel ('.' is transparent). Each role has a base drawing and, per
 // activity, a few frames that patch it as [x, y, colour] pixels and loop.
-const PALETTE = { K: "#14101f", H: "#6b3f2a", B: "#e8b84a", S: "#f4c39a", C: "#3dff9e", c: "#1fae66", V: "#8b5cff",
+const PALETTE = { a: "#1686a2", t: "#15c5c6", d: "#15506b", j: "#ffe0b6",
+  K: "#14101f", H: "#6b3f2a", B: "#e8b84a", S: "#f4c39a", C: "#3dff9e", c: "#1fae66", V: "#8b5cff",
   v: "#5b3cc4", P: "#ff3df2", L: "#4a4f6e", l: "#6c7299", g: "#bfe9ff", G: "#3dff9e", W: "#ffffff", A: "#2ef2ff",
   b: "#a0703c", R: "#ff4d6d", Y: "#ffc53d", k: "#b5482b", O: "#ff9f43", o: "#c46a1a",
   N: "#2a3f9e", U: "#3d5afe", u: "#2536a8",
@@ -1115,7 +1118,63 @@ function discardSketch(i) {
   ];
 }
 
+const clipboard = paint(["bWWWIIWWWb", "bWcWLLLWWb", "bWWWWWWWWb", "bWWWWWWWWb", "bbbbbbbbbb"], 4, 13);
+const sparkle = (i) => i === 1 ? paint([".J.", "JWJ", ".J."], 1, 0) : i === 2 ? [[2, 1, "W"]] : [];
+
 const BUDDIES = {
+  // Human decisions are shown by the UI, never assigned to an agent role.
+  owner: {
+    rows: [
+      "......SSSSSS......",
+      "....SSjjSSSSSs....",
+      "...SjWWjSSSSSSs...",
+      "...SjSjSSSSSSSs...",
+      "...SSHHSSSSHHss...",
+      "..sSKKKKKSKKKKKs..",
+      "..SKKWggKKWggKKs..",
+      "..sHKgggKSgggKHs..",
+      "...HHKKKssKKKHH...",
+      "...hHHTSSSSTHHh...",
+      "....hHHhWWhHHh....",
+      "...atdhHHHHhdta...",
+      "..attWdhhhhdWtta..",
+      ".attatWWWWWWtatta.",
+      ".taaattaWWattaaat.",
+      ".aSSadtaIIatadSSa.",
+      ".dssdaaaIIaaadssd.",
+      "....ddddIIdddd....",
+    ],
+    acts: {
+      plan: [2.6, scan.map((dx, i) => [
+        ...gaze(dx, true), ...clipboard, ...line(8, 16, i + 1, "L"), ...grip(3, 14), ...grip(13, 14),
+        ...paint(["c.c", ".c."], 5, 14), ...sparkle(i),
+      ])],
+      design: [2.4, [0, 1, 0, -1].map((dx, i) => [
+        ...gaze(dx, true), ...paint(mockup.filter((_, y) => y !== 2), 3, 12),
+        ...grip(2, 14), ...grip(14, 14), ...line(2, 16, 2, "d"), ...line(14, 16, 2, "d"), [6 + i, 13, "W"],
+      ])],
+      question: [2.4, [0, 1, 2, 3].map((i) => [
+        ...gaze(1), ...paint(["WKKKWW", "WWWWKW", "WWWKWW", "WWWWWW", "WWWKWW", "..W..."], 12, 0),
+        ...line(14, 15, 2, "a"), ...line(14, 16, 2, "d"), ...grip(11, 11 + i % 2),
+        ...paint(["Wa", "tt", "aa"], 12, 13 + i % 2),
+      ])],
+      review: [4.2, [[12, 14], [11, 12], [8, 10], [8, 10], [11, 12], [12, 14]].map(([x, y], i) => [
+        ...gaze(0, y > 10), ...line(14, 15, 2, "a"), ...line(14, 16, 2, "d"),
+        ...coffee(x, y, i % 2), ...(y < 14 ? grip(x + 3, y + 3) : []), ...sparkle(i),
+      ])],
+      approve: [2.4, [10, 9, 9, 10].map((y, i) => [
+        ...paint(["HSSSSH", "HHWWHH"], 6, 9),
+        ...[6, 11].flatMap((x) => [[x - 1, 7, "K"], [x, 6, "K"], [x + 1, 7, "K"]]),
+        ...paint([".S...", ".Sj..", ".SSSS", "SSSSs", "SSSSs", "sssss", "WttW.", "taaa."], 13, y),
+        ...paint(["....C", "...CC", "C.CC.", ".CC.."], 13, 0), ...sparkle(i),
+      ])],
+      changes: [1.6, [0, 1, 2, 3].map((i) => [
+        ...gaze(i < 2 ? -1 : 0, true), ...clipboard, ...grip(3, 14), ...line(6, 16, i + 1, "R"),
+        ...line(15, 15, 2, "a"), ...drawingHand(7 + i, 16, { sleeve: "t", shadow: "a", cuff: "W", pen: "R", cap: "k" }),
+        ...sparkle(i),
+      ])],
+    },
+  },
   // 18×18 doubles cleanly at 36px. Green headphones, hoodie and a terminal prompt.
   developer: {
     rows: [
@@ -1507,7 +1566,7 @@ function expressiveFace(rows, avatar, activity, frame) {
       <path fill="white" d="M0 -1h1v2H0zM-1 0h3v1h-3z"/></g>` : "";
     return `<g class="head">${pixels(rows.slice(0, 7))}</g>` + pixels(rows.slice(7), 7) + flash;
   }
-  const glasses = avatar === "developer" || avatar === "archivist";
+  const glasses = avatar === "owner" || avatar === "developer" || avatar === "archivist";
   const lean = (avatar === "developer" && activity === "read") || (avatar === "planner" && activity === "edit") || (["designer", "photographer"].includes(avatar) && activity === "think");
   const magnified = avatar === "inspector" && (activity === "read" || activity === "search");
   const lensX = 10 + (activity === "search" ? scan[frame] : 0);
@@ -1524,7 +1583,7 @@ function expressiveFace(rows, avatar, activity, frame) {
 function buddy(avatar, activity, id = "") {
   const sprite = BUDDIES[avatar] || BUDDIES.robot;
   if (!sprite) return "";
-  const expressive = ["developer", "planner", "designer", "inspector", "photographer", "mechanic", "conductor", "archivist"].includes(avatar) && !["sleep", "success"].includes(activity);
+  const expressive = ["owner", "developer", "planner", "designer", "inspector", "photographer", "mechanic", "conductor", "archivist"].includes(avatar) && !["sleep", "success"].includes(activity);
   const [seconds, frames] = sprite.acts[activity];
   const groups = frames.map((patch, i) => {
     const rows = sprite.rows.map((row) => row.split(""));
@@ -1546,12 +1605,21 @@ function activityLabel(f) {
   return f.repairing && f.status === "working" ? "Reparando" : BADGES[f.status] || f.status;
 }
 
+function cardBuddy(f) {
+  if (!f.queue_position && f.status === "approval") {
+    const prototype = f.artifacts?.some((a) => a.id === "prototype");
+    return buddy("owner", f.stage === "implementation" ? "review" : prototype ? "design" : "plan", f.id);
+  }
+  if (!f.queue_position && f.status === "blocked" && !f.avatar) return buddy("owner", "question", f.id);
+  return f.avatar ? buddy(f.avatar, activityOf(f.status, f.agent, f.avatar), f.id) : "";
+}
+
 function chip(f) {
   const icon = f.status === "approval" || f.status === "blocked" ? "⚠ " : f.status === "error" ? "✖ " : f.status === "done" ? "✔ " : f.status === "paused" ? "⏸ " : "";
   const detail = f.queue_position ? `En cola · ${f.queue_position}` : f.status === "working" || f.status === "queued" ? f.detail : f.status === "paused" ? (f.paused_until ? `${f.detail} · hasta ${when(f.paused_until)}` : f.detail) : "";
   const deps = (f.depends_on || []).length ? `<div class="deps">${f.depends_on.map((d) =>
     `<span class="dep${d.done ? " ok" : ""}" title="${d.done ? "Integrada" : "Sin terminar"}">${d.done ? "✔" : "⛓"} ${esc(d.id)}</span>`).join("")}</div>` : "";
-  const pal = f.avatar ? buddy(f.avatar, activityOf(f.status, f.agent, f.avatar), f.id) : "";
+  const pal = cardBuddy(f);
   return `<button class="chip ${f.status}${f.queue_position ? " inqueue" : ""}${pal ? " buddied" : ""}${selected === f.id ? " sel" : ""}" data-id="${esc(f.id)}">${pal}
     <div class="t">${icon}${esc(f.title)}</div><div class="id">${esc(f.id)}</div>
     ${detail ? `<div class="d">${esc(detail)}</div>` : ""}${spent(f.spent)}${f.model ? `<div class="model" title="Modelo y esfuerzo de la etapa">${esc(f.model)}</div>` : ""}${f.agent ? agentLine(f.agent, "agent") : editing(f, "edit")}${f.quiet ? `<div class="quiet">Sin actividad del agente hace ${f.quiet} min</div>` : ""}${f.quota_notice ? `<div class="quiet">⚠ ${esc(f.quota_notice)}: decide qué hacer con esta sesión</div>` : ""}${deps}<span class="badge">${activityLabel(f)}</span>${f.returned ? `<span class="back" title="${esc(f.reason)}">↺ cambios</span>` : ""}${f.repairs ? `<span class="back repair" title="El validador pidió cambios ${f.repairs} ${f.repairs === 1 ? "vez" : "veces"}">⟳ reparación ${f.repairs}</span>` : ""}</button>`;
@@ -1698,7 +1766,7 @@ async function renderBody(f) {
   const body = $("p-body");
   body.dataset.shots = shotsKey(f);
   let notice = "";
-  if (f.status === "blocked") notice = `<div class="notice">${esc(f.detail)}</div>`;
+  if (f.status === "blocked") notice = `<div class="notice">${f.queue_position ? "" : buddy("owner", "question", f.id)}${esc(f.detail)}</div>`;
   if (f.status === "error") notice = `<div class="notice err">${esc(f.detail)}</div>`;
   if (f.status === "paused") notice = `<div class="notice">⏸ ${esc(f.detail)}. ${f.paused_by_user ? "No sigue hasta que la reanudes; al reanudar, la etapa continúa desde su último paso sobre lo que ya hay en el worktree." : f.paused_until ? `Sigue sola tras el reinicio: ${when(f.paused_until)}.` : ""}</div>`;
   if (f.pausing === "step") notice = `<div class="notice">⏸ Se pausará al acabar la sesión del agente, sin perder su trabajo. Después no sigue hasta que la reanudes.</div>`;
@@ -1863,17 +1931,21 @@ async function act(f, action, button, chosen) {
     if ($("feedback")) $("feedback").value = "";
     update(data, true);
     $("p-close").click();
+    if (action === "approve") toast("Aprobación registrada", "approve");
+    if (action === "revise") toast("Cambios solicitados", "changes");
   } catch (error) {
     toast(error.message);
     button.disabled = false;
   }
 }
 
-function toast(message) {
+function toast(message, decision = "") {
   $("toast").textContent = message;
+  $("toast").classList.toggle("decision", Boolean(decision));
+  if (decision) $("toast").insertAdjacentHTML("afterbegin", buddy("owner", decision));
   $("toast").style.display = "block";
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { $("toast").style.display = "none"; }, 6000);
+  toast.timer = setTimeout(() => { $("toast").style.display = "none"; }, decision ? 2500 : 6000);
 }
 
 function ui() { return state.ui || {}; }
