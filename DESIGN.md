@@ -4,7 +4,7 @@ La [captura del README](docs/tablero-demo.png) sirve de referencia visual para e
 
 - **Tablero.** Mostrar el grafo del manifiesto como recorrido de trabajo. Las tarjetas y avatares muestran dónde está cada elemento y qué rol actúa. La revisión debe acercar actividad, resultados y acciones de puerta a la tarjeta correspondiente.
 - **Portal.** La navegación separa tableros y agentes. Mostrar primero las instancias activas y mantener a mano las acciones de abrir, configurar y cerrar.
-- **Identidad.** Conservar superficies oscuras y acentos de alto contraste. Reserva los tonos apagados para controles inactivos. Usa cian para las acciones disponibles, magenta para el operador y violeta para acciones secundarias. El portal usa cian `#2ef2ff`, ámbar `#ffc53d`, rojo `#ff7890` y verde `#3dff9e`, con Space Grotesk para la interfaz y JetBrains Mono para datos técnicos.
+- **Identidad.** Conserva el fondo oscuro, la cuadrícula y las superficies originales. Concentra el neón en iconos, textos, bordes y conexiones, con el interior de los nodos oscuro. Reserva los tonos apagados para controles inactivos. Usa cian para las acciones disponibles, magenta para el operador y violeta para acciones secundarias. El portal usa cian `#2ef2ff`, ámbar `#ffc53d`, rojo `#ff7890` y verde `#3dff9e`, con Space Grotesk para la interfaz y JetBrains Mono para datos técnicos.
 - **Accesibilidad.** Mantener etiquetas en las acciones y acompañar los colores de estado con texto o iconos. Preservar el foco visible, la navegación por teclado y la preferencia por movimiento reducido al cambiar componentes.
 
 ## Catálogo visual

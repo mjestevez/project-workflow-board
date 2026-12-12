@@ -50,28 +50,31 @@ main { padding: 8px 24px 32px; position: relative; }
 .branch .node-head { flex-direction: column-reverse; margin: 14px 0 0; }
 .branch .lane { min-height: 60px; }
 .node-head { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-bottom: 14px; position: relative; }
-.orb { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--violet);
-  background: var(--panel); color: var(--violet); box-shadow: 0 0 14px color-mix(in srgb, var(--violet) 45%, transparent), inset 0 0 10px color-mix(in srgb, var(--violet) 30%, transparent);
+.orb { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--node-color);
+  background: var(--panel); color: var(--node-color); box-shadow: 0 0 14px color-mix(in srgb, var(--violet) 45%, transparent), inset 0 0 10px color-mix(in srgb, var(--violet) 30%, transparent);
   position: relative; z-index: 1; transition: all .4s; }
 .orb svg { width: 20px; height: 20px; }
-.gate .orb { border-radius: 12px; transform: rotate(45deg); border-color: var(--amber); color: var(--amber);
+.gate .orb { border-radius: 12px; transform: rotate(45deg);
   box-shadow: 0 0 14px color-mix(in srgb, var(--amber) 40%, transparent), inset 0 0 10px color-mix(in srgb, var(--amber) 25%, transparent); }
 .gate .orb svg { transform: rotate(-45deg); }
-.node.hot .orb { border-color: var(--magenta); color: var(--magenta); box-shadow: 0 0 22px color-mix(in srgb, var(--magenta) 80%, transparent), inset 0 0 14px color-mix(in srgb, var(--magenta) 40%, transparent); }
+.node.hot .orb { box-shadow: 0 0 22px color-mix(in srgb, var(--magenta) 80%, transparent), inset 0 0 14px color-mix(in srgb, var(--magenta) 40%, transparent); }
 .node.hot .orb::after { content: ""; position: absolute; inset: -9px; border-radius: inherit; border: 1px solid var(--magenta); animation: ring 1.6s infinite; }
 .node.wait .orb { animation: gatepulse 1.2s infinite; }
 .track { position: relative; }
 .track > :not(.wires) { position: relative; z-index: 1; }
 .wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 0; }
-.wires path { fill: none; stroke: color-mix(in srgb, var(--cyan) 55%, transparent); stroke-width: 2; stroke-dasharray: 8 8; opacity: .55; }
-.wires path.side { stroke: color-mix(in srgb, var(--violet) 70%, transparent); }
-.wires path.repair { stroke: color-mix(in srgb, var(--magenta) 60%, transparent); }
+.wires path { fill: none; stroke: var(--cyan); stroke-width: 2; stroke-dasharray: 8 8; opacity: .8; }
+.wires path.side { stroke: var(--violet); }
+.wires path.repair { stroke: var(--magenta); }
 .wires circle { fill: var(--cyan); opacity: .8; filter: drop-shadow(0 0 4px var(--cyan)); }
 .flowing .wires path { animation: wire .8s linear infinite; opacity: .95; filter: drop-shadow(0 0 4px var(--cyan)); }
-.label { font-size: var(--label); font-weight: 500; text-align: center; }
-.count { font: var(--caption) var(--mono); color: var(--muted); }
+.node { --node-color: var(--violet); }
+.node.gate, .node.wait { --node-color: var(--amber); }
+.node.hot { --node-color: var(--magenta); }
+.label { color: var(--node-color); font-size: var(--label); font-weight: 500; text-align: center; }
+.count { font: var(--caption) var(--mono); color: var(--cyan); }
 .lane { display: flex; flex-direction: column; gap: 8px; min-height: 120px; padding: 10px 6px; border-radius: var(--radius-card);
-  border: 1px dashed color-mix(in srgb, var(--violet) 18%, transparent); background: rgba(14,14,24,.55); }
+  border: 1px dashed color-mix(in srgb, var(--node-color) 45%, transparent); background: rgba(14,14,24,.55); }
 .quiet { font: var(--caption) var(--mono); color: var(--amber); margin-top: 6px; }
 .chip .model { font: 10px var(--mono); color: var(--muted); margin-top: 4px; }
 .chip .spent { font: 10px var(--mono); color: var(--muted); margin-top: 4px; display: flex; gap: 8px; flex-wrap: wrap; }
@@ -108,7 +111,7 @@ main { padding: 8px 24px 32px; position: relative; }
 .chip .back { font: 10px var(--mono); color: var(--amber); border: 1px solid var(--amber); border-radius: var(--radius-label); padding: 1px 5px; margin: 7px 0 0 4px; display: inline-block; }
 /* Above the board, so it stays in sight however many features there are; it scrolls past about six agents. */
 .feed { margin: 8px 0 10px; max-height: 168px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-card); background: rgba(14,14,24,.7); padding: 12px 16px; font: var(--label) var(--mono); }
-.feed h2 { font: 500 var(--data) var(--mono); color: var(--muted); margin: 0 0 6px; text-transform: uppercase; letter-spacing: .1em; }
+.feed h2 { font: 500 var(--data) var(--mono); color: var(--cyan); margin: 0 0 6px; text-transform: uppercase; letter-spacing: .1em; }
 .feed div { padding: 3px 0; color: var(--text); }
 .feed div b { color: var(--magenta); font-weight: 500; }
 .feed .empty { color: var(--muted); }

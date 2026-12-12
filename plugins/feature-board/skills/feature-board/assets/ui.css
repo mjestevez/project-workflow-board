@@ -4,15 +4,15 @@
   --panel: #0e0e18;
   --panel-2: #141424;
   --line: #41416b;
-  --text: #e8e8f5;
-  --muted: #c5caff;
+  --text: #ffffff;
+  --muted: #dce5ff;
   --cyan: #2ef2ff;
   --magenta: #ff65f6;
   --amber: #ffc53d;
   --red: #ff7890;
   --green: #3dff9e;
-  --violet: #ca9aff;
-  --blue: #60baff;
+  --violet: #d6a5ff;
+  --blue: #69caff;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -69,7 +69,7 @@ h1 { margin: 0; font-size: var(--title); font-weight: 600; line-height: 1.3; ove
 .card {
   min-width: 0;
   padding: 20px;
-  border: 1px solid color-mix(in srgb, var(--accent, var(--violet)) 33%, var(--line));
+  border: 1px solid color-mix(in srgb, var(--accent, var(--violet)) 64%, var(--line));
   border-radius: var(--radius-card);
   background: linear-gradient(135deg, color-mix(in srgb, var(--accent, var(--violet)) 5%, var(--panel-2)), var(--panel) 62%);
   box-shadow: 0 14px 28px #0000003b, inset 0 1px #ffffff08;
@@ -81,7 +81,7 @@ h1 { margin: 0; font-size: var(--title); font-weight: 600; line-height: 1.3; ove
   gap: 6px;
   max-width: 100%;
   padding: 4px 8px;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 60%, transparent);
   border-radius: var(--radius-label);
   background: color-mix(in srgb, currentColor 6%, transparent);
   color: var(--muted);
@@ -132,7 +132,7 @@ input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: var(-
   gap: var(--space-2);
   min-height: var(--control);
   padding: 8px 13px;
-  border: 1px solid color-mix(in srgb, var(--action-color) 65%, var(--line));
+  border: 1px solid color-mix(in srgb, var(--action-color) 85%, var(--line));
   border-radius: var(--radius-control);
   background: color-mix(in srgb, var(--action-color) 8%, #11111d);
   color: var(--action-color);
@@ -204,18 +204,20 @@ input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: var(-
   transition: border-color .3s, box-shadow .3s, background .3s; }
 .chip:hover, .chip.sel { border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan), 0 0 16px color-mix(in srgb, var(--cyan) 35%, transparent); }
 .chip .t { font-size: var(--label); font-weight: 500; display: flex; gap: 6px; align-items: center; line-height: 1.3; }
-.chip .id { font: var(--caption) var(--mono); color: var(--muted); margin-top: 3px; word-break: break-all; }
+.chip .id { font: var(--caption) var(--mono); color: var(--blue); margin-top: 3px; word-break: break-all; }
 .chip .d { font-size: var(--data); color: var(--muted); margin-top: 6px; line-height: 1.35; }
-.chip.working { border-color: color-mix(in srgb, var(--magenta) 60%, transparent); box-shadow: 0 0 18px color-mix(in srgb, var(--magenta) 25%, transparent); }
+.chip.working { border-color: var(--magenta); box-shadow: 0 0 18px color-mix(in srgb, var(--magenta) 25%, transparent); }
 .chip.working::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 40%;
   background: linear-gradient(90deg, transparent, var(--magenta), transparent); animation: scan 1.4s ease-in-out infinite; }
 .chip.working .d::after { content: "▍"; color: var(--magenta); animation: blink 1s steps(1) infinite; margin-left: 2px; }
 .chip.approval, .chip.blocked { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 8%, transparent); animation: warn 1.4s ease-in-out infinite; }
 .chip.error { border-color: var(--red); background: color-mix(in srgb, var(--red) 8%, transparent); box-shadow: 0 0 14px color-mix(in srgb, var(--red) 30%, transparent); }
-.chip.done { border-color: color-mix(in srgb, var(--green) 50%, transparent); }
+.chip.done { border-color: var(--green); }
 .chip.paused { border-color: var(--violet); background: color-mix(in srgb, var(--violet) 8%, transparent); }
-.chip.ready { border-color: color-mix(in srgb, var(--cyan) 45%, transparent); }
-.chip.waiting { color: var(--muted); }
+.chip.ready { border-color: var(--cyan); }
+.chip.waiting, .chip.idle { border-color: var(--violet); }
+.chip.waiting .badge, .chip.idle .badge { color: var(--violet); }
+.chip.queued .badge, .chip.inqueue .badge { color: var(--blue); }
 /* Waiting in the queue, or for a free slot: a dashed blue border tells it apart from a ready item. */
 .chip.queued, .chip.inqueue { border-style: dashed; background: color-mix(in srgb, var(--blue) 7%, transparent); }
 .chip.queued:not(:hover):not(.sel), .chip.inqueue:not(:hover):not(.sel) { border-color: var(--blue); }
@@ -245,7 +247,7 @@ dialog::backdrop { background: #04040ab3; }
 .dialog p { color: var(--muted); font-size: 14px; line-height: 1.55; margin: 0 0 10px; }
 
 /* Metadata and history */
-.pill { font: var(--data) var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; }
+.pill { font: var(--data) var(--mono); color: var(--cyan); border: 1px solid color-mix(in srgb, var(--cyan) 55%, transparent); border-radius: 999px; padding: 4px 10px; }
 .pill b { color: var(--text); font-weight: 500; }
 .trail li.repair::before { background: var(--magenta); box-shadow: 0 0 8px var(--magenta); }
 .trail .repair b { color: var(--magenta); }
