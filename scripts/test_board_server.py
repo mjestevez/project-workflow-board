@@ -59,7 +59,7 @@ class RemoteBoardTest(unittest.TestCase):
                 time.sleep(0.1)
             self.assertIsNone(self.catalog.active(name))
 
-    def test_register_clone_open_stream_and_reopen(self):
+    def test_OPE_002_OPE_003_register_clone_open_stream_and_reopen(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             repositories = root / "git"
@@ -148,7 +148,7 @@ class RemoteBoardTest(unittest.TestCase):
                             self.server.shutdown()
                             worker.join()
 
-    def test_agent_management_requires_authentication_and_same_origin(self):
+    def test_OPE_003_agent_management_requires_authentication_and_same_origin(self):
         with tempfile.TemporaryDirectory() as directory:
             catalog = remote.Catalog(Path(directory), {})
             agents = catalog.agents
@@ -176,7 +176,7 @@ class RemoteBoardTest(unittest.TestCase):
                         self.server.shutdown()
                         worker.join()
 
-    def test_opencode_config_upload_is_private_and_replaces_only_valid_json(self):
+    def test_OPE_003_opencode_config_upload_is_private_and_replaces_only_valid_json(self):
         with tempfile.TemporaryDirectory() as directory:
             catalog = remote.Catalog(Path(directory), {})
             agents = catalog.agents
@@ -213,7 +213,7 @@ class RemoteBoardTest(unittest.TestCase):
                         self.server.shutdown()
                         worker.join()
 
-    def test_passwordless_lan_limits_source_and_matches_origin_to_host(self):
+    def test_TECH_passwordless_lan_limits_source_and_matches_origin_to_host(self):
         with tempfile.TemporaryDirectory() as directory:
             catalog = remote.Catalog(Path(directory), {})
             origins = [ORIGIN, "https://board.local"]
@@ -239,7 +239,7 @@ class RemoteBoardTest(unittest.TestCase):
                         worker.join()
 
 
-    def test_wrong_passwords_lock_the_client_out_for_a_while(self):
+    def test_OPE_003_wrong_passwords_lock_the_client_out_for_a_while(self):
         now = [1000.0]
         throttle = remote.Throttle(allowed=3, lockout=60, clock=lambda: now[0])
         wrong = "Basic " + base64.b64encode(b"board:not the password").decode()
@@ -280,7 +280,7 @@ class RemoteBoardTest(unittest.TestCase):
 
 
 class AgentCommandsTest(unittest.TestCase):
-    def test_opencode_status_reads_a_version_with_v_prefix(self):
+    def test_TECH_opencode_status_reads_a_version_with_v_prefix(self):
         tools = remote.agent_tools
         with tempfile.TemporaryDirectory() as directory:
             agents = tools.Agents(Path(directory))
@@ -291,7 +291,7 @@ class AgentCommandsTest(unittest.TestCase):
                     patch.object(agents, "probe", side_effect=[version, credentials]):
                 self.assertEqual(agents.status("opencode"), ("2.4.4", "Sin credenciales guardadas"))
 
-    def test_commands_use_fixed_packages_and_provider_identifiers(self):
+    def test_TECH_commands_use_fixed_packages_and_provider_identifiers(self):
         tools = remote.agent_tools
         with tempfile.TemporaryDirectory() as directory, patch.object(tools.Agents, "supported", new_callable=PropertyMock,
                                                                       return_value=True):
@@ -319,7 +319,7 @@ class AgentCommandsTest(unittest.TestCase):
                     agents.shutdown()
                     self.assertEqual(run.call_args.args[1], [name, *command])
 
-    def test_challenge_exposes_authorization_but_ignores_output_after_secret_submission(self):
+    def test_TECH_challenge_exposes_authorization_but_ignores_output_after_secret_submission(self):
         tools = remote.agent_tools
         agents = tools.Agents(Path("."))
         job = tools.Job("codex", "login")
@@ -335,7 +335,7 @@ class AgentCommandsTest(unittest.TestCase):
         self.assertEqual(claude.link, "https://claude.com/cai/oauth/authorize?code=true")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux pseudo-terminal")
-    def test_login_process_accepts_browser_response(self):
+    def test_TECH_login_process_accepts_browser_response(self):
         tools = remote.agent_tools
         with tempfile.TemporaryDirectory() as directory:
             agents = tools.Agents(Path(directory))

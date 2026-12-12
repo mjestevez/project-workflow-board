@@ -19,7 +19,7 @@ import urllib.request
 SCRIPT = (Path(__file__).resolve().parents[1]
           / "plugins/feature-board/skills/feature-board/scripts/feature-board.py")
 if len(sys.argv) < 2 or not (Path(sys.argv[1]) / "assets/workflow.json").is_file():
-    sys.exit("Usage: python -B scripts/test-feature-board.py <feature-flow skill folder> [unittest options]")
+    sys.exit("Usage: python -B scripts/test_feature_board.py <feature-flow skill folder> [unittest options]")
 FLOW = Path(sys.argv.pop(1)).resolve()
 spec = importlib.util.spec_from_file_location("feature_board", SCRIPT)
 board_module = importlib.util.module_from_spec(spec)
@@ -224,7 +224,7 @@ class BaseSyncTest(BoardCase):
         self.git("commit", "-am", "docs(features): change the index", cwd=other)
         self.git("push", "origin", "main", cwd=other)
 
-    def test_the_board_picks_up_items_added_and_removed_on_origin(self):
+    def test_TECH_the_board_picks_up_items_added_and_removed_on_origin(self):
         other = self.remote()
         self.assertFalse(self.board.sync_base())
         self.publish(other, [entry("example"), entry("brand-new")])
@@ -232,7 +232,7 @@ class BaseSyncTest(BoardCase):
         self.assertEqual({item["id"] for item in self.board.snapshot()["features"]}, {"example", "brand-new"})
         self.assertFalse(self.board.sync_base())
 
-    def test_a_dirty_or_diverged_base_is_left_alone(self):
+    def test_TECH_a_dirty_or_diverged_base_is_left_alone(self):
         other = self.remote()
         self.publish(other, [entry("example")])
         (self.root / "docs/features/example/feature.md").write_text("# Edited\n", encoding="utf-8")
@@ -243,12 +243,12 @@ class BaseSyncTest(BoardCase):
         self.git("commit", "--allow-empty", "-m", "chore: local only")
         self.assertFalse(self.board.sync_base())
 
-    def test_a_board_without_origin_syncs_nothing(self):
+    def test_TECH_a_board_without_origin_syncs_nothing(self):
         self.assertFalse(self.board.sync_base())
 
 
 class BoardTest(BoardCase):
-    def test_feature_goes_through_the_board_and_integrates_linearly(self):
+    def test_GIT_003_GIT_001_CON_003_feature_goes_through_the_board_and_integrates_linearly(self):
         self.assertEqual(self.view()["status"], "ready")
         self.assertEqual(self.view("later")["status"], "waiting")
         self.assertEqual(self.view("later")["depends_on"], [{"id": "example", "title": "Example", "done": False}])
@@ -316,7 +316,7 @@ class BoardTest(BoardCase):
         self.board.archive("example")
         self.assertFalse(any(item["id"] == "example" for item in self.board.snapshot()["features"]))
 
-    def test_validation_verdict_tolerates_markup_and_rejects_the_rest(self):
+    def test_TECH_validation_verdict_tolerates_markup_and_rejects_the_rest(self):
         accepted = ["- Verdict: accept\n", "- Verdict: **accept**\n", "- Verdict: accept   \n",
                     "- **Verdict:** Accept\n", "* Verdict: `accept`\n", "- Veredicto: aceptado\n",
                     "```md\n- Verdict: revise\n```\n- Verdict: accept\n"]
@@ -332,7 +332,7 @@ class BoardTest(BoardCase):
                 board_module.require_accept(text)
             self.assertIn(message, str(error.exception))
 
-    def test_missing_accept_stops_review_until_fixed(self):
+    def test_TECH_missing_accept_stops_review_until_fixed(self):
         self.verdict = "- Verdict: revise\n"
         self.act("start")
         state = self.act("approve")
@@ -343,7 +343,7 @@ class BoardTest(BoardCase):
         (Path(state["path"]) / "docs/features/example/validation.md").write_text("- Verdict: **accept**\n")
         self.assertEqual(self.act("retry")["stage"], "implementation")
 
-    def test_blocked_question_and_error_retry(self):
+    def test_TECH_blocked_question_and_error_retry(self):
         self.block_next = True
         state = self.act("start")
         self.assertEqual(state["blocked"], "¿Google o Apple primero?")
@@ -381,7 +381,7 @@ class BoardTest(BoardCase):
                     return self.board.load(feature)
         self.fail("The item kept working")
 
-    def test_closing_stops_the_integration_backend_before_removing_the_worktree(self):
+    def test_TECH_closing_stops_the_integration_backend_before_removing_the_worktree(self):
         self.board.flow.cli.setdefault("commands", {})["integration-stop"] = ["integration-stop"]
         with patch.object(self.board, "workflow", return_value='{"stopped": ["backend"], "failed": [], "passed": true}') as run:
             self.board.stop_environment(self.root)
@@ -414,7 +414,7 @@ class BoardTest(BoardCase):
         self.board.save(state)
         return state
 
-    def test_the_board_owns_the_backend_and_brings_it_back_before_the_next_role(self):
+    def test_TECH_the_board_owns_the_backend_and_brings_it_back_before_the_next_role(self):
         self.fake_backend(" — start_timeout: 20")
         state = self.backend_state()
         values = {"id": "example"}
@@ -445,7 +445,7 @@ class BoardTest(BoardCase):
         self.board.stop_environment(self.root)
         self.assertFalse((home / "up").exists())
 
-    def test_an_item_waiting_for_the_user_parks_its_backend_until_the_next_role(self):
+    def test_TECH_an_item_waiting_for_the_user_parks_its_backend_until_the_next_role(self):
         self.fake_backend(" — start_timeout: 20")
         self.board.flow.cli.setdefault("commands", {})["integration-stop"] = ["integration-stop"]
         state = self.backend_state()
@@ -474,7 +474,7 @@ class BoardTest(BoardCase):
         self.assertTrue((home / "up").exists())
         self.assertFalse(stale["environment"].get("history"))
 
-    def test_a_backend_that_never_gets_ready_blocks_the_item_with_its_log(self):
+    def test_TECH_a_backend_that_never_gets_ready_blocks_the_item_with_its_log(self):
         self.fake_backend(" — start_timeout: 5")
         state = self.backend_state()
         with patch.dict(os.environ, {"FAKE_FAIL": "1"}):
@@ -488,7 +488,7 @@ class BoardTest(BoardCase):
         self.assertIn("connection refused", str(raised.exception))
         self.assertEqual(state["environment"]["state"], "absent")
 
-    def test_a_slow_start_is_retried_once_before_blocking(self):
+    def test_TECH_a_slow_start_is_retried_once_before_blocking(self):
         self.fake_backend(" — start_timeout: 1")
         state = self.backend_state()
         calls = []
@@ -500,7 +500,7 @@ class BoardTest(BoardCase):
         self.assertEqual(calls, ["integration-ensure", "integration-ensure"])
         self.assertEqual(state["blocker"]["cause"], "slow_start")
 
-    def test_two_worktrees_get_their_own_backend_at_the_same_time(self):
+    def test_TECH_two_worktrees_get_their_own_backend_at_the_same_time(self):
         self.fake_backend(" — start_timeout: 20")
         other = self.root.parent / "other-worktree"
         self.git("worktree", "add", "-q", str(other))
@@ -518,7 +518,7 @@ class BoardTest(BoardCase):
         self.assertNotEqual(first["port"], second["port"])
         self.assertNotEqual(first["project"], second["project"])
 
-    def test_pruning_touches_only_abandoned_projects_of_the_board(self):
+    def test_TECH_pruning_touches_only_abandoned_projects_of_the_board(self):
         self.board.flow.cli.setdefault("commands", {})["integration-stop"] = ["integration-stop"]
         folder = Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir")) \
             / "project-workflow-board" / "env"
@@ -548,11 +548,11 @@ class BoardTest(BoardCase):
         # The empty project seen for the first time waits PRUNE_GRACE before it goes.
         self.assertIn("shop-wf-starting", json.loads((folder / "prune.json").read_text(encoding="utf-8")))
 
-    def test_an_old_workflow_without_integration_ensure_is_left_alone(self):
+    def test_TECH_an_old_workflow_without_integration_ensure_is_left_alone(self):
         self.board.flow.cli["commands"].pop("integration-ensure", None)
         self.assertIsNone(self.board.ensure_ready({"id": "example"}, self.root, {"id": "example"}))
 
-    def test_a_conflict_with_the_base_goes_back_to_the_orchestrator(self):
+    def test_EJE_002_a_conflict_with_the_base_goes_back_to_the_orchestrator(self):
         self.act("start")
         self.act("approve")
         (self.root / "app.txt").write_text("base side", encoding="utf-8")
@@ -575,7 +575,7 @@ class BoardTest(BoardCase):
         self.assertEqual((self.root / "app.txt").read_text(), "both")
         self.assertEqual(self.git("rev-list", "--merges", "main"), "")
 
-    def test_a_retry_resumes_the_merge_the_orchestrator_already_resolved(self):
+    def test_GIT_003_a_retry_resumes_the_merge_the_orchestrator_already_resolved(self):
         self.act("start")
         self.act("approve")
         (self.root / "app.txt").write_text("base side", encoding="utf-8")
@@ -604,7 +604,7 @@ class BoardTest(BoardCase):
         self.assertEqual(state["stage"], "done", state.get("error"))
         self.assertEqual((self.root / "app.txt").read_text(), "both")
 
-    def test_a_resolved_merge_keeps_what_the_base_changed_in_other_items_and_specs(self):
+    def test_GIT_002_a_resolved_merge_keeps_what_the_base_changed_in_other_items_and_specs(self):
         self.act("start")
         self.act("approve")
         (self.root / "app.txt").write_text("base side", encoding="utf-8")
@@ -650,12 +650,12 @@ class BoardTest(BoardCase):
                 with self.assertRaisesRegex(board_module.WorkflowError, message):
                     self.board.checkpoint(self.board.load("example"), path, head)
 
-    def test_suggested_answers_are_short_lines_without_markers(self):
+    def test_TECH_suggested_answers_are_short_lines_without_markers(self):
         self.assertEqual(board_module.answer_options("1. Sí, con Google\n- No\n\n* Más tarde\n• Otra\nQuinta"),
                          ["Sí, con Google", "No", "Más tarde", "Otra"])
         self.assertEqual(board_module.answer_options(""), [])
 
-    def test_activity_moves_working_feature(self):
+    def test_TECH_activity_moves_working_feature(self):
         self.board.register("example")
         state = self.board.load("example")
         state.update(running="approve", started=0, start_node="implementacion")
@@ -674,7 +674,7 @@ class BoardTest(BoardCase):
         self.board.recover()
         self.assertEqual(self.view()["status"], "error")
 
-    def test_a_launch_keeps_the_node_the_orchestrator_placed_it_on(self):
+    def test_TECH_a_launch_keeps_the_node_the_orchestrator_placed_it_on(self):
         self.board.register("example")
         state = self.board.load("example")
         state.update(running="design:approve", started=time.time() - 1, start_node="delta")
@@ -691,7 +691,7 @@ class BoardTest(BoardCase):
         self.assertEqual(flow.launch_node("planner", "implementacion", True), "delta")
         self.assertEqual(self.view()["node"], "delta")
 
-    def test_the_running_step_decides_the_node_not_the_agents_guesses(self):
+    def test_TECH_the_running_step_decides_the_node_not_the_agents_guesses(self):
         self.board.register("example")
         state = self.board.load("example")
         state.update(running="design:approve", started=time.time() - 1, start_node="implementacion")
@@ -720,7 +720,7 @@ class BoardTest(BoardCase):
         # Replanning shows the planner on the delta, behind the implementation.
         self.assertEqual(step("delta", "Revisa el cambio del delta")["node"], "delta")
 
-    def test_worktree_status_moves_feature_and_reports_silence(self):
+    def test_TECH_worktree_status_moves_feature_and_reports_silence(self):
         self.board.register("example")
         state = self.board.load("example")
         state.update(running="approve", started=time.time() - 1000, start_node="implementacion")
@@ -737,7 +737,7 @@ class BoardTest(BoardCase):
             self.write_index(entries, path)
             self.assertEqual((self.view()["node"], self.view()["quiet"]), (node, 0))
 
-    def test_a_node_the_flow_no_longer_has_shows_where_repairs_show(self):
+    def test_TECH_a_node_the_flow_no_longer_has_shows_where_repairs_show(self):
         # Items started before the repair node was removed keep it in their history.
         self.board.register("example")
         state = self.board.load("example")
@@ -748,7 +748,7 @@ class BoardTest(BoardCase):
         self.assertEqual(view["node"], "implementacion")
         self.assertIn("reparacion", [item["node"] for item in view["trail"]])
 
-    def test_items_closed_outside_the_board_show_at_the_closing_node(self):
+    def test_TECH_items_closed_outside_the_board_show_at_the_closing_node(self):
         closed = entry("elsewhere", status="done") | {"closed": "2026-01-05"}
         self.write_index([entry("example"), entry("other"), entry("later", depends_on=["example"]), closed])
         self.git("commit", "-am", "docs(features): close elsewhere")
@@ -758,7 +758,7 @@ class BoardTest(BoardCase):
         self.assertEqual(view["ended_at"], board_module.closed_at("2026-01-05"))
         self.assertEqual(self.view()["status"], "ready")
 
-    def test_the_closing_node_keeps_only_the_latest_closed_items(self):
+    def test_TECH_the_closing_node_keeps_only_the_latest_closed_items(self):
         elsewhere = [entry(f"old-{day:02d}", status="done") | {"closed": f"2026-01-{day:02d}"} for day in range(1, 12)]
         elsewhere.append(entry("same-day", status="done") | {"closed": "2026-01-11"})
         self.write_index([entry("example"), entry("other"), entry("later", depends_on=["example"]), *elsewhere])
@@ -774,7 +774,7 @@ class BoardTest(BoardCase):
         self.assertEqual(len(closed), board_module.CLOSED_SHOWN)
         self.assertEqual({item["id"]: item["status"] for item in self.board.snapshot()["features"]}["example"], "ready")
 
-    def test_repair_loops_are_shown(self):
+    def test_TECH_repair_loops_are_shown(self):
         self.board.register("example")
         state = self.board.load("example")
         state.update(running="design:approve", started=time.time() - 1, start_node="implementacion")
@@ -805,7 +805,7 @@ class BoardTest(BoardCase):
                          ["Reparación 1: los validadores pidieron cambios",
                           "Reparación 2: los validadores pidieron cambios · Corrigiendo el contador"])
 
-    def test_code_edits_and_resumes_follow_the_worktree(self):
+    def test_GIT_001_code_edits_and_resumes_follow_the_worktree(self):
         self.board.register("example")
         state = self.board.load("example")
         state.update(running="design:approve", started=time.time() - 5, start_node="implementacion")
@@ -819,7 +819,7 @@ class BoardTest(BoardCase):
         state.pop("running")
         self.board.save(state)
 
-    def test_role_sessions_get_the_worktree_integration_variables(self):
+    def test_TECH_role_sessions_get_the_worktree_integration_variables(self):
         worktree = self.root.parent / "worktrees" / "example"
         worktree.mkdir(parents=True, exist_ok=True)
         common = Path(self.board.git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=self.root))
@@ -834,7 +834,7 @@ class BoardTest(BoardCase):
         self.assertNotIn(board_module.ENV_OWNER, values)
         self.assertEqual(self.board.integration_variables(self.root), {})
 
-    def test_close_waits_for_agents_or_stops_them(self):
+    def test_TECH_close_waits_for_agents_or_stops_them(self):
         closed, release = threading.Event(), threading.Event()
         self.board.on_close = closed.set
 
@@ -882,7 +882,7 @@ class BoardTest(BoardCase):
         self.assertIn("Detenida al cerrar el tablero", state["error"])
         self.assertEqual(self.board.rest_node(state), "delta")
 
-    def test_http_requires_token(self):
+    def test_OPE_001_http_requires_token(self):
         token = "secret"
         server = board_module.ThreadingHTTPServer(("127.0.0.1", 0), board_module.handler(self.board, token))
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -908,7 +908,7 @@ class BoardTest(BoardCase):
             urllib.request.urlopen(request)
         self.assertEqual(denied.exception.code, 403)
 
-    def test_pending_migrations_block_new_features_until_the_operator_migrates(self):
+    def test_TECH_pending_migrations_block_new_features_until_the_operator_migrates(self):
         pending = {"installed": "0.19.0", "recorded": "0.18.0", "pending": ["0.19.0"], "entries": ["..."]}
         self.board.flow.cli.setdefault("commands", {})["migrate"] = ["migrate"]
         with patch.object(self.board, "workflow", return_value=json.dumps(pending)):
@@ -928,7 +928,7 @@ class BoardTest(BoardCase):
                 self.board.migrate()
 
     @unittest.skipUnless(os.name == "nt", "Windows process creation flags")
-    def test_state_refresh_runs_git_without_a_console(self):
+    def test_TECH_state_refresh_runs_git_without_a_console(self):
         import _winapi
 
         calls = []
@@ -957,7 +957,7 @@ class BoardTest(BoardCase):
                 server.shutdown()
                 worker.join()
 
-    def test_index_merges_independent_entries_and_blocks_same_entry(self):
+    def test_TECH_index_merges_independent_entries_and_blocks_same_entry(self):
         base = [entry("first"), entry("second")]
         local = [entry("first", "implemented"), entry("second")]
         remote = [entry("first"), entry("second", "done")]
@@ -965,14 +965,14 @@ class BoardTest(BoardCase):
         with self.assertRaises(board_module.WorkflowError):
             board_module.merge_index(base, local, [entry("first", "done"), entry("second")])
 
-    def test_result_fields_become_strings(self):
+    def test_TECH_result_fields_become_strings(self):
         fields = ("outcome", "details", "options", "subject")
         result = {"outcome": "replan", "details": [{"id": "api"}], "options": ["Sí", "No"], "subject": None}
         self.assertEqual(board_module.string_fields(result, fields),
                          {"outcome": "replan", "details": '[{"id": "api"}]', "options": "Sí\nNo", "subject": ""})
         self.assertNotIn("subject", board_module.string_fields({"outcome": "done"}, fields))
 
-    def test_executors_return_the_result_object(self):
+    def test_TECH_executors_return_the_result_object(self):
         result = {"stage": "design", "summary": "Resumen {x}", "subject": "feat(x): add y"}
         text = f'Done.\n```json\n{json.dumps(result)}\n```\n'
         self.assertEqual(board_module.parse_result(text), result)
@@ -1006,7 +1006,7 @@ class BoardTest(BoardCase):
             self.assertEqual(stream.call_args.args[0][3:5], ["exec", "resume"])
             self.assertEqual(stream.call_args.args[0][-2:], ["thread-1", "-"])
 
-    def test_each_executor_reports_the_tokens_it_spent(self):
+    def test_TECH_each_executor_reports_the_tokens_it_spent(self):
         codex = [{"type": "turn.completed", "usage": {"input_tokens": 1000, "cached_input_tokens": 600, "output_tokens": 50}}]
         claude = [{"type": "result", "usage": {"input_tokens": 10, "cache_read_input_tokens": 900,
                                                "cache_creation_input_tokens": 90, "output_tokens": 40}}]
@@ -1016,7 +1016,7 @@ class BoardTest(BoardCase):
         self.assertEqual(board_module.stream_tokens(claude), {"input": 1000, "cached": 990, "output": 40})
         self.assertEqual(board_module.stream_tokens(opencode), {"input": 800, "cached": 600, "output": 50})
 
-    def test_a_card_adds_up_its_agent_time_and_tokens(self):
+    def test_TECH_a_card_adds_up_its_agent_time_and_tokens(self):
         self.board.register("example")
         self.assertIsNone(self.view()["spent"])
         script = ("import json; print(json.dumps({'type': 'turn.completed', 'usage': "
@@ -1033,7 +1033,7 @@ class BoardTest(BoardCase):
         self.addCleanup(board_module.LIVE.clear)
         self.assertEqual(self.view()["spent"]["since"], 1234.0)
 
-    def test_a_failed_executor_reports_the_reason_from_its_stream(self):
+    def test_TECH_a_failed_executor_reports_the_reason_from_its_stream(self):
         log = self.board.store / "failed.agent.jsonl"
         script = ("import json; print(json.dumps({'type': 'result', 'is_error': True, "
                   "'result': 'Failed to authenticate: OAuth session expired'})); raise SystemExit(1)")
@@ -1050,7 +1050,7 @@ class BoardTest(BoardCase):
                                                      "error": {"name": "APIError", "data": {"message": "bad key"}}}]),
                          "bad key")
 
-    def test_stream_keeps_only_a_valid_result_after_timeout(self):
+    def test_TECH_stream_keeps_only_a_valid_result_after_timeout(self):
         log = self.root / "executor.jsonl"
         answer = self.root / "answer.json"
         script = ("import json, pathlib, sys, time; "
@@ -1064,7 +1064,7 @@ class BoardTest(BoardCase):
         self.assertEqual([(item["timed_out"], item["recovered"]) for item in records],
                          [(True, True), (True, False)])
 
-    def test_closing_revalidates_only_when_the_update_can_affect_the_item(self):
+    def test_TECH_closing_revalidates_only_when_the_update_can_affect_the_item(self):
         state = {"id": "example"}
         commands = self.board.flow.cli.setdefault("commands", {})
         commands.pop("gate-static", None)
@@ -1082,7 +1082,7 @@ class BoardTest(BoardCase):
         with patch.object(self.board, "cli", side_effect=board_module.WorkflowError("timeout")):
             self.assertEqual(self.board.needs_revalidation(state, self.root, [], set())["reason"], "static_gate")
 
-    def test_a_base_that_only_registered_other_items_closes_without_revalidating(self):
+    def test_EJE_002_GIT_003_a_base_that_only_registered_other_items_closes_without_revalidating(self):
         self.act("start")
         self.act("approve")
         # The base registers another item in the index, which the item's branch changed too.
@@ -1097,7 +1097,7 @@ class BoardTest(BoardCase):
         self.assertEqual(state["stage"], "done", state.get("error"))
         self.assertIn("newer", [item["id"] for item in json.loads((self.root / INDEX).read_text())])
 
-    def test_the_resume_after_a_stopped_revalidation_repeats_it_not_the_approval(self):
+    def test_EJE_002_EJE_003_the_resume_after_a_stopped_revalidation_repeats_it_not_the_approval(self):
         self.act("start")
         self.act("approve")
         (self.root / "app.txt").write_text("base side", encoding="utf-8")
@@ -1124,7 +1124,7 @@ class BoardTest(BoardCase):
         self.assertEqual((events[0]["type"], events[0]["conflicts"]), ("base_moved", ["app.txt"]))
         self.assertEqual(state["stage"], "done", state.get("error"))
 
-    def test_an_update_left_unrevalidated_is_revalidated_before_closing(self):
+    def test_TECH_an_update_left_unrevalidated_is_revalidated_before_closing(self):
         self.board.flow.handoffs = {"evidence": "check-evidence"}
         head = self.git("rev-parse", "HEAD")
         (self.root / "base.txt").write_text("moved", encoding="utf-8")
@@ -1144,7 +1144,7 @@ class BoardTest(BoardCase):
         with patch.object(self.board, "behind", return_value=False):
             self.assertIsNone(self.board.follow_base(state, self.root, "implementation"))
 
-    def test_the_board_verifies_an_updated_candidate_itself_or_hands_it_over(self):
+    def test_TECH_the_board_verifies_an_updated_candidate_itself_or_hands_it_over(self):
         state = {"id": "example"}
         commands = self.board.flow.cli.setdefault("commands", {})
         commands.pop("verify-candidate", None)
@@ -1162,7 +1162,7 @@ class BoardTest(BoardCase):
             failed = self.board.reverify(state, self.root, "implementation")
         self.assertEqual((failed["reason"], failed["details"]), ("verification", "Standard gate failed"))
 
-    def test_the_quota_pause_lasts_until_the_reset_the_message_states(self):
+    def test_TECH_the_quota_pause_lasts_until_the_reset_the_message_states(self):
         now = datetime(2026, 12, 11, 16, 17, tzinfo=timezone.utc).timestamp()
         self.assertEqual(board_module.reset_from_message("claude: You've hit your 5-hour limit · resets 5:50pm (UTC)",
                                                          now),
@@ -1172,7 +1172,7 @@ class BoardTest(BoardCase):
         self.assertIsNone(board_module.reset_from_message("Cuota agotada", now))
         self.assertIsNone(board_module.reset_from_message("resets 5pm (Nowhere/Land)", now))
 
-    def test_implementation_approval_needs_no_agent(self):
+    def test_EJE_002_implementation_approval_needs_no_agent(self):
         self.act("start")
         self.act("approve")
         self.board.turn = board_module.Board.turn.__get__(self.board)
@@ -1183,7 +1183,7 @@ class BoardTest(BoardCase):
         progress = (self.root / "docs/features/archive/example/progress.md").read_text(encoding="utf-8")
         self.assertIn("Implementation approved on the board", progress)
 
-    def test_a_real_turn_runs_the_orchestrator_with_its_roles_and_resumes_its_session(self):
+    def test_EJE_001_a_real_turn_runs_the_orchestrator_with_its_roles_and_resumes_its_session(self):
         self.board.turn = board_module.Board.turn.__get__(self.board)
         self.board.args.executor = "claude"
         calls = []
@@ -1216,7 +1216,7 @@ class BoardTest(BoardCase):
         self.assertEqual((state["stage"], self.view()["status"]), ("design", "approval"))
         self.assertEqual(state["orchestrator"]["session"], "s-1")
 
-    def test_codex_and_claude_report_their_quota(self):
+    def test_TECH_codex_and_claude_report_their_quota(self):
         day = Path(self.board.codex_home) / "sessions" / time.strftime("%Y/%m/%d")
         day.mkdir(parents=True)
         limits = {"primary": {"used_percent": 96.0, "window_minutes": 300, "resets_at": 1795760349},
@@ -1241,7 +1241,7 @@ class BoardTest(BoardCase):
     def quota(self, percent, resets):
         self.board.quota = {"windows": [{"name": "5h", "percent": percent, "resets": resets}], "at": time.time()}
 
-    def test_claude_quota_comes_from_its_usage_endpoint_and_falls_back_to_the_stream(self):
+    def test_TECH_claude_quota_comes_from_its_usage_endpoint_and_falls_back_to_the_stream(self):
         self.board.args.executor = "claude"
         body = {"five_hour": {"utilization": 19.0, "resets_at": "2026-12-09T15:10:00.230983+00:00"},
                 "seven_day": {"utilization": 43.0, "resets_at": "2026-12-14T17:00:00Z"}, "seven_day_opus": None}
@@ -1293,7 +1293,7 @@ class BoardTest(BoardCase):
             self.board.read_quota(log)
         never.assert_not_called()
 
-    def test_claude_token_comes_from_its_credentials_and_expires(self):
+    def test_TECH_claude_token_comes_from_its_credentials_and_expires(self):
         folder = Path(self.temporary.name) / "claude-config"
         folder.mkdir()
         credentials = {"claudeAiOauth": {"accessToken": "abc", "expiresAt": 2_000_000_000_000}}
@@ -1304,7 +1304,7 @@ class BoardTest(BoardCase):
             self.assertEqual(function(now=1_900_000_000), "abc")
             self.assertIsNone(function(now=2_100_000_000))
 
-    def test_the_gate_holds_a_session_until_the_quota_resets(self):
+    def test_TECH_the_gate_holds_a_session_until_the_quota_resets(self):
         self.board.register("example")
         state = self.board.load("example")
         self.quota(96, time.time() + 600)
@@ -1325,7 +1325,7 @@ class BoardTest(BoardCase):
         self.board.wait_quota(state)
         self.assertNotIn("paused", self.board.load("example"))
 
-    def test_a_stage_that_runs_out_of_quota_pauses_and_resumes(self):
+    def test_EJE_003_a_stage_that_runs_out_of_quota_pauses_and_resumes(self):
         def exhausted(state, event):
             raise board_module.WorkflowError("codex exec: You've hit your usage limit. Try again at 17:32.")
 
@@ -1346,7 +1346,7 @@ class BoardTest(BoardCase):
         self.assertNotIn("example", self.board.timers)
         self.assertFalse(self.board.resume_now)
 
-    def test_the_user_pauses_a_stage_now_and_resumes_it(self):
+    def test_EJE_003_the_user_pauses_a_stage_now_and_resumes_it(self):
         def stuck_agent(state, event):
             output = board_module.stream([sys.executable, "-c", "import time; time.sleep(30)"], Path(state["path"]),
                                          60, self.board.store / "example.agent.jsonl")
@@ -1381,7 +1381,7 @@ class BoardTest(BoardCase):
         self.assertNotIn("paused", state)
         self.assertFalse(self.board.resume_now)
 
-    def test_a_pause_after_the_session_lets_it_finish_and_stops_before_the_next(self):
+    def test_EJE_003_a_pause_after_the_session_lets_it_finish_and_stops_before_the_next(self):
         started, release, sessions = threading.Event(), threading.Event(), []
 
         def two_sessions(state, event):
@@ -1407,7 +1407,7 @@ class BoardTest(BoardCase):
         with self.assertRaises(board_module.WorkflowError):
             self.board.pause("example", "step")
 
-    def test_the_user_keeps_a_quota_pause_until_resuming_it(self):
+    def test_TECH_the_user_keeps_a_quota_pause_until_resuming_it(self):
         def exhausted(state, event):
             raise board_module.WorkflowError("codex exec: You've hit your usage limit. Try again at 17:32.")
 
@@ -1422,7 +1422,7 @@ class BoardTest(BoardCase):
         with self.assertRaises(board_module.WorkflowError):
             self.board.pause("other", "now")
 
-    def test_operator_access_levels_map_to_each_executor(self):
+    def test_TECH_operator_access_levels_map_to_each_executor(self):
         dirs = [self.board.root]
         args, env = board_module.bot_access("codex", "read", dirs)
         self.assertEqual((args, env), (["-c", 'sandbox_mode="read-only"'], None))
@@ -1441,7 +1441,7 @@ class BoardTest(BoardCase):
         self.assertEqual((permission["bash"]["brew*"], permission["external_directory"]["*"]), ("deny", "deny"))
         self.assertEqual(board_module.bot_access("opencode", "full", dirs)[0], [])
 
-    def test_a_role_can_be_denied_reading_files(self):
+    def test_TECH_a_role_can_be_denied_reading_files(self):
         # The validator of a visual feature must not read images: OpenCode gets read rules after any broader one.
         manifest = json.loads((FLOW / "assets/workflow.json").read_text(encoding="utf-8"))
         self.assertIn("*.png", manifest["roles"]["validator"]["deny_read"])
@@ -1452,7 +1452,7 @@ class BoardTest(BoardCase):
         self.assertIn("deny", permission["external_directory"].values())
         self.assertIsNone(board_module.opencode_environment(None))
 
-    def test_the_operator_chats_asks_for_access_and_holds_the_board(self):
+    def test_TECH_the_operator_chats_asks_for_access_and_holds_the_board(self):
         bot, calls, release = self.board.bot, [], threading.Event()
 
         def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None,
@@ -1502,7 +1502,7 @@ class BoardTest(BoardCase):
             self.assertEqual((bot.view()["messages"], bot.view()["level"]), ([], "board"))
             self.assertTrue((bot.folder / f"{old}.json").exists())
 
-    def test_maintenance_holds_quota_resumes_but_not_the_operator(self):
+    def test_TECH_maintenance_holds_quota_resumes_but_not_the_operator(self):
         self.board.maintenance = True
         self.addCleanup(lambda: [timer.cancel() for timer in self.board.timers.values()])
         self.board.auto_resume("example")
@@ -1511,7 +1511,7 @@ class BoardTest(BoardCase):
         self.board.jobs["example"].result()
         self.assertEqual(self.board.load("example")["stage"], "design")
 
-    def test_the_user_decides_about_a_running_session_past_the_threshold(self):
+    def test_TECH_the_user_decides_about_a_running_session_past_the_threshold(self):
         log = self.board.store / "example.agent.jsonl"
         self.quota(96, time.time() + 600)
         self.board.check_quota("example", log, 0)
@@ -1530,7 +1530,7 @@ class BoardTest(BoardCase):
         with self.assertRaises(board_module.WorkflowError):
             self.board.quota_choice("example", "stop")
 
-    def test_executors_receive_the_model_and_effort(self):
+    def test_TECH_executors_receive_the_model_and_effort(self):
         seen = []
 
         def stream(args, cwd, timeout, log, stdin=None, env=None, recover=None):
@@ -1556,7 +1556,7 @@ class BoardTest(BoardCase):
         self.assertEqual(claude[claude.index("--model") + 1:claude.index("--model") + 4], ["haiku", "--effort", "medium"])
         self.assertFalse(any("model=" in part for part in seen[3]))
 
-    def test_an_item_waiting_for_the_user_frees_its_slot_and_resumes_first_in_the_queue(self):
+    def test_TECH_an_item_waiting_for_the_user_frees_its_slot_and_resumes_first_in_the_queue(self):
         release = threading.Event()
         seen = []
 
@@ -1593,7 +1593,7 @@ class BoardTest(BoardCase):
         finally:
             release.set()
 
-    def test_the_board_rejects_a_manifest_it_cannot_run(self):
+    def test_CON_001_the_board_rejects_a_manifest_it_cannot_run(self):
         flow = Path(self.temporary.name) / "skills/feature-flow"
         for folder in ("scripts", "assets", "references"):
             (flow / folder).mkdir(parents=True)
@@ -1624,7 +1624,7 @@ class BoardTest(BoardCase):
             with self.assertRaisesRegex(board_module.WorkflowError, message):
                 board_module.Manifest(flow)
 
-    def test_a_contract_9_manifest_gets_its_edges_from_the_lane_branches_and_repair(self):
+    def test_CON_001_a_contract_9_manifest_gets_its_edges_from_the_lane_branches_and_repair(self):
         legacy = board_module.legacy_edges({
             "nodes": [{"id": "a"}, {"id": "b"}, {"id": "x", "branch": {"after": "a", "from": ["a"], "to": ["b"]}},
                       {"id": "c"}],
@@ -1634,7 +1634,7 @@ class BoardTest(BoardCase):
                          [("a", "b", "next"), ("b", "c", "next"), ("a", "x", "optional"), ("x", "b", "optional"),
                           ("c", "b", "repair")])
 
-    def test_optional_nodes_branch_off_the_main_lane(self):
+    def test_CON_001_optional_nodes_branch_off_the_main_lane(self):
         nodes = {node["id"]: node for node in self.board.snapshot()["nodes"]}
         self.assertEqual([ident for ident, node in nodes.items() if "branch" not in node],
                          ["propuesta", "delta", "plan", "aprobacion", "implementacion", "validacion", "revision", "cierre"])
@@ -1655,7 +1655,7 @@ class BoardTest(BoardCase):
         self.assertEqual((self.board.flow.node_avatar("implementacion"), self.board.flow.repair_shown),
                          ("developer", "implementacion"))
 
-    def test_agent_streams_become_readable_steps(self):
+    def test_TECH_agent_streams_become_readable_steps(self):
         roles = {}
         opencode = board_module.parse_agent_line("opencode", {
             "type": "tool_use", "timestamp": 1000_000, "part": {"tool": "subagent", "state": {
@@ -1683,7 +1683,7 @@ class BoardTest(BoardCase):
         self.assertEqual(board_module.child_steps(export, "Validador", 1000)[0]["what"], "Lee AnalisisView.swift")
         self.assertEqual(board_module.child_steps(export, "Validador", 3000), [])
 
-    def test_agent_activity_keeps_long_multiline_text_and_commands(self):
+    def test_TECH_agent_activity_keeps_long_multiline_text_and_commands(self):
         command = "printf '%s' " + "x" * 200 + "\nls /tmp"
         message = "Estoy comprobando " + "x" * 200 + "\nSegunda línea."
         content = [
@@ -1707,7 +1707,7 @@ class BoardTest(BoardCase):
                          for step in board_module.parse_agent_line(executor, event, 0, {})]
                 self.assertEqual(steps, ["Ejecuta " + command, "Escribe: " + message])
 
-    def test_agent_feed_drives_the_board(self):
+    def test_TECH_agent_feed_drives_the_board(self):
         self.board.register("example")
         state = self.board.load("example")
         state.update(running="design:approve", started=time.time() - 1, start_node="implementacion")
@@ -1735,7 +1735,7 @@ class BoardTest(BoardCase):
                          ["Lanza al implementador: Implementer phase 1", "Lanza al validador: Independent validation"])
 
 
-    def test_the_planner_launched_again_shows_on_the_plan(self):
+    def test_TECH_the_planner_launched_again_shows_on_the_plan(self):
         self.board.register("example")
         state = self.board.load("example")
         state.update(running="start", started=time.time() - 1)
@@ -1767,7 +1767,7 @@ class OrchestratorTest(BoardCase):
             return result("approval", gate=gate, summary="## Resumen", **fields)
         return turn
 
-    def test_a_system_command_waits_for_the_users_permit(self):
+    def test_TECH_a_system_command_waits_for_the_users_permit(self):
         self.script = [lambda state, event: result("user", question="Falta jq. ¿Lo instalo con Homebrew?",
                                                    options="Instalar\nNo instalar", command="brew install jq")]
         self.act("start")
@@ -1783,7 +1783,7 @@ class OrchestratorTest(BoardCase):
         with self.assertRaises(board_module.WorkflowError):
             self.board.act("example", "allow")
 
-    def test_an_exhausted_budget_asks_before_the_next_turn(self):
+    def test_TECH_an_exhausted_budget_asks_before_the_next_turn(self):
         self.act("start")
         state = self.board.load("example")
         state["launches"] = self.board.flow.budgets["role_launches"]
@@ -1798,7 +1798,7 @@ class OrchestratorTest(BoardCase):
         self.assertEqual((state["budget_extensions"], self.board.budget_left(state)["role_launches"]),
                          (1, self.board.flow.budgets["role_launches"]))
 
-    def test_a_result_the_board_cannot_apply_goes_back_to_the_same_session(self):
+    def test_EJE_001_a_result_the_board_cannot_apply_goes_back_to_the_same_session(self):
         self.script = [lambda state, event: result("done", summary="Hecho"),
                        lambda state, event: result("close"),
                        self.approval()]
@@ -1809,7 +1809,7 @@ class OrchestratorTest(BoardCase):
         self.assertIn("only valid after the user approved the implementation", self.calls[2][1])
         self.assertEqual((state["stage"], self.view()["status"]), ("design", "approval"))
 
-    def test_the_board_stops_a_turn_that_broke_its_ownership(self):
+    def test_GIT_002_the_board_stops_a_turn_that_broke_its_ownership(self):
         for change, message in (
                 (lambda path: (path / "docs/specs").mkdir(parents=True) or
                  (path / "docs/specs/example.md").write_text("# Spec\n"), "Solo el cierre puede cambiar"),
@@ -1830,14 +1830,14 @@ class OrchestratorTest(BoardCase):
                 self.assertIn(message, state["error"])
                 self.assertEqual(self.view(feature)["status"], "error")
 
-    def test_an_automatic_gate_is_approved_by_the_board_after_its_checks(self):
+    def test_EJE_002_an_automatic_gate_is_approved_by_the_board_after_its_checks(self):
         self.board.update_settings({"mode": "review"})
         state = self.act("start")
         self.assertEqual([kind for kind, _ in self.calls], ["start", "approve"])
         self.assertEqual((state["stage"], self.view()["status"]), ("implementation", "approval"))
         self.assertTrue((Path(state["path"]) / "app.txt").exists())
 
-    def test_the_orchestrator_adopts_an_item_an_earlier_board_started(self):
+    def test_EJE_001_the_orchestrator_adopts_an_item_an_earlier_board_started(self):
         self.board.turn = board_module.Board.turn.__get__(self.board)
         self.board.register("example")
         state = self.board.load("example")
@@ -1859,7 +1859,7 @@ class OrchestratorTest(BoardCase):
         self.assertTrue(state["orchestrator"]["adopted"])
         self.assertNotIn("error", state)
 
-    def test_the_card_shows_the_character_of_whoever_works(self):
+    def test_TECH_the_card_shows_the_character_of_whoever_works(self):
         self.board.args.executor = "claude"
         self.board.register("example")
         state = self.board.load("example")
@@ -1886,7 +1886,7 @@ class OrchestratorTest(BoardCase):
         self.assertEqual(flow.orchestrator["avatar"], "conductor")
         self.assertNotEqual(flow.roles["validator"]["avatar"], "conductor")
 
-    def test_codex_subagent_launches_come_from_the_guard_log(self):
+    def test_TECH_codex_subagent_launches_come_from_the_guard_log(self):
         # codex exec --json reports no subagent launch, but the guard sees each subagent's name on its tool calls.
         self.board.args.executor = "codex"
         self.board.register("example")
@@ -1940,7 +1940,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         return subprocess.Popen([sys.executable, "-c", CHILD, str(SCRIPT), str(self.board.store), *args],
                                 stdout=subprocess.PIPE, text=True)
 
-    def test_an_unexpected_exception_ends_in_error_never_running(self):
+    def test_TECH_an_unexpected_exception_ends_in_error_never_running(self):
         for error in (KeyError("passed"), TypeError("unsupported operand")):
             with self.subTest(error=type(error).__name__):
                 def broken(state, event, error=error):
@@ -1958,7 +1958,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
                 self.assertEqual(self.view(feature)["status"], "error")
                 self.board.settings["limit"] = 2
 
-    def test_the_done_callback_reconciles_a_stage_that_left_its_item_running(self):
+    def test_TECH_the_done_callback_reconciles_a_stage_that_left_its_item_running(self):
         with patch.object(board_module.Board, "release", return_value=None):
             with patch.object(board_module.Board, "end_run", return_value=None):
                 self.board.act("example", "start")
@@ -1969,7 +1969,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         self.assertNotIn("running", state)
         self.assertEqual((state["reason"], state["attempts"][-1]["outcome"]), ("orphaned", "interrupted"))
 
-    def test_a_killed_executor_is_reconciled_by_the_watch_without_restarting(self):
+    def test_TECH_a_killed_executor_is_reconciled_by_the_watch_without_restarting(self):
         self.board.register("example")
         child = self.child("example", "hold")
         self.addCleanup(child.kill)
@@ -1992,7 +1992,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         # The checkpoint is kept, so Retry continues from the last step.
         self.assertEqual(state["checkpoint"]["step"], "implementacion")
 
-    def test_e3_a_live_stage_is_never_recovered_nor_released(self):
+    def test_TECH_e3_a_live_stage_is_never_recovered_nor_released(self):
         self.serve()
         self.act("start")
         child = self.child("example", "hold")
@@ -2009,7 +2009,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         self.assertEqual(len(self.calls), calls)
         self.assertNotIn("example", [ident for ident, job in self.board.jobs.items() if not job.done()])
 
-    def test_e4_an_orphan_after_sigkill_is_released_and_recovered(self):
+    def test_TECH_e4_an_orphan_after_sigkill_is_released_and_recovered(self):
         self.serve()
         self.act("start")
         child = self.child("example", "hold")
@@ -2031,7 +2031,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         self.assertEqual(self.calls[-1][0], "approve")
         self.assertEqual(self.recovery()["stage"], "implementation")
 
-    def test_release_frees_a_running_item_without_lease(self):
+    def test_TECH_release_frees_a_running_item_without_lease(self):
         self.serve()
         self.act("start")
         child = self.child("example", "hold")
@@ -2048,7 +2048,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         self.assertEqual(self.http("POST", "/api/features/example/release", {"expect_rev": body["transition_rev"]})[0],
                          409)
 
-    def test_e8_compare_and_swap_and_rollback(self):
+    def test_TECH_e8_compare_and_swap_and_rollback(self):
         self.serve()
         self.act("start")
         view = self.recovery()
@@ -2077,7 +2077,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         events = [json.loads(line) for line in self.board.ledger.journal("example").read_text().splitlines()]
         self.assertEqual((events[-1]["type"], events[-1]["to_rev"]), ("rollback", view["rev"]))
 
-    def test_a_running_item_whose_lease_stopped_beating_is_orphaned(self):
+    def test_TECH_a_running_item_whose_lease_stopped_beating_is_orphaned(self):
         self.board.register("example")
         state = self.board.load("example")
         state.update(running="design:approve", started=time.time())
@@ -2087,7 +2087,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         self.assertEqual(len(self.board.reconcile()), 1)
         self.assertEqual(self.board.load("example")["reason"], "orphaned")
 
-    def test_two_writers_lose_nothing_and_never_corrupt_the_state(self):
+    def test_TECH_two_writers_lose_nothing_and_never_corrupt_the_state(self):
         self.board.register("example")
         children = [self.child("example", name, "150") for name in ("first", "second")]
         for n in range(150):
@@ -2102,7 +2102,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         self.assertEqual([json.loads(line)["rev"] for line in journal], list(range(1, state["rev"] + 1)))
         self.assertEqual(list(self.board.store.glob("*.tmp")), [])
 
-    def test_a_stale_copy_never_undoes_another_writer(self):
+    def test_TECH_a_stale_copy_never_undoes_another_writer(self):
         self.board.register("example")
         stale = self.board.load("example")
         other = self.board.load("example")
@@ -2118,7 +2118,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         with self.assertRaises(board_module.StaleState):
             self.board.ledger.transition("example", lambda state: state, {"type": "x"}, expect_rev=state["rev"] - 1)
 
-    def test_a_corrupt_snapshot_is_rebuilt_from_the_journal(self):
+    def test_TECH_a_corrupt_snapshot_is_rebuilt_from_the_journal(self):
         self.board.register("example")
         state = self.board.load("example")
         state.update(error="kept", stage="design")
@@ -2131,7 +2131,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         self.assertEqual(self.board.load("example"), expected)
         self.assertEqual(self.view()["id"], "example")
 
-    def test_pausing_an_orphan_pauses_it_at_once(self):
+    def test_TECH_pausing_an_orphan_pauses_it_at_once(self):
         self.board.register("example")
         state = self.board.load("example")
         state.update(running="design:approve", started=time.time())
@@ -2144,7 +2144,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         self.assertEqual(state["attempts"][-1]["outcome"], "interrupted")
         self.assertEqual(self.view()["status"], "paused")
 
-    def test_an_old_running_state_without_rev_is_migrated_and_reconciled(self):
+    def test_TECH_an_old_running_state_without_rev_is_migrated_and_reconciled(self):
         self.board.register("example")
         path = self.board.load("example")["path"]
         self.board.ledger.journal("example").unlink()
@@ -2171,7 +2171,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
 
 
 class VerificationAttemptsTest(unittest.TestCase):
-    def test_old_partial_and_jsonl_attempts_get_an_explicit_outcome(self):
+    def test_TECH_old_partial_and_jsonl_attempts_get_an_explicit_outcome(self):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / "verification-attempts.json").write_text(json.dumps([
@@ -2188,7 +2188,7 @@ class VerificationAttemptsTest(unittest.TestCase):
 
 
 class KillTreeTest(unittest.TestCase):
-    def test_a_group_that_refuses_killpg_still_stops_the_process(self):
+    def test_TECH_a_group_that_refuses_killpg_still_stops_the_process(self):
         process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
         original = board_module.os.killpg
         def refuse(*_):
@@ -2202,7 +2202,7 @@ class KillTreeTest(unittest.TestCase):
 
 
 class AmendTest(unittest.TestCase):
-    def test_only_an_approved_contract_can_be_amended(self):
+    def test_TECH_only_an_approved_contract_can_be_amended(self):
         workflow = FLOW / "scripts/workflow.py"
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -2226,7 +2226,7 @@ class AmendTest(unittest.TestCase):
 
 
 class ContextTest(unittest.TestCase):
-    def test_context_keeps_what_each_role_needs(self):
+    def test_TECH_context_keeps_what_each_role_needs(self):
         workflow = FLOW / "scripts/workflow.py"
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -2281,7 +2281,7 @@ GUARD = SCRIPT.parent / "read_guard.py"
 class KnownErrorTest(unittest.TestCase):
     """Errors the board handles without a diagnostician session."""
 
-    def test_known_errors_are_classified(self):
+    def test_TECH_known_errors_are_classified(self):
         known = board_module.known_error
         approval = ("codex --ask-for-approval: WARNING: This thread is configured to ask a human for approval. "
                     "`codex exec` runs non-interactively")
@@ -2295,7 +2295,7 @@ class KnownErrorTest(unittest.TestCase):
         self.assertEqual(board_module.error_signature("lock 1234 at abcdef0123"),
                          board_module.error_signature("lock 98 at 0123456789ab"))
 
-    def test_only_an_old_lock_inside_git_is_removed(self):
+    def test_TECH_only_an_old_lock_inside_git_is_removed(self):
         with tempfile.TemporaryDirectory() as folder:
             lock = Path(folder) / ".git" / "index.lock"
             lock.parent.mkdir()
@@ -2312,7 +2312,7 @@ class KnownErrorTest(unittest.TestCase):
             os.utime(outside, (old, old))
             self.assertFalse(board_module.remove_stale_lock(f"Unable to create '{outside}': File exists", Path(folder)))
 
-    def test_metrics_summarize_each_item(self):
+    def test_TECH_metrics_summarize_each_item(self):
         with tempfile.TemporaryDirectory() as folder:
             store = Path(folder)
             rows = [{"action": "start", "step_started": 10, "node": "delta", "resumed": False},
@@ -2352,7 +2352,7 @@ class ReadGuardTest(unittest.TestCase):
                                 encoding="utf-8", env={**os.environ, "FEATURE_BOARD_GUARD": json.dumps(self.config)})
         return result.returncode, result.stderr.strip()
 
-    def test_the_board_owns_git_specs_and_system_commands(self):
+    def test_TECH_the_board_owns_git_specs_and_system_commands(self):
         self.config.update(block_git=True, protected=["docs/specs/"], system=["brew", "sudo", "npm install -g"],
                            setup=["npm install -g pnpm@9"], permits=str(self.root / "permits"))
         shell = lambda command: self.guard("Bash", {"command": command})
@@ -2378,7 +2378,7 @@ class ReadGuardTest(unittest.TestCase):
         self.assertEqual(shell("brew install jq")[0], 0)
         self.assertEqual(shell("brew install jq")[0], 2)
 
-    def test_each_subagent_gets_its_roles_read_limits(self):
+    def test_TECH_each_subagent_gets_its_roles_read_limits(self):
         self.config.update(max_lines=0, deny_read=[], roles={"validator": {"max_lines": 250, "deny_read": ["*.png"]}})
         self.assertEqual(self.guard("Read", {"file_path": "big.swift"})[0], 0)
         self.assertEqual(self.guard("Read", {"file_path": "shot.png"})[0], 0)
@@ -2386,7 +2386,7 @@ class ReadGuardTest(unittest.TestCase):
         self.assertEqual(self.guard("Read", {"file_path": "shot.png"}, agent="validator")[0], 2)
         self.assertEqual(self.guard("Read", {"file_path": "big.swift"}, agent="implementer")[0], 0)
 
-    def test_reads_of_a_big_file_need_a_range(self):
+    def test_TECH_reads_of_a_big_file_need_a_range(self):
         code, reason = self.guard("Read", {"file_path": "big.swift"})
         self.assertEqual(code, 2)
         self.assertIn("big.swift has 400 lines", reason)
@@ -2399,7 +2399,7 @@ class ReadGuardTest(unittest.TestCase):
         entry = json.loads((self.root / "guard.jsonl").read_text(encoding="utf-8"))
         self.assertEqual((entry["tool"], entry["blocked"]), ("Read", True))
 
-    def test_an_empty_range_and_a_whole_file_just_over_the_limit_are_allowed(self):
+    def test_TECH_an_empty_range_and_a_whole_file_just_over_the_limit_are_allowed(self):
         (self.root / "empty.md").write_text("", encoding="utf-8")
         for _ in range(2):
             self.assertEqual(self.guard("Read", {"file_path": "empty.md"})[0], 0)
@@ -2409,7 +2409,7 @@ class ReadGuardTest(unittest.TestCase):
         self.assertEqual(self.guard("Read", {"file_path": "near.md"})[0], 0)
         self.assertEqual(self.guard("Read", {"file_path": "near.md", "limit": 290})[0], 2)
 
-    def test_lines_already_read_are_not_read_again_until_the_file_changes(self):
+    def test_TECH_lines_already_read_are_not_read_again_until_the_file_changes(self):
         self.assertEqual(self.guard("Read", {"file_path": "big.swift", "offset": 1, "limit": 100})[0], 0)
         code, reason = self.guard("Read", {"file_path": "big.swift", "offset": 10, "limit": 20})
         self.assertEqual(code, 2)
@@ -2421,7 +2421,7 @@ class ReadGuardTest(unittest.TestCase):
         os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 10_000_000))
         self.assertEqual(self.guard("Read", {"file_path": "big.swift", "offset": 10, "limit": 20})[0], 0)
 
-    def test_shell_commands_that_print_files_follow_the_same_rules(self):
+    def test_TECH_shell_commands_that_print_files_follow_the_same_rules(self):
         self.assertEqual(self.guard("Bash", {"command": "cat big.swift"})[0], 2)
         self.assertEqual(self.guard("Bash", {"command": f"cd {self.root} && nl -ba big.swift"})[0], 2)
         self.assertEqual(self.guard("Bash", {"command": "nl -ba big.swift | sed -n '10,40p'"})[0], 0)
@@ -2435,7 +2435,7 @@ class ReadGuardTest(unittest.TestCase):
                         "cat small.swift", "grep -c x big.swift && echo 'unbalanced"):
             self.assertEqual(self.guard("Bash", {"command": command})[0], 0, command)
 
-    def test_a_role_may_be_kept_from_reading_images(self):
+    def test_TECH_a_role_may_be_kept_from_reading_images(self):
         code, reason = self.guard("Read", {"file_path": "shot.png"})
         self.assertEqual(code, 2)
         self.assertIn("may not read shot.png", reason)
@@ -2456,7 +2456,7 @@ class ReadGuardTest(unittest.TestCase):
         (self.root / "big.png").write_bytes(b"\x89PNG\r\n\x1a\n\0" + b"\n" * 600)
         self.assertEqual(self.guard("Read", {"file_path": "big.png"})[0], 0)
 
-    def test_each_executor_runs_the_guard_before_its_tools(self):
+    def test_TECH_each_executor_runs_the_guard_before_its_tools(self):
         result = {"stage": "done", "summary": "", "subject": ""}
         seen = {}
 
@@ -2499,7 +2499,7 @@ class ReadGuardTest(unittest.TestCase):
         config = json.loads(seen["claude"][1]["FEATURE_BOARD_GUARD"])
         self.assertEqual((config["max_lines"], config["deny_read"], config["protect_backend"]), (0, [], True))
 
-    def test_without_settings_or_with_unknown_payloads_it_allows(self):
+    def test_TECH_without_settings_or_with_unknown_payloads_it_allows(self):
         self.config = {}
         self.assertEqual(self.guard("Read", {"file_path": "big.swift"})[0], 0)
         result = subprocess.run([sys.executable, str(GUARD)], input="not json", capture_output=True, encoding="utf-8")
@@ -2620,7 +2620,7 @@ class CliAdapterTest(unittest.TestCase):
             self.run_fake(executor, scenario, resume)
         return raised.exception
 
-    def test_quota_after_an_approval_warning_pauses_in_the_same_session(self):
+    def test_TECH_quota_after_an_approval_warning_pauses_in_the_same_session(self):
         for executor in ("codex", "claude", "opencode"):
             failure = self.failure(executor, "quota", resume="saved-1")
             self.assertEqual(failure.kind, "quota", executor)
@@ -2630,18 +2630,18 @@ class CliAdapterTest(unittest.TestCase):
             self.assertTrue(str(failure).startswith(f"{executor}: You've hit your usage limit"), str(failure))
         self.assertTrue(any("stderr_noise" in row for row in self.metrics()))
 
-    def test_a_valid_result_wins_over_exit_1(self):
+    def test_TECH_a_valid_result_wins_over_exit_1(self):
         for executor in ("codex", "claude", "opencode"):
             result, _ = self.run_fake(executor, "exit1")
             self.assertEqual(result["outcome"], "done", executor)
         self.assertEqual(sum("exit_anomaly" in row for row in self.metrics()), 3)
 
-    def test_a_late_result_is_accepted(self):
+    def test_TECH_a_late_result_is_accepted(self):
         result, session = self.run_fake("codex", "late", timeout=2)
         self.assertEqual((result["outcome"], session), ("done", "thread-1"))
         self.assertTrue(any((row.get("exit_anomaly") or {}).get("late") for row in self.metrics()))
 
-    def test_network_errors_resume_the_same_session_up_to_three_times(self):
+    def test_TECH_network_errors_resume_the_same_session_up_to_three_times(self):
         for executor in ("codex", "claude", "opencode"):
             result, session = self.run_fake(executor, "network|network|ok", resume="s-7")
             self.assertEqual((result["outcome"], session), ("done", "s-7"), executor)
@@ -2649,14 +2649,14 @@ class CliAdapterTest(unittest.TestCase):
         self.assertEqual(self.failure("codex", "network", resume="s-7").kind, "network")
         self.assertEqual(len(self.calls()), 4)
 
-    def test_a_lost_session_restarts_in_a_new_one(self):
+    def test_TECH_a_lost_session_restarts_in_a_new_one(self):
         for executor in ("codex", "claude", "opencode"):
             result, session = self.run_fake(executor, "lost|ok", resume="gone")
             self.assertEqual(result["outcome"], "done", executor)
             self.assertNotEqual(session, "gone")
             self.assertNotIn("gone", self.calls()[1])
 
-    def test_an_approval_request_restarts_once_without_approvals(self):
+    def test_TECH_an_approval_request_restarts_once_without_approvals(self):
         result, session = self.run_fake("codex", "approval|ok", resume="t-1")
         self.assertEqual(result["outcome"], "done")
         retry = self.calls()[1]
@@ -2665,13 +2665,13 @@ class CliAdapterTest(unittest.TestCase):
         self.assertEqual(self.failure("codex", "approval").kind, "approval_required")
         self.assertEqual(len(self.calls()), 2)
 
-    def test_the_stderr_approval_warning_alone_is_noise(self):
+    def test_TECH_the_stderr_approval_warning_alone_is_noise(self):
         self.assertEqual(self.failure("codex", "crash").kind, "crash")
         failure = self.failure("codex", "crash")
         self.assertNotIn("approval", str(failure))
         self.assertIn("panic: something broke", str(failure))
 
-    def test_a_result_off_the_schema_is_asked_again_in_the_same_session(self):
+    def test_TECH_a_result_off_the_schema_is_asked_again_in_the_same_session(self):
         for executor in ("codex", "claude"):
             result, session = self.run_fake(executor, "bad|ok")
             self.assertEqual(result["outcome"], "done", executor)
@@ -2680,7 +2680,7 @@ class CliAdapterTest(unittest.TestCase):
         self.assertEqual(self.failure("claude", "bad").kind, "bad_result")
         self.assertEqual(len(self.calls()), 2)
 
-    def test_a_board_stage_that_runs_out_of_quota_keeps_its_session(self):
+    def test_TECH_a_board_stage_that_runs_out_of_quota_keeps_its_session(self):
         failure = board_module.AgentFailure({"session": "t-9", "result": None, "exit": 1, "failure":
                                              board_module.agent_failure("quota", "codex", "You've hit your usage limit")})
         board = SimpleNamespace(stopping=set(), read_quota=lambda: None, over_quota=lambda: None)

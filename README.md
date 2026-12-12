@@ -175,6 +175,6 @@ El [harness](AGENTS.md) reúne el brief, las especificaciones vigentes y el fluj
 Indica a la suite la ruta de un checkout compatible de Project Workflow. Las pruebas crean repositorios temporales y simulan las sesiones del agente.
 
 ```bash
-python -B scripts/test-feature-board.py /ruta/project-workflow-skills/plugins/project-workflow/skills/feature-flow
-python -B scripts/test-board-server.py /ruta/project-workflow-skills/plugins/project-workflow/skills/feature-flow
+python -B scripts/test_feature_board.py /ruta/project-workflow-skills/plugins/project-workflow/skills/feature-flow
+python -B scripts/test_board_server.py /ruta/project-workflow-skills/plugins/project-workflow/skills/feature-flow
 ```

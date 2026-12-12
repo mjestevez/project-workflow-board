@@ -14,6 +14,6 @@ if [[ ! -f "$workflow/assets/workflow.json" ]]; then
 fi
 
 status=0
-"$python_bin" -B scripts/test-feature-board.py "$workflow" || status=$?
-"$python_bin" -B scripts/test-board-server.py "$workflow" || status=$?
+"$python_bin" -B scripts/test_feature_board.py "$workflow" || status=$?
+"$python_bin" -B scripts/test_board_server.py "$workflow" || status=$?
 exit "$status"
