@@ -21,7 +21,7 @@ Necesitas Git, Python 3.9 o posterior y la CLI del agente instalada y autenticad
 ### Codex
 
 ```powershell
-codex plugin marketplace add mjestevez/workflow-board
+codex plugin marketplace add mjestevez/project-workflow-board
 codex plugin add feature-board@mjestevez-workflow-board
 ```
 
@@ -30,7 +30,7 @@ Si usabas la copia del marketplace anterior, retira esa instalación con `codex 
 ### Claude Code
 
 ```bash
-claude plugin marketplace add mjestevez/workflow-board
+claude plugin marketplace add mjestevez/project-workflow-board
 claude plugin install feature-board@mjestevez-workflow-board
 ```
 
@@ -38,13 +38,13 @@ Si usabas la copia anterior, ejecuta `claude plugin uninstall feature-board@mjes
 
 ### OpenCode 2
 
-Clona `https://github.com/mjestevez/workflow-board.git` y añade la ruta absoluta de las skills del tablero a la lista `skills` de `opencode.json(c)`. Añade también la carpeta de tus propias skills si quieres poder invocarlas desde el chat.
+Clona `https://github.com/mjestevez/project-workflow-board.git` y añade la ruta absoluta de las skills del tablero a la lista `skills` de `opencode.json(c)`. Añade también la carpeta de tus propias skills si quieres poder invocarlas desde el chat.
 
 ```json
 {
   "skills": [
     "/ruta/mis-flujos/skills",
-    "/ruta/workflow-board/plugins/feature-board/skills"
+    "/ruta/project-workflow-board/plugins/feature-board/skills"
   ]
 }
 ```
@@ -73,7 +73,7 @@ skills/
 5. **Entrega el control al tablero.** En el `SKILL.md` de entrada, indica al agente que invoque `feature-board` con la ruta absoluta de `doc-flow`. Para arrancarlo desde la terminal, ejecuta este comando en el checkout del proyecto.
 
 ```bash
-python /ruta/workflow-board/plugins/feature-board/skills/feature-board/scripts/feature-board.py --workflow /ruta/mis-flujos/skills/doc-flow --executor codex --base main --browser open
+python /ruta/project-workflow-board/plugins/feature-board/skills/feature-board/scripts/feature-board.py --workflow /ruta/mis-flujos/skills/doc-flow --executor codex --base main --browser open
 ```
 
 Elige la rama base de tu proyecto y el ejecutor que uses (`codex`, `claude` u `opencode`). Añade `--push` si la política del proyecto publica la rama después de integrar. Puedes cerrar el servidor con **Cerrar tablero** o con el subcomando `stop` desde el mismo checkout. [Opciones del tablero](plugins/feature-board/skills/feature-board/references/feature-board.md)
