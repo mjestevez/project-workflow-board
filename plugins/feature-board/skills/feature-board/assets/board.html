@@ -218,6 +218,12 @@ iframe { width: 100%; height: 70vh; border: 1px solid var(--line); border-radius
 }
 @keyframes robot-tilt { 25% { transform: rotate(-5deg); } 50% { transform: translateY(.5px); } 75% { transform: none; } }
 @keyframes hover-head { 50% { transform: translateY(.5px); } 75% { transform: none; } }
+.buddy .music-note { fill: var(--first); }
+@media (prefers-reduced-motion: no-preference) {
+  .buddy .music-note { animation: note-rise 1.2s steps(4) infinite, note-colour 3.6s step-end infinite; animation-delay: var(--offset); }
+}
+@keyframes note-rise { to { transform: translateY(-4px); } }
+@keyframes note-colour { 33.333% { fill: var(--second); } 66.667% { fill: var(--third); } }
 /* The operator: a chat with the robot that fixes what blocks the board. */
 .bot-open { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 6px; font-size: var(--label); }
 .bot-open .buddy, .bot h2 .buddy { position: static; display: block; width: 26px; height: 26px; }
@@ -604,8 +610,6 @@ function expressions(look = gaze) {
   };
 }
 
-const baton = [[[15, 11, "Y"], [15, 12, "W"], [15, 13, "W"]],
-  [[17, 11, "Y"], [16, 12, "W"], [15, 13, "W"]], [[17, 13, "Y"], [16, 13, "W"], [15, 13, "W"]]];
 const stamp = [11, 12, 11].map((y, i) => [...gaze(0, true), ...line(10, y, 2, "R"),
   ...line(9, y + 1, 4, "F"), ...(i === 2 ? line(9, 14, 4, "R") : [])]);
 
@@ -798,6 +802,44 @@ function radar(n) {
     [8, 14, "W"], [10, 13, "Y"], ...[1, 2, 3].map((r) => [8 + r * dx, 14 + r * dy, "C"]),
   ];
 }
+
+// Each side cycles through three roles, one colour per bar.
+function orchestraNotes() {
+  const note = (x, colours, delay) => `<g transform="translate(${x} 3)"><path class="music-note"
+    style="--offset:${delay}s;--first:${PALETTE[colours[0]]};--second:${PALETTE[colours[1]]};--third:${PALETTE[colours[2]]}"
+    d="M1 0h2v1H2v4H0V3h1z"/></g>`;
+  // Implementer, designer and photographer alternate with planner, inspector and mechanic.
+  return note(0, "CPE", 0) + note(15, "VUO", -0.6);
+}
+
+const glove = (x, y) => paint(["WW", "gI"], x, y);
+const baton = [
+  paint(["..W", ".W.", ".g.", "Y.."], 15, 8),
+  paint(["...W", "..g.", ".Y.."], 14, 11),
+  paint([".YggW"], 13, 15),
+  paint(["W..", ".g.", "..Y"], 12, 10),
+];
+function conduct(beat, lively) {
+  const left = (lively ? [9, 12, 14, 11] : [12, 13, 14, 13])[beat];
+  const right = [12, 14, 15, 13][beat] - (lively ? 1 : 0);
+  return [
+    ...gaze(beat === 3 ? -1 : 0, !lively),
+    ...paint(["FL", "FL", "FL"], 2, left + 1), ...glove(1, left),
+    ...paint(["LF", "LF"], 14, right + 1), ...glove(14, right), ...baton[beat],
+    ...(lively ? [[3, 3, "."], [14, 3, "."], [3, 5, "."], [14, 5, "."]] : []),
+    ...(beat === 1 ? [[4, 0, "W"], [12, 0, "g"], [13, 1, "W"]] : []),
+    ...(beat === 3 ? [[5, 0, "g"], [10, 0, "W"], [13, 0, "W"]] : []),
+    ...(lively && beat === 0 ? [[6, 10, "R"], [11, 10, "R"], [8, 9, "h"], [9, 9, "h"]] : []),
+  ];
+}
+
+const score = paint(["WggggIIggggW", "WggFFIIggFFW", "WggFgIIggFgW", "WgFFgIIgFFgW",
+  "TTTTTTTTTTTT", "....HbbH....", "....HbbH...."], 3, 11);
+const maestro = expressions(() => gaze(0, true));
+const stopHands = [
+  ...paint(["W.W", "WWW", "Wgg", ".IF", ".FL"], 0, 9),
+  ...paint(["W.W", "WWW", "ggW", "FI.", "LF."], 15, 9),
+];
 
 const BUDDIES = {
   // 18×18 doubles cleanly at 36px. Green headphones, hoodie and a terminal prompt.
@@ -1064,32 +1106,43 @@ const BUDDIES = {
       request: [1, [[...antenna(0, "Y"), ...leds(["gAg", "AKA", "gAg"]), ...pincers(14, 14), ...robotPanel(6, "Y")]]],
     },
   },
-  // Conductor with a scarlet bow tie and baton.
+  // Conductor in a black tailcoat, with a scarlet bow tie and white gloves.
   conductor: {
     rows: [
-      "...W...WW.W..W....",
-      "..gWW.WWWWW.Wg....",
-      ".WgWWWWWgWWWWgW...",
-      "..WWgggWggggWW....",
-      ".gWggSSgSSSSgWW...",
-      "..WgSggSSSSggg....",
-      ".gWgSSSSSSSSSgW...",
-      "..ggsSSSSSSSSsgg..",
-      "...IsSSSSSSSSsI...",
-      "....ssSSHHSSss....",
-      ".....LssssssL.....",
+      ".......WW..W......",
+      "....W.WWWgWW.W....",
+      "....gWWgWWWWgW....",
+      "...gWWggWgggWWg...",
+      "....WgSSgSSSgW....",
+      "...gIgggSSgggIg...",
+      "....gSSSSSSSSg....",
+      "....ISSSSSSSSI....",
+      "...gIsSSSSSSsIg...",
+      "....IsSSHHSSsI....",
+      ".....LsSSSSsL.....",
       "...FLWRRWWRRWLF...",
-      "..FLFFRkRRkRFFL...",
-      ".FLFFFLgWWgLFFF...",
-      ".FLFFFLWKKWLFFSS..",
-      ".FSSFFFLWWLFFFss..",
-      "..ssFFFFYYFFFF....",
-      "...KKKKKKKKKKK....",
+      "..FLFFRkRRkRFFLF..",
+      "..LFFFLgWWgLFFFL..",
+      "..FFFLLWYgWLLFFF..",
+      "...KFFFLWWLFFFK...",
+      "...KFFFFYgFFFFK...",
+      "...KKKKKLLKKKKK...",
     ],
     acts: {
-      ...expressions(),
-      edit: [.9, baton.map((beat) => [...gaze(0, true), ...beat])],
-      run: [.9, baton.map((beat) => [...gaze(), ...beat])],
+      edit: [1.6, [0, 1, 2, 3].map((beat) => conduct(beat, false))],
+      run: [1.2, [0, 1, 2, 3].map((beat) => conduct(beat, true))],
+      read: [2.4, scan.map((dx, i) => [...gaze(dx, true), ...score, ...glove(2, 14), ...glove(14, 14),
+        ...line(5 + i * 2, 14, 2, "U")])],
+      search: [2, [-1, 0, 1, 0].map((dx) => [...gaze(dx), ...glove(2, 14),
+        ...(dx < 0 ? [...glove(5, 12), ...paint(["Wg...", "..gg.", "....Y"], 0, 10)]
+          : [...glove(14, 12), ...(dx ? paint([".gW", "Y.."], 15, 11) : baton[0])])])],
+      think: [2.7, maestro.think[1].map((dots, i) => [...dots, ...line(5, 7, 3, "S"), ...line(10, 7, 3, "S"),
+        [7, 6, "K"], [12, 6, "K"], ...line(5, 5, 3, "S"), ...line(5, 4, 3, "W"),
+        ...glove(2, 14), ...glove(14, 13), ...paint(["W....", ".Wg..", "...g.", "....Y"], 10 + i % 2, 10)])],
+      blocked: [1.4, maestro.blocked[1].map((patch) => [...patch, ...stopHands, [7, 6, "I"], [10, 6, "I"],
+        [8, 9, "h"], [9, 9, "h"]])],
+      sleep: [2.4, maestro.sleep[1].map((patch) => [...patch, ...score, ...line(5, 10, 8, "I"), ...glove(5, 10), ...glove(11, 10),
+        ...paint(["Y...", ".g..", "..g.", "...W"], 13, 12)])],
     },
   },
   // Archivist stamping a folder during closure or integration.
@@ -1177,7 +1230,7 @@ function expressiveFace(rows, avatar, activity, frame) {
 function buddy(avatar, activity, id = "") {
   const sprite = BUDDIES[avatar] || BUDDIES.robot;
   if (!sprite) return "";
-  const expressive = ["developer", "planner", "designer", "inspector", "photographer", "mechanic"].includes(avatar) && !["sleep", "success"].includes(activity);
+  const expressive = ["developer", "planner", "designer", "inspector", "photographer", "mechanic", "conductor"].includes(avatar) && !["sleep", "success"].includes(activity);
   const [seconds, frames] = sprite.acts[activity];
   const groups = frames.map((patch, i) => {
     const rows = sprite.rows.map((row) => row.split(""));
@@ -1190,7 +1243,8 @@ function buddy(avatar, activity, id = "") {
     const effort = avatar === "mechanic" && activity === "edit" && i === 2 ? ' transform="translate(.5 0)"' : "";
     return `<g class="f"${effort}${style}>${expressive ? expressiveFace(grid, avatar, activity, i) : pixels(grid)}</g>`;
   }).join("");
-  return `<span class="buddy${activity === "sleep" ? " asleep" : ""}" title="${activity}"${expressive ? faceTiming(avatar + id) : ""}><svg viewBox="0 0 ${sprite.rows.length} ${sprite.rows.length}" aria-hidden="true">${groups}</svg></span>`;
+  const music = avatar === "conductor" && activity === "run" ? orchestraNotes() : "";
+  return `<span class="buddy${activity === "sleep" ? " asleep" : ""}" title="${activity}"${expressive ? faceTiming(avatar + id) : ""}><svg viewBox="0 0 ${sprite.rows.length} ${sprite.rows.length}" aria-hidden="true">${groups}${music}</svg></span>`;
 }
 
 function chip(f) {
