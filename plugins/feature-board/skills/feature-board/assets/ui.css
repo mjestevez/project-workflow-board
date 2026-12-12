@@ -262,7 +262,18 @@ dialog::backdrop { background: #04040ab3; }
 .trail .why { color: var(--muted); display: block; margin-top: 2px; }
 .trail .back b { color: var(--amber); }
 .pill.hot { border-color: var(--amber); color: var(--amber); }
-.version { position: relative; text-align: right; padding: 6px 12px; font: var(--caption) var(--mono); color: var(--muted); opacity: .7; pointer-events: none; }
+.version { font: var(--caption) var(--mono); color: var(--muted); }
+body > .version {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(6px, env(safe-area-inset-bottom));
+  z-index: 5;
+  max-width: calc(100% - 24px);
+  text-align: right;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 3px var(--bg);
+  pointer-events: none;
+}
 .pill.maint { border-color: var(--amber); color: var(--amber); }
 
 /* Technical content */

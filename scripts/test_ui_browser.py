@@ -65,9 +65,16 @@ class VisualSystem(HttpBoard, BoardCase):
             page.set_default_timeout(5000)
             page.route("https://**/*", lambda route: route.abort())
 
-            def check_widths():
+            def check_widths(has_version=True):
                 for width in (320, 390, 430, 640, 760, 1440):
                     page.set_viewport_size({"width": width, "height": 850})
+                    if has_version:
+                        footer = page.locator("body > .version")
+                        self.assertTrue(footer.evaluate("""el => {
+                            const rect = el.getBoundingClientRect();
+                            return getComputedStyle(el).position === "fixed" &&
+                                rect.right === innerWidth - 12 && rect.bottom === innerHeight - 6;
+                        }"""), page.title())
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width, page.title())
                     self.assertTrue(page.evaluate("""[...document.querySelectorAll('use')].every(
                         icon => document.querySelector(icon.getAttribute('href')))"""))
@@ -75,7 +82,7 @@ class VisualSystem(HttpBoard, BoardCase):
             for html in (portal.login_page(200), portal.dashboard(catalog, True),
                          portal.agents_page(catalog.agents, True), render()):
                 page.set_content(html)
-                check_widths()
+                check_widths(has_version="<footer" in html)
                 if page.locator(".project-tools").count():
                     delete = page.get_by_role("button", name="Borrar proyecto example")
                     delete.click()
