@@ -188,6 +188,28 @@ main { padding: 8px 24px 32px; position: relative; }
 .md a { color: var(--cyan); }
 .md table { border-collapse: collapse; } .md td, .md th { border: 1px solid var(--line); padding: 4px 8px; }
 .md img { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+.review { overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+.review .eyebrow { font: 11px var(--mono); color: var(--cyan); text-transform: uppercase; letter-spacing: .1em; }
+.review section { padding: 15px 0; border-bottom: 1px solid var(--line); }
+.review h3 { margin: 0 0 8px; font-size: 16px; }
+.review .md > :first-child { margin-top: 0; }
+.review .md > :last-child { margin-bottom: 0; }
+.review .md { max-width: 100%; overflow-x: auto; }
+.review .plain { white-space: pre-wrap; }
+.review ul, .review ol { margin: 6px 0; padding-left: 22px; }
+.review li + li { margin-top: 5px; }
+.review ol > li::marker { color: var(--cyan); font-family: var(--mono); }
+.review .outside { margin-top: 12px; color: var(--muted); }
+.review .outside b { display: block; margin-bottom: 4px; }
+.review .spec { margin-top: 10px; padding: 10px 12px; background: var(--panel-2); border-radius: 8px; }
+.review .spec > code { font: 12px var(--mono); color: var(--cyan); }
+.review .spec ul { list-style: none; padding: 0; }
+.review .spec li { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px; }
+.review .operation { color: var(--muted); font: 12px/1.8 var(--mono); }
+.review summary { padding: 9px 0; color: var(--cyan); cursor: pointer; }
+.review summary:focus-visible { outline: 2px solid currentColor; }
+.review details[open] > summary { margin-bottom: 4px; }
+.review .missing { color: var(--muted); margin: 0; }
 .answers { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
 .answers .hint { font: 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
 .answers .btn { text-align: left; white-space: normal; }
@@ -1055,6 +1077,46 @@ function shotsKey(f) {
   return a ? `${f.id}:${a.id}:${a.file}:${a.images.join("|")}` : "";
 }
 
+function reviewMarkdown(text) {
+  return window.marked && window.DOMPurify
+    ? `<div class="md">${DOMPurify.sanitize(marked.parse(text))}</div>`
+    : `<div class="md plain">${esc(text)}</div>`;
+}
+
+function reviewContent(f) {
+  const r = f.review;
+  if (!r) {
+    if (f.summary) return reviewMarkdown(f.summary);
+    const empty = f.status === "ready" ? ui().ready || "Lista para empezar."
+      : f.status === "waiting" ? f.lacking || "Podrás iniciarla cuando se integren sus dependencias." : "Todavía no hay resumen.";
+    return `<p style="color:var(--muted)">${esc(empty)}</p>`;
+  }
+  const section = (title, html) => `<section><h3>${title}</h3>${html}</section>`;
+  const content = (text, empty) => text ? reviewMarkdown(text) : `<p class="missing">${empty}</p>`;
+  const more = (key, title, text) => text ? `<details data-review="${esc(key)}"><summary>${title}</summary>${reviewMarkdown(text)}</details>` : "";
+  let html;
+  if (r.kind === "proposal") {
+    const specs = r.specs.map(spec => {
+      const changes = spec.requirements.map(change => `<li><span class="operation">${esc(change.operation)}</span><span>${esc(change.requirement)}${change.change ? reviewMarkdown(change.change) : ""}</span></li>`).join("");
+      return `<div class="spec"><code>${esc(spec.name)}</code>${changes ? `<ul>${changes}</ul>` : ""}${more(spec.name, "Ver delta completo", spec.body)}</div>`;
+    }).join("");
+    const phases = r.steps.length ? `<ol>${r.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol>` : "";
+    html = '<div class="eyebrow">Propuesta</div>'
+      + section("Qué se va a hacer", content(r.overview, "Sin resumen de la propuesta."))
+      + section("Alcance", content(r.scope, "El alcance no está especificado.")
+        + (r.excluded ? `<div class="outside"><b>Fuera de alcance</b>${reviewMarkdown(r.excluded)}</div>` : ""))
+      + section("Cambios en las especificaciones", specs || content(r.delta, "No se ha documentado el delta."))
+      + section("Plan de implementación", (r.plan ? reviewMarkdown(r.plan) : "") + phases || content("", "Sin plan documentado."))
+      + (r.questions ? section("Preguntas abiertas", reviewMarkdown(r.questions)) : "");
+  } else {
+    html = `<div class="eyebrow">${f.status === "done" ? "Tarea cerrada" : "Revisión final"}</div>`
+      + section("Qué se ha hecho", content(r.outcome, "Sin resumen funcional."))
+      + section("Cómo se ha hecho", content(r.approach, "Sin resumen técnico."))
+      + more("try", "Cómo probarlo", r.try);
+  }
+  return `<div class="review">${html}${more("report", "Informe completo", f.summary)}</div>`;
+}
+
 async function renderBody(f) {
   const body = $("p-body");
   body.dataset.shots = shotsKey(f);
@@ -1081,13 +1143,17 @@ async function renderBody(f) {
     if ((notes.deferred || []).length) notice += `<div class="notice diag"><b>Verificaciones aplazadas</b> (irán a docs/PENDING.md)${list(notes.deferred)}</div>`;
   }
   if (tab === "summary") {
-    const summary = f.summary ? DOMPurify.sanitize(marked.parse(f.summary)) : `<p style="color:var(--muted)">${f.status === "ready" ? esc(ui().ready || "Lista para empezar.") : f.status === "waiting" ? esc(f.lacking || "Podrás iniciarla cuando se integren sus dependencias.") : "Todavía no hay resumen."}</p>`;
+    const key = JSON.stringify([f.id, f.stage, f.review?.kind]);
+    const opened = new Set(body.dataset.review === key
+      ? Array.from(body.querySelectorAll("details[data-review][open]"), el => el.dataset.review) : []);
+    body.dataset.review = key;
     const link = (id, done) => `<a data-go="${esc(id)}" class="${done ? "ok" : ""}">${done ? "✔" : "⛓"} ${esc(id)}</a>`;
     const deps = f.depends_on || [], blocks = f.blocks || [];
     const links = deps.length || blocks.length ? `<div class="links">
       ${deps.length ? `<span>Depende de</span><div>${deps.map((d) => link(d.id, d.done)).join("")}</div>` : ""}
       ${blocks.length ? `<span>Bloquea a</span><div>${blocks.map((id) => link(id, false)).join("")}</div>` : ""}</div>` : "";
-    body.innerHTML = notice + links + `<div class="md">${summary}</div>`;
+    body.innerHTML = notice + links + reviewContent(f);
+    for (const el of body.querySelectorAll("details[data-review]")) el.open = opened.has(el.dataset.review);
     body.querySelectorAll("[data-go]").forEach((a) => a.onclick = () => { if (state.features.some((x) => x.id === a.dataset.go)) openPanel(a.dataset.go); });
   } else if (tab === "agent") {
     const time = (at) => new Date(at * 1000).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit", second: "2-digit" });

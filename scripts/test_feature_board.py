@@ -1195,6 +1195,51 @@ class BoardTest(BoardCase):
         self.assertIsNone(board_module.reset_from_message("Cuota agotada", now))
         self.assertIsNone(board_module.reset_from_message("resets 5pm (Nowhere/Land)", now))
 
+    def test_EJE_002_summary_tracks_the_approval_and_keeps_the_final_report(self):
+        def proposal(state, event):
+            folder = Path(state["path"]) / "docs/features/example"
+            (folder / "feature.md").write_text(
+                SPEC_DELTA + "\n## Alcance confirmado\n\nSolo web.\n\n## Non-Goals\n\nMóvil.\n", encoding="utf-8")
+            (folder / "plan.md").write_text(
+                "# Plan\n\n## Implementation Phases\n\n### Phase 1 — Exportar\n\n- Create `app.txt`.\n",
+                encoding="utf-8")
+            return result("approval", gate="design", summary="### Qué se va a hacer\n\nCrear un informe.")
+
+        self.script = [proposal]
+        self.act("start")
+        review = self.view()["review"]
+        self.assertEqual((review["kind"], review["overview"], review["scope"], review["excluded"]),
+                         ("proposal", "Crear un informe.", "Solo web.", "Móvil."))
+        self.assertEqual(review["steps"], ["Exportar"])
+        self.assertEqual(review["specs"][0]["requirements"][0]["operation"], "Añade")
+        self.assertIn("The system runs", review["specs"][0]["body"])
+        summary = ("### Qué cambia para el usuario\n\nExporta el informe.\n\n"
+                   "### Qué se ha hecho a nivel técnico\n\nSe genera un CSV.\n\n## Validación\n\nCorrecta.")
+        self.script = [lambda state, event: {**self.turn(state, event), "summary": summary}]
+        self.act("approve")
+        view = self.view()
+        self.assertEqual(view["review"], {"kind": "delivery", "outcome": "Exporta el informe.",
+                                          "approach": "Se genera un CSV.", "try": ""})
+        self.assertEqual(view["summary"], summary)
+        self.act("approve")
+        self.assertEqual(self.view()["review"], view["review"])
+
+    def test_TECH_proposal_uses_exact_deltas_and_ignores_headings_in_examples(self):
+        folder = self.root.resolve() / "docs/features/example"
+        feature = folder / "feature.md"
+        feature.write_text("## Agreed Scope\n\nExportar.\n\n## Delta\n\n### `docs/specs/report.md`\n\n"
+                           "#### Modified\n\n##### REP-001 — Formato\n\n> Change: CSV\n\n"
+                           "```md\n### Ejemplo\n```\n#### Removed\n\n- REP-002 — PDF\n", encoding="utf-8")
+        review = board_module.proposal_review(folder, "")
+        self.assertEqual(len(review["specs"]), 1)
+        changes = review["specs"][0]["requirements"]
+        self.assertEqual([change["operation"] for change in changes], ["Modifica", "Elimina"])
+        self.assertEqual(changes[0]["change"], "CSV")
+        self.assertEqual(review["scope"], "Exportar.")
+        feature.write_text("## Delta\n\nAjuste sin cambios de requisitos.", encoding="utf-8")
+        self.assertEqual(board_module.proposal_review(folder, "")["delta"], "Ajuste sin cambios de requisitos.")
+        self.assertIsNone(board_module.delivery_review("Informe antiguo"))
+
     def test_EJE_002_implementation_approval_needs_no_agent(self):
         self.act("start")
         self.act("approve")

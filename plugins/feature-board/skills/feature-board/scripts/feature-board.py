@@ -1039,6 +1039,108 @@ def agent_run(executor, session, value, events, output, timeout, log, invalid=No
     return {"session": session, "result": None, "exit": exit_code, "failure": failure}
 
 
+def review_sections(markdown, levels):
+    """Split only real headings, keeping nested Markdown and fenced examples intact."""
+    sections, title, body, fence = [], "", [], ""
+    for line in markdown.splitlines():
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if marker:
+            run, tail = marker.groups()
+            if not fence:
+                fence = run
+            elif run.startswith(fence) and not tail.strip():
+                fence = ""
+        heading = None if fence else re.fullmatch(r" {0,3}(#+)[ \t]+(.+?)\s*", line)
+        if heading and len(heading[1]) in levels:
+            if title or body:
+                sections.append((title, "\n".join(body).strip()))
+            title, body = heading[2], []
+        else:
+            body.append(line)
+    if title or body:
+        sections.append((title, "\n".join(body).strip()))
+    return sections
+
+
+def review_field(sections, *names):
+    return next((body for name in names for title, body in sections if body and title.casefold() == name), "")
+
+
+@lru_cache(maxsize=32)
+def review_document(path, inode, modified, size):
+    """Reuse unchanged planning documents between snapshots, including while another card is running."""
+    return review_sections(path.read_text(encoding="utf-8"), {2})
+
+
+def proposal_review(folder, summary):
+    """Take scope and exact deltas from the proposal under review, never from a generated paraphrase."""
+    def document(name):
+        path = folder / name
+        try:
+            if path.resolve() == path.absolute() and path.is_file():
+                info = path.stat()
+                return review_document(path, info.st_ino, info.st_mtime_ns, info.st_size)
+        except (OSError, RuntimeError, UnicodeError):
+            pass
+        return []
+
+    feature, plan = document("feature.md"), document("plan.md")
+    if not feature and not plan:
+        return None
+    report = review_sections(summary, {2, 3})
+    delta = review_field(feature, "delta")
+    specs = []
+    for title, changes in review_sections(delta, {3}):
+        if not title:
+            continue
+        additions = []
+        for operation, block in review_sections(changes, {4}):
+            label = {"added": "Añade", "modified": "Modifica", "removed": "Elimina"}.get(operation.lower())
+            if not label:
+                continue
+            if operation.lower() == "removed":
+                requirements = [line.lstrip("-* ").strip() for line in block.splitlines() if line.strip()]
+                additions.extend({"operation": label, "requirement": req} for req in requirements)
+            else:
+                for name, body in review_sections(block, {5}):
+                    if name:
+                        change = re.match(r"^>\s*Change:[ \t]*(.+)", body, flags=re.I)
+                        additions.append({"operation": label, "requirement": name,
+                                          "change": change[1] if change else ""})
+        specs.append({"name": title.replace("`", "").replace("New spec:", "Nueva spec:"),
+                      "requirements": additions, "body": changes})
+    phases = review_field(plan, "implementation phases", "fases de implementación", "fases", "pasos de implementación")
+    steps = [re.sub(r"^(phase|fase)\s+\d+\s*[—–:.\-]\s*", "", title, flags=re.I)
+             for title, _ in review_sections(phases, {3}) if title]
+    approach = review_field(report, "plan de implementación", "resumen del plan")
+    if not approach and not steps:
+        approach = phases or review_field(plan, "technical approach", "enfoque técnico", "enfoque",
+                                         "implementación", "solución") or review_field(report, "decisiones del plan", "plan")
+    return {"kind": "proposal",
+            "overview": review_field(report, "qué se va a hacer") or review_field(
+                feature, "resumen", "summary", "client summary", "resumen para el cliente", "resumen para cliente")
+                        or review_field(report, "resumen", "resumen para el cliente"),
+            "scope": review_field(feature, "alcance acordado", "alcance confirmado", "agreed scope", "alcance", "scope")
+                     or review_field(report, "alcance") or review_field(
+                         feature, "client summary", "resumen para el cliente", "resumen para cliente"),
+            "excluded": review_field(feature, "non-goals", "fuera de alcance", "no objetivos"),
+            "questions": review_field(feature, "open questions", "preguntas abiertas", "puntos abiertos"),
+            "specs": specs, "delta": "" if specs else delta, "plan": approach, "steps": steps}
+
+
+@lru_cache(maxsize=64)
+def delivery_review(summary):
+    """Read both generations of the final report. Preserve all supporting evidence in the original summary."""
+    report = review_sections(summary, {2, 3})
+    outcome = review_field(report, "qué se ha hecho", "qué cambia para el usuario", "qué se hizo")
+    approach = review_field(report, "cómo se ha hecho", "qué se ha hecho a nivel técnico", "cómo se hizo",
+                            "decisiones de implementación")
+    if not outcome and not approach:
+        return None
+    return {"kind": "delivery", "outcome": outcome, "approach": approach,
+            "try": review_field(report, "cómo probarlo")}
+
+
 def review_summary(sections, *parts):
     """Join role summaries into one review: known sections in the given order, the rest after them."""
     found, extra = {}, []
@@ -2560,12 +2662,18 @@ class Board:
                     status, detail = "approval", ""
                 else:
                     status, detail = "idle", ""
-            ledger = workflow_ledger(state, self.root, self.flow.values(state["id"])["folder"])
+            folder = self.flow.values(state["id"])["folder"]
+            ledger = workflow_ledger(state, self.root, folder)
             history = repair_history(state, ledger)
+            review = None
+            if status == "approval" and state["stage"] == "design" and state.get("path"):
+                review = proposal_review(Path(state["path"]).resolve() / folder, state.get("summary", ""))
+            elif status == "done" or (status == "approval" and state["stage"] == "implementation"):
+                review = delivery_review(state.get("summary", ""))
             features.append({
                 "id": state["id"], "title": titles.get(state["id"], state.get("title", state["id"])),
                 "node": node, "status": status, "detail": detail, "stage": state["stage"],
-                "summary": state.get("summary", ""), "branch": state["branch"],
+                "summary": state.get("summary", ""), "review": review, "branch": state["branch"],
                 "command": state.get("command", "") if status == "blocked" else "",
                 "decisions": self.decisions(state), "review_notes": state.get("review_notes") or {},
                 "gate_problems": state.get("gate_problems") or [],
@@ -3598,6 +3706,15 @@ class Board:
         if state.get("budget_exhausted"):
             budget += (f' Spent: {", ".join(state["budget_exhausted"])}. Ask the user whether to extend the budget '
                        "before launching another role; their answer extends it.")
+        if "design" in flow.gates and "implementation" in flow.gates:
+            budget += ("\nFor design approval, start summary with the Spanish Markdown sections "
+                       "'### Qué se va a hacer' (one short paragraph), '### Alcance' (boundaries) and "
+                       "'### Plan de implementación' (two or three sentences on how the work is sequenced). "
+                       "The board shows the actual spec deltas from feature.md. Keep open questions visible. "
+                       "For implementation approval, lead with '### Qué cambia para el usuario' and "
+                       "'### Qué se ha hecho a nivel técnico'. Summarize what was delivered and how it works "
+                       "in two short paragraphs covering the whole feature, including deviations. "
+                       "Put checks, decisions and instructions to try it in the remaining review sections.")
         if not fresh:
             return f"Event: {event['type']}. {text}\n\n{budget}"
         guide = (flow.folder / flow.orchestrator["guide"]).as_posix()

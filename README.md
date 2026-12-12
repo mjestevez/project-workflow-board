@@ -14,6 +14,12 @@ El selector **Autonomía** usa los modos del manifest. Puedes cambiarlo cuando n
 
 Si un servicio existente pasa `--jobs` en su comando de arranque, retira ese argumento al actualizar y configura el límite en el tablero.
 
+## Resumen de las aprobaciones
+
+Antes de aprobar una propuesta, **Resumen** muestra qué se va a hacer, el alcance y las exclusiones, los requisitos que se añaden, modifican o eliminan en cada especificación y el plan de implementación. **Ver delta completo** despliega el texto de la especificación propuesto en `feature.md`, incluidos los escenarios. Las fases proceden de `plan.md`.
+
+Antes de cerrar, **Resumen** destaca qué se ha hecho y cómo. Las comprobaciones pendientes y los problemas detectados siguen a la vista. Despliega **Cómo probarlo** o **Informe completo** para consultar las instrucciones y las evidencias disponibles. Las tareas antiguas sin secciones reconocibles conservan el resumen original.
+
 ## Actividad de los subagentes
 
 En una tarea en marcha, la tarjeta muestra el último paso y la pestaña **Agente** conserva los últimos 40. Para Codex, el tablero identifica el rol y resume cada solicitud de herramienta, incluso mientras el orquestador espera. Por ejemplo, puede mostrar «Implementador · Lee app.py» o «Validador · Ejecuta pruebas». El paso indica el inicio de la acción. El resultado de las pruebas se consulta en la validación.
