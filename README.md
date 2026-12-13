@@ -2,9 +2,15 @@
 
 **Feature Board 1.0.0** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
 
-![Tablero con seis agentes en paralelo, sus avatares en distintos pasos y dos features pendientes de aprobación](docs/tablero-demo.png)
+## Demo de Workflow Board
 
-La captura muestra el tablero real con seis agentes simulados trabajando en paralelo en el prototipo, el plan, la implementación, la reparación y las dos validaciones. Los avatares reflejan la actividad de cada rol mientras edita, lee, busca o ejecuta pruebas.
+En 1 min 29 s, sigue la creación de Órbita, un temporizador de concentración, desde el brief hasta la prueba de la web terminada.
+
+https://github.com/user-attachments/assets/4fac29a3-4aa7-4f53-baba-5613fae11d1c
+
+[Descargar el vídeo en MP4](docs/workflow-board-demo.mp4)
+
+La música es un fragmento de [«Loopster» de Kevin MacLeod](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1800007), con volumen ajustado y fundidos, bajo licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Autonomía y cola
 
