@@ -2737,7 +2737,7 @@ class Board:
                     status, detail = "paused", state["paused"]["reason"]
                 elif state.get("blocked") or state.get("escalated"):
                     status, detail = "blocked", state.get("blocked") or state["escalated"]
-                    options = state.get("options", [])
+                    options = [] if state.get("command") else state.get("options", [])
                 elif state["stage"] == "done":
                     status, detail = "done", ""
                 elif self.at_gate(state):
@@ -3750,7 +3750,15 @@ class Board:
             question = result["question"].strip() or result["details"].strip()
             if not question:
                 raise Correction("wait user needs the question in question (Spanish) and two to four options")
-            state["command"] = result["command"].strip() if wait == "user" else ""
+            command = result["command"].strip()
+            # A suggested reply cannot create a permit. Ask for the structured command, never infer it from prose.
+            permission = any(re.search(r"(?i)\b(?:autorizar|permitir|allow)\s+`", option) for option in options)
+            if (command and wait != "user") or (not command and permission):
+                raise Correction("Para pedir permiso usa wait user y la orden exacta en command. "
+                                 "No ofrezcas autorizar una orden como respuesta sugerida.")
+            state["command"] = command
+            if command:
+                options = []
             state["summary"] = result["summary"] or state.get("summary", "")
             state["waiting"] = wait
             if not state["command"]:
@@ -3893,7 +3901,9 @@ class Board:
         result = (f"Return the result object with the string fields {', '.join(TURN_FIELDS)}: wait (user, approval, "
                   "close or blocked); gate (with approval: " + ", ".join(flow.gates) + "); question (Spanish) and "
                   "options (two to four, one per line, your recommendation first) with user or blocked; command, with "
-                  "user, the exact system command you ask permission to run; summary, Spanish Markdown for the card "
+                  "user, the exact system command you ask permission to run. For command permissions always use "
+                  "wait user, fill command and leave options empty. Only the board can offer the allow action. "
+                  "summary, Spanish Markdown for the card "
                   "and the gate, at the implementation gate in these sections: " + ", ".join(flow.review) +
                   f"; subject, once the implementation is done: {flow.subject.get('rule', SUBJECT_RULE)}; details, "
                   f"what the user needs to know; node, empty. {STRING_RULE}")

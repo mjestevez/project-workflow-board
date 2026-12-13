@@ -1869,7 +1869,7 @@ async function renderBody(f) {
 }
 
 function renderFoot(f, full) {
-  const key = `${f.id}:${f.status}:${f.stage}:${f.queue_position}:${state.settings?.active}:${state.settings?.limit}:${state.settings?.paused}:${state.settings?.queue.length}:${state.settings?.queue_ready}:${(f.options || []).join("|")}:${f.quota_notice || ""}:${f.pausing || ""}:${f.paused_by_user}:${JSON.stringify(f.try || null)}`;
+  const key = `${f.id}:${f.status}:${f.stage}:${f.queue_position}:${f.command || ""}:${state.settings?.active}:${state.settings?.limit}:${state.settings?.paused}:${state.settings?.queue.length}:${state.settings?.queue_ready}:${(f.options || []).join("|")}:${f.quota_notice || ""}:${f.pausing || ""}:${f.paused_by_user}:${JSON.stringify(f.try || null)}`;
   if (!full && $("p-foot").dataset.key === key) return;
   $("p-foot").dataset.key = key;
   const draft = $("feedback")?.value || "";
@@ -1887,11 +1887,11 @@ function renderFoot(f, full) {
   }
   if (f.status === "blocked" && !f.queue_position) {
     // The agent's suggested answers, the recommended one first; any other answer goes in the text box.
-    const options = (f.options || []).map((option, i) => `<button class="action${i === 0 ? " launch" : ""}" data-answer="${esc(option)}">${i === 0 ? "<small>Recomendada</small>" : ""}${esc(option)}</button>`).join("");
+    const options = (f.command ? [] : f.options || []).map((option, i) => `<button class="action${i === 0 ? " launch" : ""}" data-answer="${esc(option)}">${i === 0 ? "<small>Recomendada</small>" : ""}${esc(option)}</button>`).join("");
     html = (options ? `<div class="answers"><span class="hint">Respuestas sugeridas</span>${options}</div>` : "")
-      + `<textarea id="feedback" placeholder="${options ? "O escribe otra respuesta" : "Tu respuesta para el agente"}"></textarea>`;
-    buttons = `<button class="action${options ? "" : " launch"}" data-act="answer">Responder</button>`
-      + (f.command ? `<button class="action primary" data-act="allow" title="El agente podrá ejecutar esta orden exacta una vez">Permitir esta orden</button>` : "");
+      + `<textarea id="feedback" placeholder="${f.command ? "Responder sin dar permiso" : options ? "O escribe otra respuesta" : "Tu respuesta para el agente"}"></textarea>`;
+    buttons = `<button class="action${options || f.command ? "" : " launch"}" data-act="answer">${f.command ? "Responder sin permitir" : "Responder"}</button>`
+      + (f.command ? `<button class="action launch" data-act="allow" title="El agente podrá ejecutar esta orden exacta una vez">Permitir una vez</button>` : "");
   }
   if (f.status === "error") {
     html = `<textarea id="feedback" placeholder="Instrucción opcional para el orquestador al reintentar"></textarea>`;

@@ -2249,6 +2249,20 @@ class OrchestratorTest(BoardCase):
             return result("approval", gate=gate, summary="## Resumen", **fields)
         return turn
 
+    def test_TECH_permission_suggestion_requires_a_structured_command(self):
+        self.script = [
+            lambda state, event: result("blocked", question="¿Autorizas la instalación?",
+                                        options="Autorizar `npm ci` desde `web/` (recomendado)\nNo autorizar"),
+            lambda state, event: result("user", question="¿Autorizas la instalación?",
+                                        command="cd web && npm ci", options="Autorizar `cd web && npm ci`")]
+        state = self.act("start")
+        self.assertEqual([kind for kind, _ in self.calls], ["start", "correction"])
+        self.assertEqual(self.view()["command"], "cd web && npm ci")
+        self.assertFalse(self.view()["options"])
+        self.script = [self.approval()]
+        self.act("answer", "No instalar")
+        self.assertFalse(board_module.permit_file(self.board.permits(state), "cd web && npm ci").exists())
+
     def test_TECH_a_system_command_waits_for_the_users_permit(self):
         self.script = [lambda state, event: result("user", question="Falta jq. ¿Lo instalo con Homebrew?",
                                                    options="Instalar\nNo instalar", command="brew install jq")]
