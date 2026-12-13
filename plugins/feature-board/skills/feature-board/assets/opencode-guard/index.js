@@ -3,7 +3,7 @@
 // OpenCode 2 plugin format: a default definition with an id and a setup function.
 import { spawnSync } from "node:child_process";
 
-export function check(event, environment = process.env) {
+export function check(event, environment = process.env, hook) {
   let command;
   try {
     command = JSON.parse(environment.FEATURE_BOARD_GUARD_COMMAND || "null");
@@ -12,6 +12,7 @@ export function check(event, environment = process.env) {
   }
   if (!Array.isArray(command) || command.length < 2) return;
   const payload = {
+    hook_event_name: hook,
     tool_name: event.tool,
     tool_input: event.input,
     session_id: event.sessionID,
@@ -30,6 +31,12 @@ export function check(event, environment = process.env) {
 export default {
   id: "feature-board.read-guard",
   async setup(context) {
-    await context.tool.hook("execute.before", (event) => check(event));
+    await context.tool.hook("execute.before", (event) => {
+      if (event.tool === "task") check(event, process.env, "SubagentStart");
+      check(event);
+    });
+    await context.tool.hook("execute.after", (event) => {
+      if (event.tool === "task") check(event, process.env, "SubagentStop");
+    });
   },
 };

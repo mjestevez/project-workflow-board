@@ -87,7 +87,12 @@ Una aprobación ejecuta la acción declarada para la puerta.
 
 ### EJE-003 — Pausa y reanudación
 
-El Board conserva el estado necesario para reanudar trabajo pausado.
+El Board conserva el estado necesario para reanudar trabajo pausado. «Pausar al terminar el agente» deja terminar al agente actual y detiene la tarjeta antes del siguiente, aunque compartan una sesión del orquestador. «No pausar» cancela la petición pendiente.
+
+- **Scenario: Pausa entre validación y reparación**
+  - Dada una validación en curso,
+  - cuando la persona solicita pausar al terminar el agente y el validador pide cambios,
+  - entonces la tarjeta conserva el informe y espera la reanudación manual antes de iniciar la reparación.
 
 - **Scenario: Pausa y reanudación**
   - Dado una ejecución activa,

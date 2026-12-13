@@ -459,6 +459,10 @@ class SessionPrompt(str):
         return value
 
 
+class RolePaused(WorkflowError):
+    """The executor stopped between roles, with the completed role's work in the worktree."""
+
+
 class AgentFailure(WorkflowError):
     """An agent session that ended without a valid result; run is its AgentRun."""
 
@@ -914,6 +918,10 @@ def execute(executor, prompt, schema, path, timeout, log, title="Feature board",
     while True:
         run = attempt(executor, text, schema, path, timeout, log, title, resume, fields, protect, model,
                       access, deny_read, max_read_lines, autonomy, agents, guard_settings)
+        pause_dir = (guard_settings or {}).get("pause_dir")
+        if pause_dir and (Path(pause_dir) / "ready").exists():
+            # The role has finished. Never restart its orchestrator through the adapter's retry policy.
+            raise RolePaused(MANUAL_PAUSE["reason"])
         failure = run["failure"]
         if failure is None:
             return run["result"], run["session"]
@@ -977,6 +985,10 @@ def attempt(executor, prompt, schema, path, timeout, log, title="Feature board",
                 output_args += ["--dangerously-bypass-hook-trust", "-c",
                                 f"hooks.PreToolUse=[{{matcher={json.dumps(hook['matcher'])}, hooks=[{{type=\"command\", "
                                 f"command={json.dumps(handler['command'])}, timeout={handler['timeout']}}}]}}]"]
+                if guard.get("pause_dir"):
+                    for event in ("SubagentStart", "SubagentStop"):
+                        output_args += ["-c", f'hooks.{event}=[{{hooks=[{{type="command", '
+                                        f'command={json.dumps(handler["command"])}, timeout=30}}]}}]']
                 output_args += ["-c", "tools.view_image=false"] if guard.get("deny_read") else []
             sandbox = limits or ["-c", 'sandbox_mode="danger-full-access"']
             args = ["resume", *output_args, *sandbox, resume, "-"] if resume else [*output_args, *sandbox, "-"]
@@ -1013,6 +1025,9 @@ def attempt(executor, prompt, schema, path, timeout, log, title="Feature board",
         denied = ([edit_rule(protect)] if protect and not nested else []) + [f"Read(**/{pattern})" for pattern in deny_read]
         claude_settings = {**({"permissions": {"deny": denied}} if denied else {}),
                            **({"hooks": {"PreToolUse": [guard_hook("claude")]}} if guard else {})}
+        if guard and guard.get("pause_dir"):
+            for event in ("SubagentStart", "SubagentStop"):
+                claude_settings["hooks"][event] = [{"hooks": guard_hook("claude")["hooks"]}]
         settings = ["--settings", json.dumps(claude_settings)] if claude_settings else []
         chosen = (["--model", model["model"]] + (["--effort", model["effort"]] if model.get("effort") else [])
                   if model else [])
@@ -2261,8 +2276,9 @@ class Board:
         self.acknowledged = set()
         self.stopping = set()
         self.resume_now = set()
-        # Pauses the user asked for on running items: "step" waits for the agent session, "now" stops it.
+        # A step pause lets the current role finish. Each turn has its own temporary hook signals.
         self.pausing = {}
+        self.pause_dirs = {}
         self.spending = {}
         # While the operator may change things, the board starts nothing on its own or for the user.
         self.maintenance = False
@@ -2361,6 +2377,16 @@ class Board:
             state["lease"] = new_lease()
         elif threading.get_ident() in BEATS:
             state["lease"] = {**state["lease"], "beat": time.time()}
+
+    def executor_tick(self, feature):
+        """The executor loop polls once a second, even while the parent waits for a role."""
+        if self.pausing.get(feature) == "step":
+            with self.guard:
+                folder = self.pause_dirs.get(feature)
+                if folder and (folder / "ready").exists() and self.pausing.get(feature) == "step":
+                    self.pausing[feature] = "now"
+                    self.stop_agents(feature)
+        self.beat(feature)
 
     def beat(self, feature, force=False):
         """Renew the lease of the item's running stage; at most every BEAT_EVERY seconds."""
@@ -2731,7 +2757,7 @@ class Board:
                     status, detail = "paused", state["paused"]["reason"]
                 if state["id"] in self.pausing:
                     detail = ("Pausando: deteniendo el agente" if self.pausing[state["id"]] == "now"
-                              else "Se pausará al acabar la sesión del agente")
+                              else "Se pausará cuando termine el agente actual")
                 quiet = int(time.time() - self.last_news(state))
                 touched = [item for item in self.pulse(state) if item[1] >= state.get("started", 0)]
                 if touched:
@@ -3401,6 +3427,8 @@ class Board:
             if feedback:
                 self.keep_instruction(state, feedback, "retry", author)
             last = state["last"] if isinstance(state["last"], dict) else {}
+            if state.get("paused_result"):
+                return {"type": "resumed", "note": feedback}
             if last.get("type") in {"approve", "integrate"}:
                 # The board's own part of an approval (its commands, the close) failed: it runs again.
                 return {**last, "feedback": last.get("feedback", "")}
@@ -3589,7 +3617,7 @@ class Board:
         lock = self.locks.setdefault(feature, threading.Lock())
         ident = threading.get_ident()
         self.threads[feature] = ident
-        BEATS[ident] = lambda: self.beat(feature)
+        BEATS[ident] = lambda: self.executor_tick(feature)
         with lock:
             state, outcome, cause, raised = None, "failed", "La etapa terminó sin registrar su resultado", None
             try:
@@ -3740,9 +3768,15 @@ class Board:
                 environment = True
                 event = {"type": "environment", "blocker": state.get("blocker") or {}, "previous": event}
             head = self.git("rev-parse", "HEAD", cwd=path)
-            result = self.turn(state, event)
+            result = state.pop("paused_result", None)
             try:
-                self.checkpoint(state, path, head, result["subject"])
+                if result is None:
+                    result = self.turn(state, event)
+                    self.checkpoint(state, path, head, result["subject"])
+                    if self.pausing.get(state["id"]) == "step":
+                        # A parent that finished on its own has a complete result. Apply it only on resume.
+                        state["paused_result"] = result
+                        raise WorkflowError(MANUAL_PAUSE["reason"])
                 return self.settle(state, path, result)
             except Correction as problem:
                 corrections += 1
@@ -3825,18 +3859,31 @@ class Board:
         timeout = max(self.args.timeout, self.flow.budgets["turn_minutes"] * 60)
         with tempfile.TemporaryDirectory() as folder:
             agents = agent_definitions(self.args.executor, self.flow, state, folder)
+            guard["pause_dir"] = folder
+            with self.guard:
+                self.pause_dirs[ident] = Path(folder)
             try:
                 result, session = self.agent_session(state, log, lambda: execute(
                     self.args.executor, SessionPrompt(text, prompt) if resume else prompt, schema, path, timeout,
                     log, f"Feature board · {ident}", resume=resume, fields=TURN_FIELDS, protect=self.root,
                     model=model, autonomy={**self.autonomy_environment(state), **self.integration_variables(path)},
                     agents=agents, guard_settings=guard))
+            except RolePaused:
+                # A stopped parent may still be waiting for its child. Resume from the saved handoff
+                # with a fresh brief, without replaying the commands of an already applied approval.
+                info.pop("session", None)
+                if state["last"]["type"] == "approve":
+                    state["last"] = {"type": "resumed", "note": ""}
+                raise
             except AgentFailure as failure:
                 if failure.run["failure"]["resume_same_session"] and failure.run["session"]:
                     with self.saving:
                         info.update(session=failure.run["session"], at=time.time(), profile=profile)
                         self.save(state)
                 raise
+            finally:
+                with self.guard:
+                    self.pause_dirs.pop(ident, None)
         if self.closing == "now" or ident in self.stopping or self.pausing.get(ident) == "now":
             raise ExecutorError("La sesión se detuvo antes de aplicar su resultado")
         self.refresh_log(state, ident)
@@ -4280,6 +4327,7 @@ class Board:
         """Run one agent session behind the user's pause and the quota gate, watching the quota while it works."""
         self.hold(state["id"])
         self.wait_quota(state)
+        self.hold(state["id"])
         start = len(log.read_text(encoding="utf-8", errors="replace")) if log.exists() else 0
         done = threading.Event()
         watcher = threading.Thread(target=self.watch_quota, args=(state["id"], log, start, done), daemon=True)
@@ -4361,11 +4409,11 @@ class Board:
             raise WorkflowError(MANUAL_PAUSE["reason"])
 
     def pause(self, feature, mode):
-        """Pause an item until the user resumes it: when its agent session ends, or now by stopping the agent.
+        """Pause an item when its current role finishes, or now by stopping the agent.
 
         A paused stage keeps its worktree and runs again from its last step, like a quota pause, but never on its
         own."""
-        require(mode in {"step", "now"}, "Elige pausar al acabar la sesión o ya")
+        require(mode in {"step", "now"}, "Elige pausar al terminar el agente o ya")
         with self.guard:
             if self.reconcile(features=[feature], paused=True):
                 # Nothing was running it: it is paused at once, never left pausing.
@@ -4380,6 +4428,8 @@ class Board:
                 self.save(state, "paused")
                 return
             require(self.pausing.get(feature) != "now", f"{feature} ya se está pausando")
+            if mode == "step" and feature in self.pause_dirs:
+                (self.pause_dirs[feature] / "request").touch()
             self.pausing[feature] = mode
         if mode == "now":
             self.stop_agents(feature)
@@ -4389,7 +4439,12 @@ class Board:
         for this item until its stage ends."""
         state = self.load(feature)
         if state.get("running") and self.pausing.get(feature) == "step":
-            self.pausing.pop(feature, None)
+            with self.guard:
+                folder = self.pause_dirs.get(feature)
+                if folder:
+                    (folder / "request").unlink(missing_ok=True)
+                    require(not (folder / "ready").exists(), "El agente ya ha terminado y se está pausando")
+                self.pausing.pop(feature, None)
             return
         require(state.get("paused"), f"{feature} no está en pausa")
         if not state["paused"].get("manual"):

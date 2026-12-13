@@ -537,6 +537,22 @@ def main():
     if not isinstance(payload, dict):
         return 0
     config = settings()
+    event = payload.get("hook_event_name")
+    if event in {"SubagentStart", "SubagentStop"}:
+        # Roles run one at a time. Claim a pending request atomically, including between two roles.
+        if config.get("pause_dir"):
+            folder = Path(config["pause_dir"])
+            try:
+                (folder / "request").replace(folder / "ready")
+            except FileNotFoundError:
+                pass
+            if event == "SubagentStart" and (folder / "ready").exists():
+                # Keep the new role from doing work while the board stops its parent.
+                for _ in range(100):
+                    if not (folder / "ready").exists():
+                        break
+                    time.sleep(0.1)
+        return 0
     agent = agent_of(payload)
     session = payload.get("agent_id") or payload.get("session_id") or payload.get("sessionID") or "default"
     guard = Guard(config, session, payload.get("cwd"), agent)

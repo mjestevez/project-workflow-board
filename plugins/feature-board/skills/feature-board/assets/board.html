@@ -1776,7 +1776,7 @@ async function renderBody(f) {
   if (f.status === "blocked") notice = `<div class="notice">${f.queue_position ? "" : buddy("owner", "question", f.id)}${esc(f.detail)}</div>`;
   if (f.status === "error") notice = `<div class="notice err">${esc(f.detail)}</div>`;
   if (f.status === "paused") notice = `<div class="notice">⏸ ${esc(f.detail)}. ${f.paused_by_user ? "No sigue hasta que la reanudes; al reanudar, la etapa continúa desde su último paso sobre lo que ya hay en el worktree." : f.paused_until ? `Sigue sola tras el reinicio: ${when(f.paused_until)}.` : ""}</div>`;
-  if (f.pausing === "step") notice = `<div class="notice">⏸ Se pausará al acabar la sesión del agente, sin perder su trabajo. Después no sigue hasta que la reanudes.</div>`;
+  if (f.pausing === "step") notice = `<div class="notice">⏸ Se pausará cuando termine el agente actual, antes de que empiece el siguiente. Después no sigue hasta que la reanudes.</div>`;
   if (f.quota_notice) notice += `<div class="notice">⚠ ${esc(f.quota_notice)} mientras el agente trabaja. Puedes dejar que termine la sesión, con riesgo de agotar la cuota, o detenerla: la etapa se repite tras el reinicio sobre lo que ya hay en el worktree.</div>`;
   if (f.returned && f.reason) notice += `<div class="notice">↺ ${esc(f.reason)}</div>`;
   const lastStep = (f.trail || [])[(f.trail || []).length - 1];
@@ -1899,7 +1899,7 @@ function renderFoot(f, full) {
   }
   if (f.status === "done" && !f.external) buttons = `<button class="action" data-act="archive">Quitar del tablero</button>`;
   if (f.status === "working" || f.status === "queued") buttons = f.pausing ? (f.pausing === "step" ? `<button class="action" data-act="resume">No pausar</button><button class="action" data-pause="now" title="Detiene ya al agente; se pierde lo que lleva de esta sesión">Pausar ya</button>` : "")
-    : `<button class="action" data-pause="now" title="Detiene ya al agente; se pierde lo que lleva de esta sesión">Pausar ya</button><button class="action launch" data-pause="step" title="Deja terminar la sesión del agente y no empieza la siguiente"><small>Recomendada</small>Pausar al acabar la sesión</button>`;
+    : `<button class="action" data-pause="now" title="Detiene ya al agente; se pierde lo que lleva de esta sesión">Pausar ya</button><button class="action launch" data-pause="step" title="Deja terminar al agente actual y no inicia el siguiente"><small>Recomendada</small>Pausar al terminar el agente</button>`;
   if (f.status === "paused") buttons = f.paused_by_user ? `<button class="action primary" data-act="resume">Reanudar</button>`
     : (f.pausing ? "" : `<button class="action" data-pause="now" title="No sigue sola tras el reinicio de la cuota">Mantener en pausa</button>`) + `<button class="action primary" data-act="resume" title="Lanza la sesión aunque la cuota esté por encima del umbral">Reanudar ya</button>`;
   if (f.quota_notice) buttons = `<button class="action launch" data-choice="continue"><small>Recomendada</small>Dejar terminar</button><button class="action" data-choice="stop">Detener y reanudar tras el reinicio</button>`;

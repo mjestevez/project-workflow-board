@@ -1599,6 +1599,67 @@ class BoardTest(HttpBoard, BoardCase):
         self.assertNotIn("paused", state)
         self.assertFalse(self.board.resume_now)
 
+    def test_EJE_003_pause_between_native_roles(self):
+        # One executor process hosts both roles. Its parent would otherwise continue to the repair.
+        self.board.turn = board_module.Board.turn.__get__(self.board)
+        started, finish = threading.Event(), threading.Event()
+        real_stream = board_module.stream
+        script = """
+import json, os, subprocess
+from pathlib import Path
+def notify(event):
+    subprocess.run(json.loads(os.environ["FEATURE_BOARD_GUARD_COMMAND"]),
+                   input=json.dumps({"hook_event_name": event}), text=True, check=True)
+Path("validated").write_text("finished")
+notify("SubagentStop")
+notify("SubagentStart")
+Path("repair").touch()
+"""
+        def stream(args, cwd, timeout, log, **kwargs):
+            self.assertTrue(any(arg.startswith("hooks.SubagentStop=") for arg in args))
+            self.assertTrue(any(arg.startswith("hooks.SubagentStart=") for arg in args))
+            started.set()
+            self.assertTrue(finish.wait(10))
+            return real_stream([sys.executable, "-c", script], cwd, 15, log, env=kwargs["env"])
+
+        with patch.object(board_module, "stream", stream):
+            self.board.act("example", "start")
+            self.assertTrue(started.wait(10))
+            self.board.pause("example", "step")
+            self.board.resume("example")
+            self.assertFalse((self.board.pause_dirs["example"] / "request").exists())
+            self.board.pause("example", "step")
+            finish.set()
+            self.board.jobs["example"].result(timeout=8)
+        state = self.board.load("example")
+        path = Path(state["path"])
+        self.assertEqual((path / "validated").read_text(), "finished")
+        self.assertFalse((path / "repair").exists())
+        self.assertEqual(state["paused"], board_module.MANUAL_PAUSE)
+        self.assertNotIn("example", self.board.pause_dirs)
+        self.assertNotIn("running", state)
+        self.board.recover()
+        self.assertTrue(self.view()["paused_by_user"])
+        self.board.turn = self.turn
+        self.board.resume("example")
+        self.board.jobs["example"].result(timeout=10)
+        self.assertEqual(self.calls[-1][0], "resumed")
+        self.assertEqual((path / "validated").read_text(), "finished")
+
+    def test_EJE_003_pause_keeps_finished_turn(self):
+        def finish(state, event):
+            self.board.pause("example", "step")
+            return result("user", question="¿Continuar?", options="Sí\nNo")
+        self.board.turn = finish
+        state = self.act("start")
+        self.assertEqual(state["paused"], board_module.MANUAL_PAUSE)
+        self.board.turn = lambda *_: self.fail("A completed turn must not run twice")
+        self.board.resume("example")
+        self.board.jobs["example"].result(timeout=10)
+        state = self.board.load("example")
+        self.assertEqual(state["blocked"], "¿Continuar?")
+        self.assertNotIn("paused_result", state)
+
     def test_EJE_003_a_pause_after_the_session_lets_it_finish_and_stops_before_the_next(self):
         started, release, sessions = threading.Event(), threading.Event(), []
 
