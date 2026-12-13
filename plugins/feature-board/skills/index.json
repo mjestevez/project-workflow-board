@@ -2,14 +2,21 @@
   "skills": [
     {
       "name": "feature-board",
-      "version": "e6388436302a3274ba4d2dee19bd0f77c2ea242675e16df3e077daa345d9b4b6",
+      "version": "1f400400c5a57a3311f103e7d7ac7d4b2ee3753c917be03a2ff4bd71529fc5bf",
       "files": [
         "SKILL.md",
         "agents/openai.yaml",
+        "assets/apple-touch-icon.png",
         "assets/board.html",
+        "assets/icons.svg",
+        "assets/manifest.webmanifest",
         "assets/opencode-guard/index.js",
         "assets/opencode-guard/package.json",
         "assets/portal.css",
+        "assets/ui.css",
+        "assets/workflow-192.png",
+        "assets/workflow-512.png",
+        "assets/workflow.svg",
         "references/feature-board.md",
         "scripts/board-agents.py",
         "scripts/board-server.py",

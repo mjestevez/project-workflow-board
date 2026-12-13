@@ -14,7 +14,7 @@ La música es un fragmento de [«Loopster» de Kevin MacLeod](https://incompetec
 
 ## Autonomía y cola
 
-El selector **Autonomía** usa los modos del manifest. Puedes cambiarlo cuando no se ejecuta ninguna etapa. Cada tarea conserva el modo con el que arrancó. Con Project Workflow puedes mantener las aprobaciones, conservar solo la revisión final o dejar que el tablero cierre tras la validación funcional independiente.
+El selector **Autonomía** usa los modos del manifiesto. Puedes cambiarlo cuando no se ejecuta ninguna etapa. Cada tarea conserva el modo con el que arrancó. Con Project Workflow puedes mantener las aprobaciones, conservar solo la revisión final o dejar que el tablero cierre tras la validación funcional independiente.
 
 **Tareas simultáneas** limita los arranques manuales y por cola, con una plaza por defecto. Cada tarea ocupa su plaza hasta cerrar, incluidas las pausas, salvo mientras está bloqueada o espera tu aprobación en una puerta: entonces puede empezar la siguiente de la cola. Si la desbloqueas sin plaza libre, pasa la primera de la cola y sigue en cuanto se libere una. Puedes preparar la cola en pausa, reanudarla o retirar tareas pendientes. Puedes encolar tareas con dependencias sin cerrar: no se inician hasta que se cierran. **Pausa por cuota** activa o desactiva la pausa de las sesiones cuando la cuota llega al umbral. Las tareas cerradas se ordenan por fecha de cierre, la más reciente primero. La cola, el límite y la selección de modo se guardan por proyecto. Las integraciones se ejecutan de una en una.
 
@@ -38,7 +38,7 @@ En las métricas, `defect_returns` cuenta envíos, `rounds` agrupa las rondas po
 
 ## Instalación del tablero
 
-Necesitas Git, Python 3.9 o posterior y la CLI del agente instalada y autenticada.
+Para gestionar proyectos desde el navegador, consulta [Desplegar el portal](#desplegar-el-portal). Para instalar la skill en tu agente necesitas Git, Python 3.9 o posterior y la CLI del agente instalada y autenticada.
 
 ### Codex
 
@@ -100,11 +100,49 @@ python /ruta/project-workflow-board/plugins/feature-board/skills/feature-board/s
 
 Elige la rama base de tu proyecto y el ejecutor que uses (`codex`, `claude` u `opencode`). Añade `--push` si la política del proyecto publica la rama después de integrar. Puedes cerrar el servidor con **Cerrar tablero** o con el subcomando `stop` desde el mismo checkout. [Opciones del tablero](plugins/feature-board/skills/feature-board/references/feature-board.md)
 
-El tablero rechaza un manifiesto de otro contrato o incoherente y dice qué falta. El de Project Workflow es el ejemplo completo.
+### Ejemplo de manifiesto
+
+[Abre el manifiesto completo de `doc-flow`](examples/skills/doc-flow/assets/workflow.json) para ver un flujo de documentación con un único redactor. El tablero lee la [cola del proyecto](examples/project/docs/queue.json) y muestra **Pendiente → Redacción → Revisión → Cierre**. Este fragmento conecta la columna de revisión con la acción de aprobar.
+
+```json
+{
+  "nodes": [
+    {
+      "id": "review",
+      "kind": "gate",
+      "label": "Revisión",
+      "stages": ["implementation"],
+      "approve": "Aprobar y cerrar",
+      "icon": "<path d='M4 12l5 5L20 6'/>"
+    }
+  ],
+  "gates": {
+    "implementation": {"update_base": true, "close": true}
+  }
+}
+```
+
+El campo `stages` vincula la columna con `gates.implementation`. El [orquestador](examples/skills/doc-flow/references/orchestrator.md) encarga la guía a [`doc-writer`](examples/skills/doc-writer/SKILL.md). La [CLI de ejemplo](examples/skills/doc-flow/scripts/docs.py) comprueba que el redactor haya sustituido `PENDIENTE`. Al aprobar, el Board actualiza la rama con la base, registra la aprobación en `progress.md`, ejecuta `close` para marcar la guía como `done` e integra los cambios.
+
+Para probarlo sin publicar el proyecto, ejecuta desde la raíz del Board con Git configurado y Codex autenticado. La prueba usa una copia temporal de [`examples/project`](examples/project) y deja el original intacto.
+
+```bash
+board="$PWD"
+demo=$(mktemp -d)
+cp -R examples/project/docs "$demo/"
+git -C "$demo" init -b main
+git -C "$demo" add docs
+git -C "$demo" commit -m "docs: queue the first guide"
+cd "$demo"
+python3 "$board/plugins/feature-board/skills/feature-board/scripts/feature-board.py" \
+  --workflow "$board/examples/skills/doc-flow" --executor codex --base main --browser open
+```
+
+Abre la tarjeta, pulsa **Iniciar** y revisa el resultado. Puedes pedir cambios o pulsar **Aprobar y cerrar**. Para adaptar el ejemplo, cambia la cola y la CLI junto con el manifiesto. El Board valida el contrato al arrancar y comprueba que existan la guía y el script.
 
 ### Integración con Project Workflow
 
-[Project Workflow](https://github.com/mjestevez/project-workflow-skills) ya incluye un manifiesto para `feature-flow`. Si tienes ambos plugins instalados, invoca `feature-flow` y elige el modo tablero. Su [referencia del manifiesto](https://github.com/mjestevez/project-workflow-skills/blob/main/plugins/project-workflow/skills/feature-flow/references/workflow-manifest.md) documenta el contrato 9, y su [guía del orquestador](https://github.com/mjestevez/project-workflow-skills/blob/main/plugins/project-workflow/skills/feature-flow/references/orchestrator.md) el flujo que sigue el agente.
+[Project Workflow](https://github.com/mjestevez/project-workflow-skills) ya incluye un [manifiesto para `feature-flow`](https://github.com/mjestevez/project-workflow-skills/blob/main/plugins/project-workflow/skills/feature-flow/assets/workflow.json). Si tienes ambos plugins instalados, invoca `feature-flow` y elige el modo tablero. Su [referencia del manifiesto](https://github.com/mjestevez/project-workflow-skills/blob/main/plugins/project-workflow/skills/feature-flow/references/workflow-manifest.md) describe el contrato, y su [guía del orquestador](https://github.com/mjestevez/project-workflow-skills/blob/main/plugins/project-workflow/skills/feature-flow/references/orchestrator.md) el flujo que sigue el agente.
 
 ## Cómo funciona por dentro
 
@@ -113,27 +151,78 @@ El tablero rechaza un manifiesto de otro contrato o incoherente y dice qué falt
 3. **Python sirve la interfaz y es el dueño de Git.** `feature-board.py` sirve `board.html` en `127.0.0.1`, expone una API con token y transmite eventos a la interfaz. Tras cada turno comprueba que ningún agente cambió la rama, hizo commits, tocó entradas ajenas del índice o `docs/specs/`, y hace él el commit. Un guard en cada herramienta bloquea Git, las órdenes de sistema sin permiso y las lecturas fuera de los límites de cada rol. El estado se guarda en `project-workflow-board/` dentro del directorio común de Git.
 4. **Cada elemento usa su propio worktree.** El tablero crea la rama que declara `git.branch`. Al cerrar, aplica las operaciones del manifiesto y, si el flujo habilita la integración, incorpora el resultado a la rama base.
 
-## Modo servidor para uso personal
+## Desplegar el portal
 
-Instala el board en una VM dedicada de Proxmox con Git, Python 3.9 o posterior y los workflows que uses. Para instalar las CLI desde el panel, añade Node.js 22 o posterior con npm 10 u 11 al `PATH` del servicio. Configura Git con esa misma cuenta. Las etapas pueden ejecutar comandos con los permisos de la cuenta del servicio. Dale acceso a los repositorios de confianza que quieras gestionar y arranca el servicio con una cuenta sin privilegios de administración.
+El portal permite gestionar varios proyectos desde el navegador. Elige **local** para usar las herramientas instaladas en tu equipo o **Docker Compose** para mantener los datos y las CLI en un contenedor. Para un solo checkout también puedes [abrir el tablero directamente](#ejemplo-de-manifiesto).
 
-En la instalación, configura la contraseña de la única cuenta con `WORKFLOW_BOARD_PASSWORD`. Usa `WORKFLOW_BOARD_USER` para elegir el nombre, o conserva el valor predeterminado `board`. Guarda la configuración fuera del repositorio y usa una contraseña aleatoria de al menos 16 caracteres. Para cambiar el usuario o la contraseña, edita la configuración del servicio en la máquina y reinícialo. El cambio invalida las sesiones anteriores. Elige un nombre que resuelva en tu LAN, como `board.home.arpa`, e instala en tus dispositivos la confianza necesaria para el certificado HTTPS de ese nombre.
-
-Este ejemplo usa HTTPS directamente en la VM. Sustituye el nombre, las rutas y el puerto por los de tu instalación.
+Ejecuta los comandos desde la raíz de este repositorio en Bash. En ambos casos, define una contraseña de al menos 16 caracteres antes de arrancar. El usuario predeterminado es `board`. Puedes cambiarlo con `WORKFLOW_BOARD_USER`.
 
 ```bash
-python3 -B /opt/workflow-board/plugins/feature-board/skills/feature-board/scripts/board-server.py \
-  --data /var/lib/workflow-board \
-  --workflow /opt/project-workflow-skills/plugins/project-workflow/skills/feature-flow \
-  --origin https://board.home.arpa:8765 --bind 0.0.0.0 --port 8765 \
+read -rsp 'Contraseña del portal: ' WORKFLOW_BOARD_PASSWORD
+echo
+export WORKFLOW_BOARD_PASSWORD
+```
+
+### En local
+
+Necesitas Git con identidad configurada, Python 3.9 o posterior, Bash y OpenSSL con soporte para `-addext`. Para instalar agentes desde el portal necesitas también Node.js 22 o posterior y npm 10 u 11. El [script de arranque](examples/start-local.sh) usa `doc-flow` por defecto y guarda los datos en `~/.workflow-board`. Puedes elegir otro directorio con `BOARD_DATA`.
+
+```bash
+bash examples/start-local.sh
+```
+
+Para usar Project Workflow en su lugar, indica la ruta de la skill que contiene `assets/workflow.json`.
+
+```bash
+bash examples/start-local.sh ../project-workflow-skills/plugins/project-workflow/skills/feature-flow
+```
+
+Detén el servidor con Ctrl+C. Usa una cuenta sin privilegios de administración y repositorios de confianza. Los agentes ejecutan comandos con los permisos de esa cuenta.
+
+### Con Docker Compose
+
+El [docker-compose.yml](docker-compose.yml) usa Docker Compose v2 y la imagen `node:24-bookworm`. Incluye Git, Python y OpenSSL. El proceso se ejecuta como `node`, monta las skills en modo de solo lectura y publica el puerto únicamente en `127.0.0.1`.
+
+```bash
+docker compose up -d
+docker compose logs -f board
+```
+
+Pulsa Ctrl+C para salir de los logs. Para usar Project Workflow en lugar de `doc-flow`, monta la carpeta de **todas** las skills hermanas, ya que el orquestador necesita encontrar los roles. Sustituye la ruta si tienes el clon en otro directorio.
+
+```bash
+export WORKFLOW_SKILLS_DIR="../project-workflow-skills/plugins/project-workflow/skills"
+export WORKFLOW_NAME=feature-flow
+docker compose up -d
+```
+
+El volumen `board-home` conserva proyectos, worktrees, certificados, agentes y credenciales al ejecutar `docker compose down`. Evita `down -v` si quieres conservarlos. Vuelve a definir las variables en cada terminal nueva. Puedes personalizar la identidad de los commits con `GIT_AUTHOR_NAME` y `GIT_AUTHOR_EMAIL` antes de levantar el servicio.
+
+### Primer acceso
+
+Abre [https://localhost:8765](https://localhost:8765). El primer arranque genera un certificado autofirmado para localhost, por lo que el navegador mostrará un aviso hasta que confíes en él. Los dos ejemplos usan el mismo puerto, así que ejecuta solo uno a la vez.
+
+1. Inicia sesión y [conecta un agente](#instalar-y-conectar-agentes). En Docker, las credenciales de Git y de los agentes se configuran dentro del contenedor.
+2. [Añade un proyecto](#añadir-y-abrir-un-proyecto). Para probar `doc-flow` en el portal, usa un repositorio remoto con el contenido de `examples/project` en su raíz. Confirma `docs/queue.json` y la carpeta `docs/guide` en la rama que elijas. El portal no copia esos archivos automáticamente.
+3. Selecciona la rama, el agente y el flujo. Pulsa **Levantar tablero** y después **Abrir tablero**.
+
+### Otras configuraciones HTTPS
+
+Para usar un certificado propio o registrar varios flujos, llama al servidor directamente. Adapta las rutas y repite `--workflow` por cada skill de entrada.
+
+```bash
+python3 -B plugins/feature-board/skills/feature-board/scripts/board-server.py \
+  --data "$HOME/.workflow-board/projects" \
+  --workflow examples/skills/doc-flow \
+  --origin https://localhost:8765 --bind 127.0.0.1 --port 8765 \
   --cert /ruta/certificado.pem --key /ruta/clave.pem
 ```
 
-Si ya tienes un proxy HTTPS en la misma VM, omite `--bind`, `--cert` y `--key`. El servidor escuchará en `127.0.0.1:8765`. El proxy debe preservar la cabecera `Host`, enrutar todo el sitio a ese puerto y transmitir los eventos sin buffering. `--origin` debe coincidir con la dirección HTTPS que abre el navegador, incluido el puerto si es distinto de 443.
+Si ya tienes un proxy HTTPS en el mismo equipo, omite `--bind`, `--cert` y `--key`. El servidor escuchará en `127.0.0.1:8765`. El proxy debe preservar la cabecera `Host`, enrutar todo el sitio a ese puerto y transmitir los eventos sin buffering. `--origin` debe coincidir con la dirección HTTPS que abre el navegador, incluido el puerto si es distinto de 443.
 
-Para dejarlo en marcha tras reiniciar la VM, ejecuta el comando con systemd. Una unidad de sistema puede declarar `User=workflow-board`, `StateDirectory=workflow-board`, `UMask=0077`, `EnvironmentFile=/etc/workflow-board.env`, `Restart=on-failure` y el comando anterior en `ExecStart=`. Guarda el archivo de entorno con permisos de lectura solo para root. Usa una única instancia del servicio por directorio de datos.
+En Linux puedes gestionar el proceso local con systemd. Una unidad de sistema puede declarar `User=workflow-board`, `StateDirectory=workflow-board`, `UMask=0077`, `EnvironmentFile=/etc/workflow-board.env`, `Restart=on-failure` y el comando anterior en `ExecStart=`. Guarda el archivo de entorno con permisos de lectura solo para root. Usa una única instancia del servicio por directorio de datos.
 
-Limita el puerto HTTPS del panel en el firewall de la VM a tu LAN. Para acceder desde fuera de casa, permite también el acceso desde tus dispositivos autorizados por VPN y deja el puerto del panel sin redirigir en el router.
+Limita el puerto HTTPS del panel en el cortafuegos del servidor a tu LAN. Para acceder desde fuera de casa, permite también el acceso desde tus dispositivos autorizados por VPN y deja el puerto del panel sin redirigir en el router.
 
 Después de iniciar sesión en el formulario del portal, el mismo navegador mantiene el acceso durante 30 días, incluso al cerrar el navegador o reiniciar el servicio. Usa **Cerrar sesión** en la navegación para terminar la sesión de ese navegador. Configura la cuenta y sus credenciales en la máquina.
 
@@ -154,9 +243,9 @@ En **Agentes**, pulsa **Instalar** para descargar Codex, Claude Code u OpenCode 
 
 Las CLI conservan las credenciales en el entorno de la cuenta del servicio. El panel entrega los códigos y las claves a la sesión interactiva en curso. Puedes cancelar la sesión desde el panel. La página muestra la versión instalada y el estado que comunica cada CLI.
 
-### Dependencias del sistema desde el operador
+### Opcional en Debian · Dependencias del sistema desde el operador
 
-En una VM Debian, instala [el instalador de dependencias](scripts/workflow-board-install) como `/usr/local/sbin/workflow-board-install`, propiedad de root y con permisos `0755`. El comando usa la fuente `/etc/apt/sources.list.d/debian.sources` y acepta nombres de paquetes. Configura esta regla con `visudo -f /etc/sudoers.d/workflow-board-install` si la cuenta del servicio se llama `workflow-board`.
+Para un despliegue local en Debian, instala [el instalador de dependencias](scripts/workflow-board-install) como `/usr/local/sbin/workflow-board-install`, propiedad de root y con permisos `0755`. El comando usa la fuente `/etc/apt/sources.list.d/debian.sources` y acepta nombres de paquetes. Configura esta regla con `visudo -f /etc/sudoers.d/workflow-board-install` si la cuenta del servicio se llama `workflow-board`.
 
 Instala también los brokers [`workflow-board-docker`](scripts/workflow-board-docker), que solo reinicia el motor Docker, y [`workflow-board-diag`](scripts/workflow-board-diag), que lee journal, estado, puertos y kernel ocultando secretos. Ambos van en `/usr/local/sbin`, son propiedad de root y tienen permisos `0755`. La regla queda así:
 
@@ -189,9 +278,9 @@ El cortafuegos de ejemplo [`workflow-board-nftables.conf`](scripts/workflow-boar
 2. Selecciona rama, agente y workflow. Puedes registrar varios workflows repitiendo `--workflow`. Activa **Publicar tras integrar** si quieres que esa instancia haga push según la política del proyecto.
 3. Pulsa **Levantar tablero**. El servidor clona la rama la primera vez. Al reabrirla, trae la punta remota y actualiza el clon con fast-forward. Si las ramas divergen, muestra el error de Git para que puedas revisarlo antes de continuar.
 4. Con Project Workflow, si falta el brief o la preparación del repositorio (harness), responde a las preguntas del operador y revisa el plan antes de confirmarlo. El brief recoge los requisitos y las referencias. El harness prepara el diseño y el inventario visual. Si el proyecto usa una versión anterior, completa la migración que indique el panel antes de entrar al tablero.
-5. El panel muestra los tableros activos primero. Puedes abrirlos o usar **Esperar y cerrar**. Cada proyecto admite un tablero activo a la vez. Cada rama conserva su clon, worktrees y estado, así que puedes cambiar de rama o agente después de cerrar el tablero. Tras reiniciar la VM, abre de nuevo los tableros que quieras recuperar. **Borrar proyecto** (con el tablero cerrado y escribiendo su nombre para confirmar) elimina el proyecto con todas sus ramas descargadas, worktrees y estado, incluido el trabajo sin publicar; no se puede deshacer.
+5. El panel muestra los tableros activos primero. Puedes abrirlos o usar **Esperar y cerrar**. Cada proyecto admite un tablero activo a la vez. Cada rama conserva su clon, worktrees y estado, así que puedes cambiar de rama o agente después de cerrar el tablero. Tras reiniciar el servicio, abre de nuevo los tableros que quieras recuperar. **Borrar proyecto** (con el tablero cerrado y escribiendo su nombre para confirmar) elimina el proyecto con todas sus ramas descargadas, worktrees y estado, incluido el trabajo sin publicar; no se puede deshacer.
 
-El modo local sigue disponible desde la skill y desde la CLI. En modo servidor, las etapas y las pruebas manuales que lancen una aplicación se ejecutan en la VM. El panel sirve el board y sus artefactos, con las vistas previas propias de cada aplicación sujetas a cómo se publiquen en la VM.
+El modo local sigue disponible desde la skill y desde la CLI. En modo servidor, las etapas y las pruebas manuales que lancen una aplicación se ejecutan donde corre el servidor. El portal sirve el tablero y sus artefactos. En Docker, publica por separado los puertos de las aplicaciones que quieras abrir desde el navegador.
 
 ## Pruebas
 

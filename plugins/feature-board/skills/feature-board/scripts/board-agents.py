@@ -165,7 +165,7 @@ class Agents:
                     raise ValueError("Este agente ya está instalado.")
                 npm = self.executable("npm")
                 if not npm:
-                    raise ValueError("Instala Node.js 22 o posterior con npm en la VM y comprueba el PATH del servicio.")
+                    raise ValueError("Instala Node.js 22 o posterior con npm en el entorno del servidor y comprueba el PATH del servicio.")
                 argv = [npm, "install", "--global", "--prefix", str(self.prefix), "--no-audit", "--no-fund",
                         "--registry", "https://registry.npmjs.org/", PACKAGES[name]]
             else:

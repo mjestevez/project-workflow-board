@@ -1,0 +1,53 @@
+{
+  "contract": 10,
+  "ui": {"title": "Revisión de documentos"},
+  "items": {
+    "index": "docs/queue.json",
+    "folder": "docs/{id}",
+    "fields": {"id": "id", "title": "title", "status": "status", "depends_on": "depends_on"},
+    "ready": ["draft"],
+    "done": ["done"]
+  },
+  "nodes": [
+    {"id": "queue", "kind": "rest", "label": "Pendiente", "stages": ["new"], "icon": "<path d='M4 6h16M4 12h16M4 18h16'/>"},
+    {"id": "write", "kind": "work", "label": "Redacción", "icon": "<path d='M5 15L16 4l4 4L9 19H5z'/>"},
+    {"id": "review", "kind": "gate", "label": "Revisión", "stages": ["implementation"], "approve": "Aprobar y cerrar", "icon": "<path d='M4 12l5 5L20 6'/>"},
+    {"id": "closed", "kind": "rest", "label": "Cierre", "stages": ["integration", "done"], "icon": "<circle cx='12' cy='12' r='8'/>"}
+  ],
+  "edges": [
+    {"from": "queue", "to": "write"},
+    {"from": "write", "to": "review"},
+    {"from": "review", "to": "closed"}
+  ],
+  "orchestrator": {"guide": "references/orchestrator.md"},
+  "roles": {
+    "writer": {
+      "skill": "doc-writer",
+      "label": "Redactor",
+      "node": "write",
+      "report": "Resume el cambio y las comprobaciones realizadas."
+    }
+  },
+  "cli": {
+    "script": "scripts/docs.py",
+    "commands": {
+      "brief": ["brief", "{id}"],
+      "stage-plan": ["stage-plan", "{id}"],
+      "close": ["close", "{id}"]
+    }
+  },
+  "checks": {
+    "implementation": [
+      {"type": "only-paths", "paths": ["{folder}/guide.md"]},
+      {"type": "command", "run": "brief", "expect": {"written": true}, "message": "Falta completar la guía."}
+    ]
+  },
+  "gates": {"implementation": {"update_base": true, "close": true}},
+  "close": {
+    "record": {"file": "{folder}/progress.md", "line": "Guía aprobada el {date} en {head}."},
+    "run": ["close"],
+    "paths": ["{folder}/progress.md", "{index}"],
+    "status": "done"
+  },
+  "git": {"branch": "docs/{id}", "integrate": true, "squash": true}
+}

@@ -221,6 +221,35 @@ class BoardCase(unittest.TestCase):
 
 
 
+class ExampleWorkflowTest(BoardCase):
+    def test_doc_flow_reviews_and_closes_the_example(self):
+        examples = Path(__file__).resolve().parents[1] / "examples"
+        self.board.flow = board_module.Manifest(examples / "skills/doc-flow")
+        for source in (examples / "project").rglob("*"):
+            if source.is_file():
+                target = self.root / source.relative_to(examples / "project")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(source.read_bytes())
+        self.git("add", "docs")
+        self.git("commit", "-m", "docs: queue the guide")
+
+        def write(state, event):
+            path = Path(state["path"])
+            brief = self.board.cli(path, "brief", self.board.flow.values("guide"))
+            self.assertFalse(brief["written"])
+            (path / brief["file"]).write_text("# Tareas\n\n- [ ] Leer\n", encoding="utf-8")
+            return result("approval", gate="implementation", subject="docs: explain task lists")
+
+        self.script = [write]
+        self.assertEqual(self.view("guide")["node"], "queue")
+        state = self.act("start", feature="guide")
+        self.assertEqual(self.view("guide")["node"], "review", state)
+        self.assertFalse(state["gate_problems"])
+        self.act("approve", feature="guide")
+        self.assertEqual(self.view("guide")["status"], "done")
+        self.assertIn("Guía aprobada", self.git("show", "main:docs/guide/progress.md"))
+
+
 class BaseSyncTest(BoardCase):
     def remote(self):
         bare = Path(self.temporary.name) / "remote.git"
@@ -2791,7 +2820,7 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         self.board.register("example")
         path = self.board.load("example")["path"]
         self.board.ledger.journal("example").unlink()
-        # The shape of rediseno-recordatorios on the VM: running, no rev, no lease, no journal.
+        # The shape of rediseno-recordatorios on the server: running, no rev, no lease, no journal.
         old = {"id": "example", "title": "Rediseño de recordatorios", "path": path, "stage": "implementation",
                "running": "implementation:approve", "started": time.time() - 3600,
                "last": ["implementation:approve", ""], "start_node": "validacion",

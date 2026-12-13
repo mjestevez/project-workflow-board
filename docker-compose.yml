@@ -1,0 +1,33 @@
+services:
+  board:
+    image: node:24-bookworm
+    user: node
+    init: true
+    working_dir: /opt/board
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      WORKFLOW_BOARD_PASSWORD: ${WORKFLOW_BOARD_PASSWORD:?Define WORKFLOW_BOARD_PASSWORD con al menos 16 caracteres}
+      WORKFLOW_BOARD_USER: ${WORKFLOW_BOARD_USER:-board}
+      GIT_AUTHOR_NAME: ${GIT_AUTHOR_NAME:-Workflow Board}
+      GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-board@localhost}
+      GIT_COMMITTER_NAME: ${GIT_AUTHOR_NAME:-Workflow Board}
+      GIT_COMMITTER_EMAIL: ${GIT_AUTHOR_EMAIL:-board@localhost}
+    volumes:
+      - board-home:/home/node
+      - ./plugins:/opt/board/plugins:ro
+      - ./examples/start-local.sh:/opt/board/start-local.sh:ro
+      - type: bind
+        source: ${WORKFLOW_SKILLS_DIR:-./examples/skills}
+        target: /opt/workflow/plugins/example/skills
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - bash
+      - start-local.sh
+      - /opt/workflow/plugins/example/skills/${WORKFLOW_NAME:-doc-flow}
+      - 0.0.0.0
+
+volumes:
+  board-home:
