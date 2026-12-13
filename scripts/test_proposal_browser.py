@@ -52,6 +52,12 @@ class ProposalBrowser(HttpBoard, BoardCase):
         def fake(executor, prompt, *args, **kwargs):
             level = kwargs["access"]["level"]
             access.append(level)
+            brief = "build-brief/SKILL.md" in prompt
+            if brief:
+                self.assertIn("Never ask about or generate concept images", prompt)
+            else:
+                self.assertIn("harness-starter/SKILL.md", prompt)
+                self.assertIn("include DESIGN.md and the visual inventory", prompt)
             if level == "read":
                 if "Empieza la entrevista" in prompt:
                     return {"reply": "¿Qué alcance prefieres?", "state": "decision",
@@ -61,7 +67,8 @@ class ProposalBrowser(HttpBoard, BoardCase):
             self.assertEqual(level, "board")
             self.assertIsNone(kwargs["resume"])
             self.assertIn("Plan revisado", prompt)
-            files = ("docs/build-brief.md",) if "build-brief/SKILL.md" in prompt else ("AGENTS.md", "init.sh", "ENVIRONMENT.md")
+            self.assertIn("No hagas preguntas", prompt)
+            files = ("docs/build-brief.md",) if brief else ("AGENTS.md", "init.sh", "ENVIRONMENT.md", "DESIGN.md")
             for name in files:
                 (self.root / name).write_text("# Setup")
             self.git("add", *files)
@@ -85,6 +92,7 @@ class ProposalBrowser(HttpBoard, BoardCase):
             access.clear()
             for action, subject in (("Crear brief", "brief"), ("Preparar harness", "harness")):
                 page.get_by_role("button", name=action, exact=True).click()
+                self.assertFalse((self.root / "DESIGN.md").exists())
                 page.get_by_text("Mínimo (recomendado)", exact=True).click()
                 review = page.locator(".proposal-review")
                 review.get_by_text("Plan inicial").wait_for()
@@ -100,6 +108,7 @@ class ProposalBrowser(HttpBoard, BoardCase):
                 page.get_by_role("button", name="Confirmar " + subject).click()
             page.locator("#setup").wait_for(state="hidden")
             self.assertEqual(access, ["read", "read", "read", "board"] * 2)
+            self.assertTrue((self.root / "DESIGN.md").is_file())
             browser.close()
 
     def scroll_fixture(self, error=False):

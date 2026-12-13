@@ -4883,6 +4883,16 @@ class Bot:
             self.steps = ((log, size), [item["what"] for item in items][-12:])
         return self.steps[1]
 
+    @staticmethod
+    def setup_scope(step):
+        if step == "build-brief":
+            return ("Record only UI requirements and existing references in discovery documents. "
+                    "Never ask about or generate concept images, write DESIGN.md or prepare a visual inventory. "
+                    "Missing visual assets never block the brief. ")
+        return ("For UI projects include DESIGN.md and the visual inventory, preserving existing guidance. "
+                "Concept images are optional and require explicit approval and an available generator. "
+                "Default to written guidance. Skip design work for projects without a UI. ")
+
     def interview_setup(self, chat, text):
         step = chat["setup"]
         skill = self.board.flow.folder.parent / step / "SKILL.md"
@@ -4890,6 +4900,9 @@ class Bot:
                   "Never write files, run setup, delegate or commit during this interview. Use the board chat "
                   "instead of interactive tools. Reply in Spanish. For state decision ask one question in reply "
                   "and give 2 to 4 concrete choices in options, one per line, recommended first. Accept free text. "
+                  f"{self.setup_scope(step)}"
+                  "Resolve all choices needed for this step and its delegates before confirmation. "
+                  "Include the document language, agreed files and any applicable visual decisions in the summary. "
                   "When ready use state confirm, empty options and a complete Markdown summary in reply: "
                   "decisions, scope, files to create or change and verification. The board will ask for approval. "
                   "If the user requests changes update the plan before confirmation. User: " + text)
@@ -4910,7 +4923,10 @@ class Bot:
             message = (f"Aplica solo el plan confirmado para {step} en {self.board.root} siguiendo {skill}. "
                        "Conserva el trabajo existente. Comprueba el resultado y haz commit solo de los archivos "
                        f"de este paso en {self.board.base}, sin push. No inicies el siguiente paso. "
-                       "Si falta una decisión, para y explica qué queda pendiente. Plan confirmado:\n"
+                       f"{self.setup_scope(step)}"
+                       "La entrevista ha terminado. No hagas preguntas ni pidas nuevas confirmaciones, tampoco "
+                       "al delegar. Omite lo opcional que no se haya aprobado. Si algo imprescindible impide "
+                       "ejecutar el plan, informa del bloqueo sin reabrir la entrevista. Plan confirmado:\n"
                        + chat["proposal"]["summary"])
             chat.update(session=None, proposal_state="applying", options=[])
             chat["messages"].append({"who": "user", "text": "Confirmo el resumen.", "at": time.time()})
