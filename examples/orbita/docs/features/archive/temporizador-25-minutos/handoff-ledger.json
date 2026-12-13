@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "findings": {},
+  "handoffs": [
+    {
+      "id": "h-1",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "ee0e39e2abaf1d7ecae852d49c4c417992deea45",
+      "at": 1797176122.094639,
+      "summary": "Implementados TMP-001 a TMP-005 y seis pruebas Chromium; gate y cinco riesgos aprobados. Volcado visual pendiente de configuración por el validador visual según el plan.",
+      "legacy_markdown": false,
+      "evidence_record": "2a5b82b2822fd89727b4e95b49072f90b4c9df1d92428901d4d02d3f1310c1bd",
+      "problems": [],
+      "seal": "22649c076a33b51b56fb038349a49d7a83e868dc09347e743ee6a0371bbf8142"
+    },
+    {
+      "id": "h-2",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "ee0e39e2abaf1d7ecae852d49c4c417992deea45",
+      "at": 1797176224.43699,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "criteria": [
+        {
+          "id": "RISK-START",
+          "result": "pass — inicio y cuenta decreciente"
+        },
+        {
+          "id": "RISK-PAUSE-RESUME",
+          "result": "pass — pausa conserva el tiempo y continuar vuelve a descontar"
+        },
+        {
+          "id": "RISK-RESET",
+          "result": "pass — reinicio desde los cuatro estados"
+        },
+        {
+          "id": "RISK-COMPLETE",
+          "result": "pass — cero estable, mensaje y nueva sesión"
+        },
+        {
+          "id": "RISK-RESPONSIVE",
+          "result": "pass — presencia y límites horizontales en tres tamaños; revisión visual pendiente"
+        }
+      ],
+      "evidence_record": "a76251e777d23ff61c4008b8088bb478d485abd1a9e2984ad730ec3cd9c4b7db",
+      "problems": [],
+      "seal": "d2b8105f01b5ad242efbf1f5b2fff139ea30c9eab9bb27e5aaef0e3cb6ce5e1d"
+    },
+    {
+      "id": "h-3",
+      "role": "visual",
+      "outcome": "accept",
+      "candidate": "220e90ebf364da1c281a9ff4876b49f9eee886d9",
+      "at": 1797176357.779433,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "evidence_record": "a8446dfda7280b014f346b967a89ee14fcce400720730ce1d8bb04386804f961",
+      "problems": [],
+      "seal": "f147a787cb6b85801aa8b7facce60a896f23a0521756af9d1ae60556990ce878"
+    },
+    {
+      "id": "h-4",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "220e90ebf364da1c281a9ff4876b49f9eee886d9",
+      "at": 1797176462.510745,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "criteria": [
+        {
+          "id": "RISK-START",
+          "result": "pass — inicio y cuenta decreciente"
+        },
+        {
+          "id": "RISK-PAUSE-RESUME",
+          "result": "pass — pausa y continuación"
+        },
+        {
+          "id": "RISK-RESET",
+          "result": "pass — reinicio desde los cuatro estados"
+        },
+        {
+          "id": "RISK-COMPLETE",
+          "result": "pass — cero estable, mensaje y nueva sesión"
+        },
+        {
+          "id": "RISK-RESPONSIVE",
+          "result": "pass — presencia y límites horizontales; presentación revisada visualmente"
+        }
+      ],
+      "evidence_record": "920e10fb35818aea72eec72871bf26c41feaee941db5b2e7dd69b77be500f995",
+      "problems": [],
+      "seal": "c1393f65ac1e3c1b3e60998ba4883e6c49cca6b9dd113cd52dba02ce5a4d0096"
+    }
+  ],
+  "repair_counts": {}
+}

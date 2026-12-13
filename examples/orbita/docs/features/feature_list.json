@@ -1,0 +1,15 @@
+[
+  {
+    "id": "temporizador-25-minutos",
+    "title": "Temporizador de concentración de 25 minutos",
+    "areas": [
+      "temporizador"
+    ],
+    "depends_on": [],
+    "status": "done",
+    "visual": true,
+    "path": "docs/features/archive/temporizador-25-minutos",
+    "created": "2026-12-13",
+    "closed": "2026-12-13"
+  }
+]

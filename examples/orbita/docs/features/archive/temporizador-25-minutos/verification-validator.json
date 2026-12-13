@@ -1,0 +1,28 @@
+{
+  "tree": "220e90ebf364da1c281a9ff4876b49f9eee886d9",
+  "environment_key": "7ea660fb743a75ee4292b6b4cf9d7c61b7d399b4b781ba2b4d711b857cdb0005",
+  "revision": "db99cbcf137f6e09785ccec6d25fc6e183fe9c5746c353da8d9aa474491497f6",
+  "plan": "3668f3469241f56e677320a2a8596c558f57ae3ca7f0620b071da258f72bec14",
+  "partial": false,
+  "prototype": "65b112d4cac5d0b88f2812e52cca9f9388e9ddd552393974a17b0aa2719e9b99",
+  "actor": "validator",
+  "results": {
+    "RISK-START": 0,
+    "RISK-PAUSE-RESUME": 0,
+    "RISK-RESET": 0,
+    "RISK-COMPLETE": 0,
+    "RISK-RESPONSIVE": 0
+  },
+  "dumps": {},
+  "gate": true,
+  "gates": {
+    "standard": {
+      "seal": "855f33adec8c964e416d067a99781ab440a9a32dd127e5abb98e8a78229cb8e0",
+      "cached": false,
+      "outcome": "pass"
+    }
+  },
+  "passed": true,
+  "known_failures": [],
+  "at": 1797176426.6066601
+}

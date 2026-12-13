@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Órbita — prototipo del temporizador</title>
+<style>
+:root { font-family: system-ui, sans-serif; color: #eaf8f8; background: #070f20; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+.prototype-nav { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .8rem 1rem; background: #17243b; }
+.prototype-nav strong { margin-right: .5rem; font-size: .85rem; }
+.prototype-nav button { border: 1px solid #53677d; border-radius: 999px; padding: .5rem .8rem; color: #eaf8f8; background: transparent; cursor: pointer; }
+.prototype-nav button[aria-pressed="true"] { background: #b7f4e9; color: #071b28; border-color: #b7f4e9; }
+.frame-label { width: min(390px, 100%); margin: 1.5rem auto .5rem; color: #a7bbc7; font-size: .8rem; }
+.frame { position: relative; width: min(390px, 100%); min-height: 844px; margin: 0 auto 2rem; overflow: hidden; background: #09172b; }
+.frame[hidden] { display: none; }
+.app { min-height: 844px; display: flex; flex-direction: column; align-items: center; padding: 46px 24px 54px; text-align: center; }
+.brand { align-self: flex-start; color: #d7edee; font-weight: 700; font-size: 1.1rem; letter-spacing: .03em; }
+.heading { margin: 76px 0 0; }
+.eyebrow { margin: 0 0 12px; color: #75d9cf; font-size: .72rem; font-weight: 700; letter-spacing: .17em; text-transform: uppercase; }
+h1 { margin: 0; font-size: 1.85rem; line-height: 1.2; letter-spacing: -.03em; }
+.intro { margin: 10px 0 0; color: #a9bdc9; font-size: .95rem; }
+.timer { position: relative; display: grid; place-items: center; width: min(280px, 80vw); aspect-ratio: 1; margin: 54px 0 0; }
+.timer svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.track, .progress { fill: none; stroke-width: 5; }
+.track { stroke: #284354; }
+.progress { stroke: #69e3d3; stroke-linecap: round; }
+.moon { fill: #d8fff3; stroke: #09172b; stroke-width: 3; }
+.time { position: relative; font-size: 3.6rem; font-weight: 600; letter-spacing: -.055em; font-variant-numeric: tabular-nums; }
+.status { min-height: 1.5em; margin: 26px 0 0; color: #a9bdc9; font-size: .95rem; }
+.status.complete { color: #b7f4e9; font-weight: 600; }
+.controls { display: flex; flex-direction: column; align-items: stretch; gap: 12px; width: min(260px, 100%); margin-top: 30px; }
+.controls button { min-height: 52px; border-radius: 999px; font: inherit; font-weight: 650; cursor: pointer; }
+.primary { background: #80e6d9; color: #08232c; border: 1px solid #80e6d9; }
+.secondary { background: transparent; color: #d3e6e9; border: 1px solid #506978; }
+button:focus-visible { outline: 3px solid white; outline-offset: 3px; }
+#notes { max-width: 780px; margin: 2rem auto; padding: 1.5rem; color: #d3e6e9; line-height: 1.6; }
+#notes h2, #notes h3 { color: white; }
+@media (max-width: 390px) { .app { padding-inline: 20px; } .heading { margin-top: 60px; } }
+</style>
+</head>
+<body>
+<nav class="prototype-nav" aria-label="Estados del prototipo">
+<strong>Prototipo · Temporizador</strong>
+<button type="button" data-show="listo" aria-pressed="true">Listo</button>
+<button type="button" data-show="en-marcha" aria-pressed="false">En marcha</button>
+<button type="button" data-show="pausado" aria-pressed="false">Pausado</button>
+<button type="button" data-show="completado" aria-pressed="false">Completado</button>
+</nav>
+<p class="frame-label">Vista principal · móvil 390 × 844</p>
+<section class="frame" data-screen="temporizador" data-state="listo" aria-label="Temporizador listo">
+<div class="app"><div class="brand">Órbita</div><header class="heading"><p class="eyebrow">Tu momento de enfoque</p><h1>Tiempo para concentrarte</h1><p class="intro">Una cosa a la vez.</p></header>
+<div class="timer" data-id="temporizador.sesion.aro"><svg viewBox="0 0 280 280" aria-hidden="true"><circle class="track" cx="140" cy="140" r="130"/><circle class="progress" cx="140" cy="140" r="130"/><circle class="moon" cx="270" cy="140" r="8"/></svg><span class="time" data-id="temporizador.sesion.tiempo">25:00</span></div>
+<p class="status">Listo para empezar</p><div class="controls"><button class="primary" data-id="temporizador.controles.principal" data-show="en-marcha">Iniciar</button><button class="secondary" data-id="temporizador.controles.reiniciar" data-show="listo">Reiniciar</button></div></div></section>
+<section class="frame" data-screen="temporizador" data-state="en-marcha" aria-label="Temporizador en marcha" hidden>
+<div class="app"><div class="brand">Órbita</div><header class="heading"><p class="eyebrow">Tu momento de enfoque</p><h1>Tiempo para concentrarte</h1><p class="intro">Una cosa a la vez.</p></header>
+<div class="timer" data-id="temporizador.sesion.aro"><svg viewBox="0 0 280 280" aria-hidden="true"><circle class="track" cx="140" cy="140" r="130"/><circle class="progress" cx="140" cy="140" r="130" stroke-dasharray="600 817"/><circle class="moon" cx="126" cy="269" r="8"/></svg><span class="time" data-id="temporizador.sesion.tiempo">18:20</span></div>
+<p class="status">Sesión en marcha</p><div class="controls"><button class="primary" data-id="temporizador.controles.principal" data-show="pausado">Pausar</button><button class="secondary" data-id="temporizador.controles.reiniciar" data-show="listo">Reiniciar</button></div></div></section>
+<section class="frame" data-screen="temporizador" data-state="pausado" aria-label="Temporizador pausado" hidden>
+<div class="app"><div class="brand">Órbita</div><header class="heading"><p class="eyebrow">Tu momento de enfoque</p><h1>Tiempo para concentrarte</h1><p class="intro">Una cosa a la vez.</p></header>
+<div class="timer" data-id="temporizador.sesion.aro"><svg viewBox="0 0 280 280" aria-hidden="true"><circle class="track" cx="140" cy="140" r="130"/><circle class="progress" cx="140" cy="140" r="130" stroke-dasharray="600 817"/><circle class="moon" cx="126" cy="269" r="8"/></svg><span class="time" data-id="temporizador.sesion.tiempo">18:20</span></div>
+<p class="status">Sesión pausada</p><div class="controls"><button class="primary" data-id="temporizador.controles.principal" data-show="en-marcha">Continuar</button><button class="secondary" data-id="temporizador.controles.reiniciar" data-show="listo">Reiniciar</button></div></div></section>
+<section class="frame" data-screen="temporizador" data-state="completado" aria-label="Temporizador completado" hidden>
+<div class="app"><div class="brand">Órbita</div><header class="heading"><p class="eyebrow">Tu momento de enfoque</p><h1>Tiempo para concentrarte</h1><p class="intro">Una cosa a la vez.</p></header>
+<div class="timer" data-id="temporizador.sesion.aro"><svg viewBox="0 0 280 280" aria-hidden="true"><circle class="track" cx="140" cy="140" r="130"/><circle class="progress" cx="140" cy="140" r="130" stroke-dasharray="1 817"/><circle class="moon" cx="270" cy="140" r="8"/></svg><span class="time" data-id="temporizador.sesion.tiempo">00:00</span></div>
+<p class="status complete" data-id="temporizador.sesion.completada" data-copy>Sesión completada</p><div class="controls"><button class="secondary" data-id="temporizador.controles.reiniciar" data-show="listo">Reiniciar</button></div></div></section>
+<section id="notes"><h2>Notas del prototipo</h2><h3>Fijo</h3><ul>
+<li>En todos los estados: <code>temporizador.sesion.aro</code> rodea <code>temporizador.sesion.tiempo</code>; el aro turquesa y la pequeña luna comunican el progreso sobre fondo azul noche.</li>
+<li>Listo: tiempo 25:00, <code>temporizador.controles.principal</code> «Iniciar» y <code>temporizador.controles.reiniciar</code> «Reiniciar», en ese orden.</li>
+<li>En marcha: tiempo restante, control principal «Pausar» y «Reiniciar». Pausado: tiempo conservado, control principal «Continuar» y «Reiniciar».</li>
+<li>Completado: tiempo 00:00, <code>temporizador.sesion.completada</code> «Sesión completada» y «Reiniciar».</li>
+<li>Se proponen las familias previstas en el inventario: aro del temporizador con luna, controles de sesión nativos y mensaje de finalización. No existen recursos ni componentes previos que reutilizar; el aro y la luna se dibujan con SVG.</li>
+</ul><h3>Indicativo</h3><ul>
+<li>La tipografía, colores exactos, tamaños, espaciado, texto de apoyo y acabado son propuestas; la implementación los ajustará siguiendo DESIGN.md.</li>
+<li>El cuadro de 390 × 844 representa móvil; en escritorio se mantiene la jerarquía centrada con más espacio. En anchos estrechos y con texto ampliado, el contenido puede crecer verticalmente y los botones ocupan el ancho disponible sin recortar sus etiquetas.</li>
+<li>Iniciar, Pausar o Continuar según el estado y Reiniciar deben seguir alcanzables por teclado y táctil. El avance y el desplazamiento de la luna son ilustrativos; la barra superior solo permite recorrer los estados del prototipo, incluido llegar a completado.</li>
+</ul></section>
+<script>
+document.querySelectorAll('[data-show]').forEach(button => button.addEventListener('click', () => {
+  const state = button.dataset.show;
+  document.querySelectorAll('[data-screen]').forEach(frame => { frame.hidden = frame.dataset.state !== state; });
+  document.querySelectorAll('.prototype-nav [data-show]').forEach(tab => tab.setAttribute('aria-pressed', String(tab.dataset.show === state)));
+}));
+</script>
+</body>
+</html>

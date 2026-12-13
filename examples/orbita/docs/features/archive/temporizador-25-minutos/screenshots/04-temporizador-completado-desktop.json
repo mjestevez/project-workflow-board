@@ -1,0 +1,143 @@
+{
+  "screen": "temporizador",
+  "state": "completado",
+  "size": "desktop",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "elements": [
+    {
+      "id": "text.0",
+      "label": "◒",
+      "frame": [
+        72,
+        32.09375,
+        26.984375,
+        28.796875
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.1",
+      "label": "Tu momento de enfoque",
+      "frame": [
+        108.984375,
+        53,
+        138,
+        12
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.2",
+      "label": "TU ESPACIO DE CALMA",
+      "frame": [
+        501.6875,
+        195.0625,
+        436.625,
+        13
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.3",
+      "label": "Tiempo para concentrarte",
+      "frame": [
+        501.6875,
+        218.9375,
+        436.625,
+        45.859375
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.4",
+      "label": "Una cosa a la vez.",
+      "frame": [
+        501.6875,
+        272.796875,
+        436.625,
+        18
+      ],
+      "truncated": false
+    },
+    {
+      "id": "temporizador.sesion.aro",
+      "label": "TIEMPO RESTANTE\n00:00\nMINUTOS",
+      "frame": [
+        565,
+        318.796875,
+        310,
+        313
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.6",
+      "label": "TIEMPO RESTANTE",
+      "frame": [
+        652.625,
+        416.5,
+        134.734375,
+        13
+      ],
+      "truncated": false
+    },
+    {
+      "id": "temporizador.sesion.tiempo",
+      "label": "Tiempo restante: 0 minutos y 0 segundos",
+      "frame": [
+        631.09375,
+        439.5,
+        177.8125,
+        73.59375
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.8",
+      "label": "MINUTOS",
+      "frame": [
+        690.171875,
+        523.09375,
+        59.640625,
+        11
+      ],
+      "truncated": false
+    },
+    {
+      "id": "temporizador.sesion.completada",
+      "label": "Sesión completada",
+      "frame": [
+        646.171875,
+        643.796875,
+        147.65625,
+        24
+      ],
+      "truncated": false
+    },
+    {
+      "id": "temporizador.controles.reiniciar",
+      "label": "Reiniciar",
+      "frame": [
+        530,
+        689.796875,
+        380,
+        52
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.11",
+      "label": "✦",
+      "frame": [
+        772.75,
+        861,
+        9.515625,
+        15
+      ],
+      "truncated": false
+    }
+  ]
+}

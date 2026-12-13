@@ -4,11 +4,11 @@
 
 ## Demo de Workflow Board
 
-En 1 min 29 s, sigue la creación de Órbita, un temporizador de concentración, desde el brief hasta la prueba de la web terminada.
+En 1 min 29 s, sigue la creación de [Órbita](examples/orbita), un temporizador de concentración, desde el brief hasta la prueba de la web terminada.
 
 https://github.com/user-attachments/assets/4fac29a3-4aa7-4f53-baba-5613fae11d1c
 
-[Descargar el vídeo en MP4](docs/workflow-board-demo.mp4)
+[Explorar el proyecto y ejecutar Órbita](examples/orbita#probar-la-aplicación) · [Descargar el vídeo en MP4](docs/workflow-board-demo.mp4)
 
 La música es un fragmento de [«Loopster» de Kevin MacLeod](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1800007), con volumen ajustado y fundidos, bajo licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 

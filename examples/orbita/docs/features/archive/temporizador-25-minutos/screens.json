@@ -1,0 +1,15 @@
+{
+  "route": "/",
+  "sizes": {
+    "default": {"width": 390, "height": 844},
+    "stress": {"width": 320, "height": 844},
+    "desktop": {"width": 1440, "height": 900},
+    "large-text": {"width": 390, "height": 844, "text_scale": 2}
+  },
+  "frames": [
+    {"id": "temporizador/listo", "steps": []},
+    {"id": "temporizador/en-marcha", "steps": [{"type": "click", "name": "Iniciar"}]},
+    {"id": "temporizador/pausado", "steps": [{"type": "click", "name": "Iniciar"}, {"type": "click", "name": "Pausar"}]},
+    {"id": "temporizador/completado", "steps": [{"type": "click", "name": "Iniciar"}, {"type": "advance_clock", "seconds": 1500}]}
+  ]
+}

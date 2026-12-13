@@ -1,0 +1,154 @@
+{
+  "screen": "temporizador",
+  "state": "pausado",
+  "size": "default",
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "elements": [
+    {
+      "id": "text.0",
+      "label": "◒",
+      "frame": [
+        20,
+        28.09375,
+        26.984375,
+        28.796875
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.1",
+      "label": "Tu momento de enfoque",
+      "frame": [
+        56.984375,
+        49,
+        138,
+        12
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.2",
+      "label": "TU ESPACIO DE CALMA",
+      "frame": [
+        42.25,
+        158.59375,
+        305.484375,
+        13
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.3",
+      "label": "Tiempo para concentrarte",
+      "frame": [
+        42.25,
+        182.46875,
+        305.484375,
+        31.8125
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.4",
+      "label": "Una cosa a la vez.",
+      "frame": [
+        42.25,
+        222.28125,
+        305.484375,
+        18
+      ],
+      "truncated": false
+    },
+    {
+      "id": "temporizador.sesion.aro",
+      "label": "TIEMPO RESTANTE\n25:00\nMINUTOS",
+      "frame": [
+        58.5,
+        268.28125,
+        273,
+        276
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.6",
+      "label": "TIEMPO RESTANTE",
+      "frame": [
+        127.625,
+        360.28125,
+        134.734375,
+        13
+      ],
+      "truncated": false
+    },
+    {
+      "id": "temporizador.sesion.tiempo",
+      "label": "Tiempo restante: 25 minutos y 0 segundos",
+      "frame": [
+        136.296875,
+        383.28125,
+        117.390625,
+        48
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.8",
+      "label": "MINUTOS",
+      "frame": [
+        165.171875,
+        441.28125,
+        59.640625,
+        11
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.9",
+      "label": "Sesión pausada",
+      "frame": [
+        137.8125,
+        556.28125,
+        114.375,
+        24
+      ],
+      "truncated": false
+    },
+    {
+      "id": "temporizador.controles.principal",
+      "label": "Continuar",
+      "frame": [
+        20,
+        602.28125,
+        350,
+        52
+      ],
+      "truncated": false
+    },
+    {
+      "id": "temporizador.controles.reiniciar",
+      "label": "Reiniciar",
+      "frame": [
+        20,
+        666.28125,
+        350,
+        52
+      ],
+      "truncated": false
+    },
+    {
+      "id": "text.12",
+      "label": "✦",
+      "frame": [
+        247.75,
+        805,
+        9.515625,
+        15
+      ],
+      "truncated": false
+    }
+  ]
+}
