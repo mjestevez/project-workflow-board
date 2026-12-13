@@ -4,13 +4,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 
 sys.argv.insert(1, os.environ.get("FEATURE_FLOW_DIR", "/opt/project-workflow-skills/plugins/project-workflow/skills/feature-flow"))
 from test_feature_board import BoardCase, HttpBoard
-from dump_portal_screens import portal, serve, submit
+from dump_portal_screens import serve, submit
 
 
 class ArtifactBrowser(HttpBoard, BoardCase):
@@ -62,9 +61,9 @@ class ArtifactBrowser(HttpBoard, BoardCase):
         self.artifact_fixture()
         self.serve()
         password = "temporary-password"
-        with tempfile.TemporaryDirectory() as directory, patch.object(
-                portal.Catalog, "active", return_value={"port": int(self.base.rsplit(":", 1)[1]), "token": "t"}):
-            with serve(Path(directory), password) as origin, sync_playwright() as pw:
+        active = {"example": {"port": int(self.base.rsplit(":", 1)[1]), "token": "t"}}
+        with tempfile.TemporaryDirectory() as directory:
+            with serve(Path(directory), password, {"active": active}) as origin, sync_playwright() as pw:
                 browser = pw.chromium.launch(headless=True)
                 context = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 800})
                 page = context.new_page()

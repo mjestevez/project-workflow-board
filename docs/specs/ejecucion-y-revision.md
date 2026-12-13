@@ -258,6 +258,39 @@ El grafo del tablero anima sutilmente todas sus conexiones mientras ningún agen
   - cuando se muestra el grafo o cambia esa preferencia mientras está abierto,
   - entonces las conexiones permanecen quietas en reposo; al desactivar la preferencia vuelve la animación de reposo.
 
+### EJE-010 — Seguimiento e intervención desde el móvil
+
+El tablero en el navegador y la aplicación instalada permite seguir las tareas y actuar sobre ellas con una mano en una pantalla estrecha. El contenido respeta las áreas seguras. Con el teclado abierto se puede leer el campo enfocado y alcanzar las acciones y mensajes sin cerrar el panel. El grafo y los documentos anchos pueden desplazarse dentro de su propia vista sin ensanchar la página.
+
+- **Scenario: Tarjetas y grafo**
+  - Dado un flujo con varias etapas y tareas en distintos estados,
+  - cuando se abre el tablero en móvil,
+  - entonces aparecen primero las tarjetas agrupadas por etapa, con título, estado y rol activo cuando corresponda. Se puede consultar el grafo completo y volver a las tarjetas. Ambas vistas reflejan los cambios en directo y abren la misma tarea. En escritorio se mantiene el grafo inicial.
+- **Scenario: Actividad, cola y cierre**
+  - Dado un tablero con actividad,
+  - cuando se consultan el proyecto, la conexión, la rama, el ejecutor, la cuota y la cola,
+  - entonces se identifican el trabajo en curso y las acciones disponibles, incluidos los ajustes de autonomía, simultaneidad y pausa cuando proceden. Se puede abrir y cancelar la confirmación de cierre sin detener trabajo.
+- **Scenario: Detalle y regreso**
+  - Dada una tarjeta en una lista larga o en el grafo desplazado,
+  - cuando se abren su resumen, resultados, cambios, actividad, decisiones, reparaciones e historial disponibles,
+  - entonces cada sección es alcanzable, el contenido extenso se puede leer y las acciones permanecen accesibles. Al cerrar se recuperan la vista y el punto de lectura con el foco en la tarjeta si sigue presente.
+- **Scenario: Acciones y revisión**
+  - Dada una tarjeta cuyo estado cambia,
+  - cuando se inicia, encola, pausa, reanuda, reintenta o revisa según corresponda,
+  - entonces se distinguen el estado actual y las acciones pendientes o permitidas. En una puerta se puede leer la evidencia y aprobar o pedir cambios. Si falta texto obligatorio o falla el envío, se ve el error y se puede corregir y reintentar sin perder el texto.
+- **Scenario: Pregunta y permiso de tarea**
+  - Dada una tarea que espera respuesta,
+  - cuando se lee la pregunta,
+  - entonces se puede responder con texto o con una opción ofrecida. Si se solicita ejecutar una orden, se puede leer completa y elegir entre responder sin permitir y permitir esa orden una vez. Escribir o pulsar Intro no concede permiso.
+- **Scenario: Conversación y permiso del operador**
+  - Dado el operador disponible,
+  - cuando se abre su conversación y se escribe con el teclado visible,
+  - entonces se identifican el nivel de acceso, los mensajes, el progreso y los errores. Se puede enviar o detener según el estado. Ante una solicitud se leen la acción y el nivel solicitado y se puede denegar o permitir esa vez sin ampliar el acceso habitual.
+- **Scenario: Propuesta con el tablero vacío**
+  - Dado un flujo que admite propuestas sin tareas visibles,
+  - cuando se consulta el tablero,
+  - entonces se indica que no hay tareas y sigue disponible iniciar una propuesta. Con o sin tarjetas se puede conversar, revisar y confirmar o cancelar sin confundir la propuesta con una consulta al operador.
+
 ## Related Areas
 
 - [contrato-y-admision](./contrato-y-admision.md)
@@ -279,3 +312,4 @@ El grafo del tablero anima sutilmente todas sus conexiones mientras ningún agen
 | 2026-12-12 | Project Workflow 0.33.0 | EJE-001 y EJE-004 · Perfiles por rol, variante y operador |
 | 2026-12-12 | abrir-html-en-pestana-nueva | +EJE-008 |
 | 2026-12-12 | animacion-grafo-en-reposo | +EJE-009 |
+| 2026-12-13 | tablero-movil | +EJE-010 |

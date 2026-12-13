@@ -27,13 +27,22 @@ class VisualSystem(HttpBoard, BoardCase):
             page.set_content('''<style>body { margin: 0 } #outer { position: absolute; left: 20px;
                 top: 20px; width: 100px; height: 100px; overflow: hidden }
                 #inner { width: 200px; height: 200px; overflow: auto }
-                #content { width: 180px; height: 180px }
+                #content { width: 240px; height: 240px }
                 #control { position: absolute; left: 80px; top: 80px; width: 60px; height: 60px }</style>
-                <div id="outer"><div id="inner"><div id="content" data-testid="content"></div></div></div>
+                <div id="outer"><div id="inner" data-testid="scroller"><div id="content" data-testid="content"></div></div></div>
                 <div id="control" data-testid="control"></div>''')
             boxes = {item['id']: item['frame'] for item in page.locator('[data-testid]').evaluate_all(ELEMENTS)}
             self.assertEqual(boxes['content'], [20, 20, 100, 100])
             self.assertEqual(boxes['control'], [80, 80, 60, 60])
+            # Scrollable content remains reachable. Clipping the same content
+            # without a scrollbar must still be reported as truncation.
+            scroller = page.locator("#inner")
+            measure = "nodes => (" + ELEMENTS + ")(nodes)[0]"
+            measured = scroller.evaluate_all(measure)
+            self.assertTrue(measured["scrollX"] and measured["scrollY"])
+            self.assertFalse(measured["truncated"])
+            scroller.evaluate("e => e.style.overflow = 'hidden'")
+            self.assertTrue(scroller.evaluate_all(measure)["truncated"])
             # A real overlap remains in the measured visible rectangles.
             self.assertGreater(min(boxes['content'][0] + boxes['content'][2], boxes['control'][0] + boxes['control'][2]) - max(boxes['content'][0], boxes['control'][0]), 1)
             self.assertGreater(min(boxes['content'][1] + boxes['content'][3], boxes['control'][1] + boxes['control'][3]) - max(boxes['content'][1], boxes['control'][1]), 1)
@@ -163,7 +172,7 @@ class VisualSystem(HttpBoard, BoardCase):
                         footer = page.locator("body > .version")
                         self.assertTrue(footer.evaluate("""el => {
                             const rect = el.getBoundingClientRect();
-                            if (document.querySelector('.topbar')) {
+                            if (document.querySelector('.topbar, #views')) {
                                 return getComputedStyle(el).position === "static" &&
                                     rect.top >= document.querySelector("main").getBoundingClientRect().bottom;
                             }

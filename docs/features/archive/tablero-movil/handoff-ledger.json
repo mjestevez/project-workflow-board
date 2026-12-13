@@ -1,0 +1,220 @@
+{
+  "schema": 1,
+  "findings": {
+    "visual:VIS-001": {
+      "id": "VIS-001",
+      "category": "visual",
+      "state": "closed",
+      "evidence": "tablero/controles, tablero.controles.cola. En stress el borde del ajuste de cola en (164,524) #1e5462 da 2,28:1 sobre #0e0e18 y 1,95:1 sobre #17202c. El botón en (90,684) #1c5e6d da 2,62:1 y 2,49:1. Reforzar los bordes de los controles habilitados de cola, incluidos los ajustes y botones de pausa, hasta al menos 3:1 contra interior y exterior. Verification after fix: --frame tablero/controles --size stress y check-visual tablero-movil --stage implementation sin hallazgos para tablero.controles.cola, medir contraste de nuevo.",
+      "opened": {
+        "handoff": "h-4",
+        "candidate": "261a711fc59bacaa3cb88ea92b61ba9496523b5e"
+      },
+      "closed": {
+        "handoff": "h-7",
+        "candidate": "bf25e312c1cfee5e77e30432a73a5b19ad829a16"
+      },
+      "closure": "tablero/controles, tablero.controles.cola. El PNG stress en (164,524) y (90,684) tiene borde #2197a3, contraste 5,50:1 exterior y 4,71:1 y 5,21:1 interiores."
+    },
+    "visual:VIS-002": {
+      "id": "VIS-002",
+      "category": "visual",
+      "state": "closed",
+      "evidence": "tablero/controles, tablero.controles.cerrar. Borde de Cerrar tablero en (90,809) #833f4e sobre #07070d da 2,67:1. Aumentar la opacidad del rojo hasta cumplir 3:1 frente a ambos fondos. Verification after fix: --frame tablero/controles --size stress y check-visual tablero-movil --stage implementation sin hallazgos para tablero.controles.cerrar, verificar 3:1.",
+      "opened": {
+        "handoff": "h-4",
+        "candidate": "261a711fc59bacaa3cb88ea92b61ba9496523b5e"
+      },
+      "closed": {
+        "handoff": "h-7",
+        "candidate": "bf25e312c1cfee5e77e30432a73a5b19ad829a16"
+      },
+      "closure": "tablero/controles, tablero.controles.cerrar. El PNG stress en (90,809) tiene borde #db687e con contraste 6,02:1 sobre ambos fondos #07070d."
+    }
+  },
+  "handoffs": [
+    {
+      "id": "h-1",
+      "role": "implementer",
+      "outcome": "phase",
+      "candidate": "6053689118c307005335bf29d9123081c2e211ed",
+      "at": 1797163673.071249,
+      "summary": "Fase 1 de EJE-010 implementada y comprobada en ambos motores. Siguiente paso, fase 2 de detalle, intervención y operador.",
+      "legacy_markdown": false,
+      "problems": [],
+      "seal": "b55611b710787bcaa9581126d2dcdd33f47867dc21921fe03238a88c49c92768"
+    },
+    {
+      "id": "h-2",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "261a711fc59bacaa3cb88ea92b61ba9496523b5e",
+      "at": 1797164657.558364,
+      "summary": "EJE-010 implementado. Pasaron init.sh, los nueve escenarios en ambos motores y 55 mediciones. 44 capturas adicionales en /tmp/wb-mobile-board. Pendiente validación independiente.",
+      "legacy_markdown": false,
+      "evidence_record": "1111fc1b26d2848f36e38f619d31a4fc3795ce44451afc97a6c3c28cb8b28113",
+      "problems": [],
+      "seal": "4e0406f6cca3d301ff778aa2529262ff6dc33cb9f392ffb435a1521cd3ad0581"
+    },
+    {
+      "id": "h-3",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "261a711fc59bacaa3cb88ea92b61ba9496523b5e",
+      "at": 1797164832.4631722,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "criteria": [
+        {
+          "id": "EJE-010-cards",
+          "result": "pass — Cambio en directo de etapa, vista inicial, navegación y retorno de foco."
+        },
+        {
+          "id": "EJE-010-queue",
+          "result": "pass — Ajuste de simultaneidad, pausa y cancelación del cierre sin desconectar."
+        },
+        {
+          "id": "EJE-010-detail",
+          "result": "pass — Pestañas, foco y desplazamiento restaurado en ambas vistas incluso con cambio de etapa."
+        },
+        {
+          "id": "EJE-010-actions",
+          "result": "pass — Acciones según el estado y exclusión de solicitudes duplicadas."
+        },
+        {
+          "id": "EJE-010-review",
+          "result": "pass — Validación, rechazo, recuperación de borrador, reintento y aprobación."
+        },
+        {
+          "id": "EJE-010-permission",
+          "result": "pass — Orden completa, respuesta libre o sugerida y autorización explícita por separado."
+        },
+        {
+          "id": "EJE-010-operator",
+          "result": "pass — Fallo y reintento, parada, denegación y permiso puntual sin cambiar el nivel."
+        },
+        {
+          "id": "EJE-010-proposal",
+          "result": "pass — Registro confirmado frente a cancelación con y sin tareas."
+        },
+        {
+          "id": "EJE-010-layout",
+          "result": "pass — Pruebas automáticas de ancho, foco y teclado simulado. Inspección visual pendiente del rol visual."
+        }
+      ],
+      "evidence_record": "fb68d33b06fdcb131cfa6035e87a5dc1adaef18f844ea0e2b669dc1c6fd32c68",
+      "problems": [],
+      "seal": "a43b30f5522484e5e10786c21c28118dc2895c7529ad4a19640b75fc2dd479e2"
+    },
+    {
+      "id": "h-4",
+      "role": "visual",
+      "outcome": "polish",
+      "candidate": "261a711fc59bacaa3cb88ea92b61ba9496523b5e",
+      "at": 1797164912.66512,
+      "summary": "",
+      "legacy_markdown": false,
+      "findings": [
+        {
+          "id": "VIS-001",
+          "evidence": "tablero/controles, tablero.controles.cola. En stress el borde del ajuste de cola en (164,524) #1e5462 da 2,28:1 sobre #0e0e18 y 1,95:1 sobre #17202c. El botón en (90,684) #1c5e6d da 2,62:1 y 2,49:1. Reforzar los bordes de los controles habilitados de cola, incluidos los ajustes y botones de pausa, hasta al menos 3:1 contra interior y exterior. Verification after fix: --frame tablero/controles --size stress y check-visual tablero-movil --stage implementation sin hallazgos para tablero.controles.cola, medir contraste de nuevo."
+        },
+        {
+          "id": "VIS-002",
+          "evidence": "tablero/controles, tablero.controles.cerrar. Borde de Cerrar tablero en (90,809) #833f4e sobre #07070d da 2,67:1. Aumentar la opacidad del rojo hasta cumplir 3:1 frente a ambos fondos. Verification after fix: --frame tablero/controles --size stress y check-visual tablero-movil --stage implementation sin hallazgos para tablero.controles.cerrar, verificar 3:1."
+        }
+      ],
+      "problems": [],
+      "seal": "cf03f6e421737c719d0296c00a40d5d2f016c7e8a1400171644639d6fc7cce40"
+    },
+    {
+      "id": "h-5",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "bf25e312c1cfee5e77e30432a73a5b19ad829a16",
+      "at": 1797165257.308465,
+      "summary": "VIS-001 y VIS-002 corregidos solo en CSS de board.html. Pasaron init.sh, los nueve escenarios, 55 mediciones y contraste en ambos motores. Pendiente revisión independiente.",
+      "legacy_markdown": false,
+      "evidence_record": "a94f0eca369d528e8492dfc7aa1eabb25e44d70b1c4639b532bf325909e543dc",
+      "problems": [],
+      "seal": "38cd42b875602f1376a7c07f69e94457b8581b9e466b21b04cc6cc1a07faa715"
+    },
+    {
+      "id": "h-6",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "bf25e312c1cfee5e77e30432a73a5b19ad829a16",
+      "at": 1797165410.304995,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "criteria": [
+        {
+          "id": "EJE-010-cards",
+          "result": "pass — Tarjetas y cambios de etapa en directo"
+        },
+        {
+          "id": "EJE-010-queue",
+          "result": "pass — Ajuste de simultaneidad, pausa y reanudación, cancelación del cierre y conexión intacta"
+        },
+        {
+          "id": "EJE-010-detail",
+          "result": "pass — Navegación y retorno a la tarea"
+        },
+        {
+          "id": "EJE-010-actions",
+          "result": "pass — Acciones válidas sin duplicados"
+        },
+        {
+          "id": "EJE-010-review",
+          "result": "pass — Reintento y decisión de revisión"
+        },
+        {
+          "id": "EJE-010-permission",
+          "result": "pass — Respuestas y autorización explícita"
+        },
+        {
+          "id": "EJE-010-operator",
+          "result": "pass — Acceso puntual independiente y reintento"
+        },
+        {
+          "id": "EJE-010-proposal",
+          "result": "pass — Creación y cancelación de propuestas"
+        },
+        {
+          "id": "EJE-010-layout",
+          "result": "pass — Pruebas automáticas de ancho y foco con teclado simulado. Contraste pendiente del rol visual"
+        }
+      ],
+      "evidence_record": "09da6e6cca542f1d67b53bb86e9c352d2fb305e765cc66430169fdd2401057f2",
+      "problems": [],
+      "seal": "1cd216208ac5757a4b13c86856f134377f319e56607c358f7061eed91f762eee"
+    },
+    {
+      "id": "h-7",
+      "role": "visual",
+      "outcome": "accept",
+      "candidate": "bf25e312c1cfee5e77e30432a73a5b19ad829a16",
+      "at": 1797165492.563453,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [
+        {
+          "id": "VIS-001",
+          "evidence": "tablero/controles, tablero.controles.cola. El PNG stress en (164,524) y (90,684) tiene borde #2197a3, contraste 5,50:1 exterior y 4,71:1 y 5,21:1 interiores."
+        },
+        {
+          "id": "VIS-002",
+          "evidence": "tablero/controles, tablero.controles.cerrar. El PNG stress en (90,809) tiene borde #db687e con contraste 6,02:1 sobre ambos fondos #07070d."
+        }
+      ],
+      "evidence_record": "503f308fa26b61ce1290cc84a8886c27723aaa81272b6327ff12530e911e6b53",
+      "problems": [],
+      "seal": "a0a1a24ed0a6f57cda4628bfc61ee381a222b5aec4800bb48b732a814a8c14fe"
+    }
+  ],
+  "repair_counts": {
+    "visual": 1
+  }
+}

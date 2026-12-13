@@ -111,9 +111,9 @@
     ],
     "depends_on": [],
     "visual": true,
-    "status": "draft",
-    "path": "docs/features/tablero-movil",
+    "status": "done",
+    "path": "docs/features/archive/tablero-movil",
     "created": "2026-12-13",
-    "closed": null
+    "closed": "2026-12-13"
   }
 ]

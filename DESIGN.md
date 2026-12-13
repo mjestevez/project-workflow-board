@@ -23,7 +23,7 @@ Prueba los botones con el teclado, cambia el estado de una tarea, abre su detall
 | Distribución | `.shell`, rejillas, `.form-stack`, `.field-grid`, `.actions` |
 | Superficies | `.card` para proyectos y agentes, `.chip` para tareas, `.panel` para detalle y operador, `dialog.dialog` para confirmar |
 | Acciones | `.action` en cian o con `primary`, `secondary`, `launch`, `operator`, `connect`, `warning` o `danger`. Usar `compact` para la densidad e `.icon` para los símbolos |
-| Campos | Etiqueta, entrada, selector, casilla, número y texto multilínea |
+| Campos | Etiqueta, entrada, selector, casilla, número y texto multilínea. Los selectores simples usan una flecha CSS en pantallas estrechas o táctiles para que WebKit respete la altura del control |
 | Estado y datos | `.badge` para el estado, `.pill` para pares de dato y valor, `.metadata` para información técnica |
 | Mensajes | `.feedback`, `.notice`, `.empty` y estados de error |
 | Historial y revisión | `.trail`, `.md`, código, imágenes y contenido desplegable |

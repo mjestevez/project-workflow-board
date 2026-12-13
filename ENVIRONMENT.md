@@ -53,3 +53,5 @@ Las suites utilizan repositorios temporales y levantan el servidor HTTP de prueb
 ## Evidencia por prueba
 
 Cuando el flujo proporciona `PROJECT_WORKFLOW_GATE_REPORT`, las dos suites de `init.sh` añaden los resultados de unittest al informe JSONL. En los escenarios `mode: gate` usa el nombre completo del método y `environment: python`. Las pruebas de navegador externas al gate requieren su propio comando.
+
+En el tablero, las pruebas de navegación y detalle se ejecutan con `"${VISUAL_PYTHON:-python}" scripts/test_board_mobile.py` y los mismos navegadores que el portal. Para guardar los once estados en ambos motores a 390 y 1440 px, indica una carpeta temporal con `BOARD_CAPTURES`. Los datos de prueba de `screens.json` pueden especificar `features` por identificador y `bot` para el estado inicial de conversación. Cada marco admite `reject` con el nombre de una acción de tarea para simular una respuesta HTTP 409 y pasos `fill_selector` con `value` para rellenar campos por selector.

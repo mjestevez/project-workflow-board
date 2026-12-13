@@ -1,0 +1,312 @@
+{
+  "sizes": [
+    "default",
+    "stress",
+    "desktop",
+    "large-text",
+    "narrow"
+  ],
+  "frames": [
+    {
+      "frame": "tablero/tarjetas",
+      "fixture": "mixed",
+      "steps": [
+        {
+          "click_selector": "#views [data-view=\"cards\"]"
+        },
+        {
+          "wait": "tablero.vista.etapas"
+        }
+      ]
+    },
+    {
+      "frame": "tablero/grafo",
+      "fixture": "mixed",
+      "steps": [
+        {
+          "click_selector": "#views [data-view=\"graph\"]"
+        },
+        {
+          "wait": "tablero.grafo.conexiones"
+        }
+      ]
+    },
+    {
+      "frame": "tablero/controles",
+      "fixture": "mixed",
+      "steps": [
+        {
+          "click_selector": "#views [data-view=\"controls\"]"
+        },
+        {
+          "wait": "tablero.controles.cola"
+        }
+      ]
+    },
+    {
+      "frame": "tablero/vacio",
+      "fixture": "empty",
+      "steps": [
+        {
+          "click_selector": "#views [data-view=\"cards\"]"
+        },
+        {
+          "wait": "tablero.tarjetas.vacio"
+        }
+      ]
+    },
+    {
+      "frame": "detalle/revision",
+      "fixture": "mixed",
+      "steps": [
+        {
+          "click_selector": "#views [data-view=\"cards\"]"
+        },
+        {
+          "click_selector": ".chip[data-id=\"example\"]"
+        }
+      ]
+    },
+    {
+      "frame": "detalle/historial",
+      "fixture": "mixed",
+      "steps": [
+        {
+          "click_selector": "#views [data-view=\"cards\"]"
+        },
+        {
+          "click_selector": ".chip[data-id=\"example\"]"
+        },
+        {
+          "click_selector": "[data-tab=\"agent\"]"
+        }
+      ]
+    },
+    {
+      "frame": "detalle/permiso",
+      "fixture": "permission",
+      "steps": [
+        {
+          "click_selector": "#views [data-view=\"cards\"]"
+        },
+        {
+          "click_selector": ".chip[data-id=\"example\"]"
+        }
+      ]
+    },
+    {
+      "frame": "detalle/error",
+      "fixture": "mixed",
+      "steps": [
+        {
+          "click_selector": "#views [data-view=\"cards\"]"
+        },
+        {
+          "click_selector": ".chip[data-id=\"example\"]"
+        },
+        {
+          "fill_selector": "#feedback",
+          "value": "Incluye también el código de cada almacén."
+        },
+        {
+          "click_selector": "[data-act=\"revise\"]"
+        },
+        {
+          "wait": "detalle.revision.error"
+        }
+      ],
+      "reject": "revise"
+    },
+    {
+      "frame": "operador/conversacion",
+      "fixture": "operator",
+      "steps": [
+        {
+          "click_selector": "#bot-open"
+        },
+        {
+          "fill_selector": "#bot-text",
+          "value": "¿Puedes pausar la cola mientras lo reviso?"
+        }
+      ]
+    },
+    {
+      "frame": "operador/permiso",
+      "fixture": "operator",
+      "steps": [
+        {
+          "click_selector": "#bot-open"
+        },
+        {
+          "fill_selector": "#bot-text",
+          "value": "¿Puedes pausar la cola mientras lo reviso?"
+        },
+        {
+          "click_selector": "#bot-send"
+        },
+        {
+          "wait": "operador.chat.permiso"
+        }
+      ]
+    },
+    {
+      "frame": "operador/propuesta",
+      "fixture": "proposal",
+      "steps": [
+        {
+          "click": "propuestas.lista.agregar"
+        },
+        {
+          "wait": "conversacion.mensaje.idea"
+        },
+        {
+          "fill_selector": "#bot-text",
+          "value": "Quiero recibir avisos de lotes a punto de caducar."
+        },
+        {
+          "click_selector": "#bot-send"
+        },
+        {
+          "wait": "conversacion.decision.opciones"
+        }
+      ]
+    }
+  ],
+  "fixtures": {
+    "mixed": {
+      "features": {
+        "example": {
+          "title": "Exportar productos a CSV",
+          "node": "revision",
+          "status": "approval",
+          "stage": "implementation",
+          "branch": "feature/exportar",
+          "summary": "Validación aprobada. 12 pruebas superadas y 2 capturas.",
+          "review": {
+            "kind": "delivery",
+            "outcome": "El botón Exportar descarga los productos visibles y mantiene el orden de las columnas.",
+            "approach": "La descarga respeta los filtros del inventario.",
+            "try": "Filtra por almacén, exporta y comprueba las filas."
+          },
+          "feed": [
+            {
+              "who": "Planner",
+              "what": "Identifica las columnas que se exportan y revisa cómo se aplica el filtro de almacén.",
+              "at": 1797148800
+            },
+            {
+              "who": "Implementador",
+              "what": "Añade la descarga desde la lista de productos.",
+              "at": 1797149100
+            },
+            {
+              "who": "Validador",
+              "what": "Solicita una prueba con nombres que incluyan comas y saltos de línea.",
+              "at": 1797149400
+            },
+            {
+              "who": "Implementador",
+              "what": "Añade casos con comillas, separadores y varias líneas en tests/inventario/exportar-productos-filtrados.test.ts.",
+              "at": 1797149700
+            },
+            {
+              "who": "Validador",
+              "what": "Comprueba el contenido del archivo y el orden de las columnas.",
+              "at": 1797150000
+            },
+            {
+              "who": "Orquestador",
+              "what": "Entrega preparada para revisión.",
+              "at": 1797150300
+            }
+          ],
+          "decisions": [
+            {
+              "kind": "Alcance",
+              "trigger": "Elegir columnas",
+              "choice": "Respetar el filtro visible"
+            }
+          ],
+          "repairs": 1,
+          "trail": [
+            {
+              "node": "plan",
+              "at": 1797148800
+            }
+          ]
+        },
+        "other": {
+          "title": "Filtrar el inventario por almacén",
+          "node": "implementacion",
+          "status": "working",
+          "agent": {
+            "who": "Implementador",
+            "what": "Ejecutando pruebas",
+            "at": 1797149000
+          },
+          "avatar": "developer"
+        },
+        "later": {
+          "title": "Avisos de existencias",
+          "node": "implementacion",
+          "status": "queued",
+          "queue_position": 1
+        }
+      }
+    },
+    "empty": {
+      "empty": true
+    },
+    "permission": {
+      "features": {
+        "example": {
+          "title": "Importar referencias de proveedor",
+          "node": "plan",
+          "status": "blocked",
+          "detail": "¿Puedo comprobar las columnas del catálogo de ejemplo antes de preparar el plan?",
+          "command": "python3 scripts/comprobar_columnas.py --archivo ejemplos/proveedores/catalogo-de-referencias.csv --solo-lectura"
+        }
+      }
+    },
+    "operator": {
+      "bot": {
+        "level": "read",
+        "messages": [
+          {
+            "who": "user",
+            "text": "¿Por qué sigue esperando la tarea de referencias?",
+            "level": "read"
+          },
+          {
+            "who": "bot",
+            "text": "El agente ha pedido permiso para comprobar el catálogo. Puedes responder desde la tarjeta."
+          }
+        ]
+      },
+      "fallback": {
+        "reply": "Necesito permiso para pausar la cola.",
+        "level": "board",
+        "action": "Pausar la cola de este proyecto."
+      }
+    },
+    "proposal": {
+      "fallback": {
+        "reply": "¿Dónde quieres ver los avisos?",
+        "state": "decision",
+        "options": "En el inventario\nPor correo",
+        "proposal": ""
+      },
+      "replies": [
+        {
+          "contains": "Inicia la conversación",
+          "value": {
+            "reply": "¿Qué quieres proponer?",
+            "state": "decision",
+            "options": "",
+            "proposal": ""
+          }
+        }
+      ]
+    }
+  }
+}

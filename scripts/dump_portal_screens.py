@@ -57,13 +57,20 @@ ELEMENTS = """nodes => nodes.filter((node, index, all) => {
         if (clipY) { top = Math.max(top, y); bottom = Math.min(bottom, y + parent.clientHeight * scaleY); }
     }
     const text = (node.innerText || node.textContent || "").trim();
-    const clipsVertically = getComputedStyle(node).overflowY !== 'visible';
+    // User-scrollable regions expose their contents. Record both axes separately
+    // so the reviewer can distinguish a scroller from inaccessible clipping.
+    const style = getComputedStyle(node);
+    const scrollable = axis => ['auto', 'scroll', 'overlay'].includes(axis);
+    const wide = node.scrollWidth > node.clientWidth + 1;
+    const tall = node.scrollHeight > node.clientHeight + 1;
     return {
         id: node.dataset.testid,
         label: text,
         frame: [left, top, Math.max(0, right - left), Math.max(0, bottom - top)],
-        truncated: node.scrollWidth > node.clientWidth + 1 ||
-                   (clipsVertically && node.scrollHeight > node.clientHeight + 1)
+        scrollX: wide && scrollable(style.overflowX),
+        scrollY: tall && scrollable(style.overflowY),
+        truncated: (wide && !scrollable(style.overflowX)) ||
+                   (tall && ['hidden', 'clip'].includes(style.overflowY))
     };
 })"""
 
@@ -147,6 +154,8 @@ def run_steps(page, origin, steps, password):
             page.get_by_test_id(step["click"]).first.click()
         elif "click_selector" in step:
             page.locator(step["click_selector"]).first.click()
+        elif "fill_selector" in step:
+            page.locator(step["fill_selector"]).fill(step["value"])
         elif "fill" in step:
             page.get_by_test_id(step["fill"]["id"]).fill(step["fill"]["value"])
         elif "wait" in step:
@@ -186,13 +195,21 @@ def board_fixture(config):
             case.git("commit", "-m", "test: empty backlog")
         if "artifacts" in config:
             case.artifact_fixture(**config["artifacts"])
-        if "statuses" in config:
+        if "bot" in config:
+            case.board.bot.save({**case.board.bot.current(), **config["bot"]})
+        if "statuses" in config or "features" in config:
             snapshot = case.board.snapshot
             def fixture_snapshot():
                 state = snapshot()
                 for feature in state["features"]:
-                    if feature["id"] in config["statuses"]:
+                    feature.update(config.get("features", {}).get(feature["id"], {}))
+                    if feature["id"] in config.get("statuses", {}):
                         feature["status"] = config["statuses"][feature["id"]]
+                if "features" in config:
+                    # Keep the header consistent with the simulated stage and queue.
+                    tasks = state["features"]
+                    state["settings"].update(active=sum(f["status"] == "working" for f in tasks),
+                                             queue=[f["id"] for f in tasks if f.get("queue_position")])
                 return state
             stack = patch.object(case.board, "snapshot", side_effect=fixture_snapshot)
             stack.start()
@@ -227,6 +244,10 @@ def capture(browser, root, output, index, frame, size, width, fixtures):
             page = context.new_page()
             if "fixture" in frame:
                 page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(status=200, content_type="application/javascript", body="window.marked={parse:s=>s};window.DOMPurify={sanitize:s=>s};"))
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                if "reject" in frame:
+                    page.route("**/api/features/*/" + frame["reject"] + "?*",
+                               lambda route: route.fulfill(status=409, json={"error": "No se pudo enviar. Vuelve a intentarlo."}))
             run_steps(page, origin, frame.get("steps", []), password)
             if size == "large-text":
                 page.evaluate("document.documentElement.style.zoom = 2")
@@ -235,6 +256,11 @@ def capture(browser, root, output, index, frame, size, width, fixtures):
             # that opened it. Only its foreground controls can collide with each other.
             modal = page.locator("dialog:modal")
             selector = "dialog:modal[data-testid], dialog:modal [data-testid]" if modal.count() else "[data-testid]"
+            # A drawer paints over the board. Measure it independently of the
+            # underlying surface, which has its own frames in the same dump.
+            if not modal.count() and page.locator(".panel.open").count():
+                panel = ".panel.bot.open" if page.locator(".panel.bot.open").count() else ".panel.open"
+                selector = f"{panel}[data-testid], {panel} [data-testid]"
             elements = page.locator(selector).evaluate_all(ELEMENTS)
             data = {"screen": screen, "state": state, "size": size,
                     "viewport": {"width": width, "height": 900}, "elements": elements}

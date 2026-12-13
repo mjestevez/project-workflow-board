@@ -1,0 +1,77 @@
+{
+  "scenarios": [
+    {
+      "id": "EJE-010-cards",
+      "entry": "/?t=t en el tablero temporal",
+      "data": "Abrir el tablero con tareas variadas, alternar tarjetas y grafo y actualizar una etapa en directo",
+      "expected": "Comprobar identidad, estado, ubicación y vista inicial por tamaño.",
+      "environment": "Playwright Chromium y WebKit en móvil y escritorio con proyecto aislado",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_board_mobile.py BoardMobile.test_cards"
+    },
+    {
+      "id": "EJE-010-queue",
+      "entry": "/?t=t en el tablero temporal",
+      "data": "En la cabecera con actividad, cambiar un ajuste, pausar la cola y cancelar el cierre",
+      "expected": "Comprobar estado y continuidad.",
+      "environment": "Playwright Chromium y WebKit en móvil y escritorio con proyecto aislado",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_board_mobile.py BoardMobile.test_queue"
+    },
+    {
+      "id": "EJE-010-detail",
+      "entry": "/?t=t en el tablero temporal",
+      "data": "Abrir una tarjeta desplazada con varias pestañas y evidencias extensas, leerlas y cerrar",
+      "expected": "Comprobar foco y posición en ambas vistas.",
+      "environment": "Playwright Chromium y WebKit en móvil y escritorio con proyecto aislado",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_board_mobile.py BoardMobile.test_detail"
+    },
+    {
+      "id": "EJE-010-actions",
+      "entry": "/?t=t en el tablero temporal",
+      "data": "Desde el detalle con distintas capacidades, encolar, quitar, iniciar, solicitar pausa, reanudar y reintentar en casos aislados",
+      "expected": "Verificar acciones y estados resultantes.",
+      "environment": "Playwright Chromium y WebKit en móvil y escritorio con proyecto aislado",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_board_mobile.py BoardMobile.test_actions"
+    },
+    {
+      "id": "EJE-010-review",
+      "entry": "/?t=t en el tablero temporal",
+      "data": "Abrir una puerta, revisar resultados, pedir cambios sin texto y luego con texto, simular rechazo y reintentar",
+      "expected": "Contrastar con aprobación independiente.",
+      "environment": "Playwright Chromium y WebKit en móvil y escritorio con proyecto aislado",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_board_mobile.py BoardMobile.test_review"
+    },
+    {
+      "id": "EJE-010-permission",
+      "entry": "/?t=t en el tablero temporal",
+      "data": "Abrir tareas bloqueadas con opciones o una orden larga",
+      "expected": "Verificar por separado respuesta sugerida, libre y permiso único contra la acción recibida.",
+      "environment": "Playwright Chromium y WebKit en móvil y escritorio con proyecto aislado",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_board_mobile.py BoardMobile.test_permission"
+    },
+    {
+      "id": "EJE-010-operator",
+      "entry": "/?t=t en el tablero temporal",
+      "data": "Conversar desde Operador con altura reducida, simular trabajo, parada, fallo y solicitud de acceso",
+      "expected": "Comprobar ambos resultados de permiso y nivel conservado.",
+      "environment": "Playwright Chromium y WebKit en móvil y escritorio con proyecto aislado",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_board_mobile.py BoardMobile.test_operator"
+    },
+    {
+      "id": "EJE-010-proposal",
+      "entry": "/?t=t en el tablero temporal",
+      "data": "Desde Nueva propuesta con y sin tareas, completar una conversación simulada y cancelar otra",
+      "expected": "Verificar que solo la confirmada se registra.",
+      "environment": "Playwright Chromium y WebKit en móvil y escritorio con proyecto aislado",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_board_mobile.py BoardMobile.test_proposal"
+    },
+    {
+      "id": "EJE-010-layout",
+      "entry": "/?t=t en el tablero temporal",
+      "data": "Recorrer tablero y paneles con áreas seguras, teclado simulado, texto ampliado y tamaños móviles y de escritorio",
+      "expected": "Medir controles, foco, desbordes y visibilidad.",
+      "environment": "Playwright Chromium y WebKit en móvil y escritorio con proyecto aislado",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_board_mobile.py BoardMobile.test_layout"
+    }
+  ],
+  "dump": "\"${VISUAL_PYTHON:-python3}\" scripts/dump_portal_screens.py tablero-movil"
+}
