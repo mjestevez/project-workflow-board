@@ -4,12 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tablero</title>
+<link rel="icon" type="image/svg+xml" href="workflow.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html@3.4.48/bundles/css/diff2html.min.css">
 <link rel="stylesheet" href="ui.css">
 <style>
 body > header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 20px 24px 8px; position: relative; }
+.board-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 h1 span { color: var(--cyan); text-shadow: 0 0 12px color-mix(in srgb, var(--cyan) 70%, transparent); }
 #queue-controls:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-width: 100%; }
 .board-setting { display: inline-flex; align-items: center; gap: 7px; padding: 3px 7px 3px 10px;
@@ -296,7 +298,7 @@ body:has(.bot.open[data-testid="conversacion.panel.propuesta"]) > header button 
 <body>
 <!-- icons -->
 <header>
-  <h1 id="title">Tablero</h1>
+  <div class="board-brand"><img class="brand-mark" src="workflow.svg" alt=""><h1 id="title">Tablero</h1></div>
   <span class="pill">rama <b id="base">…</b></span>
   <span class="pill">ejecutor <b id="executor">…</b></span>
   <span class="pill" id="quota" hidden title="Cuota que le queda al ejecutor en cada ventana: el tablero pausa las sesiones cuando queda poca">cuota restante <b id="quota-v">…</b></span>

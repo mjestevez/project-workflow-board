@@ -220,9 +220,14 @@ def ui_icons():
     return PAGE.with_name("icons.svg").read_text(encoding="utf-8")
 
 
+def brand_uri():
+    svg = PAGE.with_name("workflow.svg").read_text(encoding="utf-8")
+    return "data:image/svg+xml," + quote(svg.strip())
+
+
 def board_html():
     # Keep both the token-protected standalone page and the hosted board self-contained.
-    page = PAGE.read_text(encoding="utf-8")
+    page = PAGE.read_text(encoding="utf-8").replace('="workflow.svg"', f'="{brand_uri()}"')
     return page.replace('<link rel="stylesheet" href="ui.css">', f"<style>{ui_style()}</style>").replace(
         "<!-- icons -->", ui_icons())
 

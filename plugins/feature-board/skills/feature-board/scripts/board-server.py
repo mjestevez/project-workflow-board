@@ -418,10 +418,12 @@ def page(title, content, current=None, summary="", refresh=False, signed_in=Fals
     subtitle = f'<p class="summary">{escape(summary)}</p>' if summary else ""
     heading = "" if access else f'<div class="page-title"><h1>{escape(title)}</h1>{subtitle}</div>'
     main_class = "shell access" if access else "shell"
-    brand = f'<span class="brand-mark">{icon("grid")}</span><span>Workflow <strong>Board</strong></span>'
+    mark = engine.brand_uri()
+    brand = f'<img class="brand-mark" src="{mark}" alt=""><span>Workflow <strong>Board</strong></span>'
     brand = f'<div class="brand">{brand}</div>' if access else f'<a class="brand" href="/">{brand}</a>'
     return f'''<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">{reload}<title>{escape(title)} · Workflow Board</title>
+    <link rel="icon" type="image/svg+xml" href="{mark}">
     <style>{PORTAL_STYLE}</style></head>
     <body>{engine.ui_icons()}<header class="topbar"><div class="shell">{brand}{navigation}</div></header>
     <main class="{main_class}">{heading}{content}</main>

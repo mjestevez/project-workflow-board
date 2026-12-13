@@ -39,6 +39,7 @@
 .icon { width: 1.15em; height: 1.15em; flex: none; fill: none; stroke: currentColor;
   stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 /* Page */
+.brand-mark { width: 36px; height: 36px; flex: none; }
 body {
   min-width: 0;
   min-height: 100vh;

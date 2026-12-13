@@ -456,6 +456,9 @@ class RemoteBoardTest(unittest.TestCase):
         for html in (remote.login_page(200), remote.engine.board_html()):
             self.assertEqual(html.count(remote.engine.ui_style()), 1)
             self.assertEqual(html.count(remote.engine.ui_icons()), 1)
+            mark = remote.engine.brand_uri()
+            self.assertIn(f'<link rel="icon" type="image/svg+xml" href="{mark}">', html)
+            self.assertIn(f'<img class="brand-mark" src="{mark}" alt="">', html)
             self.assertNotIn('href="ui.css"', html)
             self.assertNotIn('class="btn', html)
             for name in re.findall(r'<use href="#(icon-[a-z]+)"', html):
