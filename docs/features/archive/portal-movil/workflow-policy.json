@@ -1,0 +1,18 @@
+{
+  "mode": "manual",
+  "policy_version": 1,
+  "contract": 10,
+  "auto_gates": [],
+  "visual": true,
+  "approved": {
+    "base": "eec841a1bd7476888622c31229b3be61428a0b94",
+    "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687",
+    "revision": "165e861d46a7a7b721043432f816f33e080fcbc674932ecbb68b333ef32d7b43",
+    "evidence": {
+      "validator": "2db658476930fa5b3a46fe4a540b65736f22773730eb6969f43ec613d2559ef5",
+      "visual": "7620219a35c0980a132cc9c712e62f9176e764d343c2d1cc8d47842f973e1e3e"
+    },
+    "validation": "bdc59fab2762fc4a6a66c5600f234a66865708c146707a043c1ff1d0c48795c9",
+    "visual_review": "bc05767c86a30c02b2666d435e0c077512f17dcca6b1d7f0467396cceb0a7c9e"
+  }
+}

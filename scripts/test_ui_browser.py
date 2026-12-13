@@ -163,6 +163,10 @@ class VisualSystem(HttpBoard, BoardCase):
                         footer = page.locator("body > .version")
                         self.assertTrue(footer.evaluate("""el => {
                             const rect = el.getBoundingClientRect();
+                            if (document.querySelector('.topbar')) {
+                                return getComputedStyle(el).position === "static" &&
+                                    rect.top >= document.querySelector("main").getBoundingClientRect().bottom;
+                            }
                             return getComputedStyle(el).position === "fixed" &&
                                 rect.right === innerWidth - 12 && rect.bottom === innerHeight - 6;
                         }"""), page.title())

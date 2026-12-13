@@ -1,0 +1,243 @@
+{
+  "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687",
+  "environment_key": "b3e2e79c408cff4409e3cdf732e626d3d8cabb55e353f2832e9f833152127133",
+  "revision": "165e861d46a7a7b721043432f816f33e080fcbc674932ecbb68b333ef32d7b43",
+  "plan": "87ca5dc020a999adf367e40a4338a9d65f4ea569706950fa854ceb569d45f930",
+  "partial": false,
+  "prototype": "f50e95aff45b06320aeaa9c2419351ab27403dade9e4c0e326b5dfeb54f6360a",
+  "actor": "visual",
+  "results": {},
+  "dumps": {
+    "01-acceso-inicio-desktop.json": {
+      "json": "f64ee9727799cbeec357972c9029502c357e6e11f36acb5c54bdcb7bbbf6f985",
+      "png": "933117fe680ea861a18ed1c44c6a89ee29a58cff36b7ce1a63f0740ff6ae724b",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "01-acceso-inicio-large-text.json": {
+      "json": "ed5d7b94e8b4aff2c3ee59eebb525c27e74245ac0fffc38aabaceda68a92ac08",
+      "png": "f8d1fe3aaf45ac124b6e0fdc2a06c801e501f7ded5169c22e070c21801ddf267",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "01-acceso-inicio-narrow.json": {
+      "json": "1b24f397a8d6e1e71cc1055ce2db85183af76960d45238d6fa815ad8e05abab3",
+      "png": "e90bfaa2cc6d0ca44e3bcfaa092f8ba0a6eb80eed989007c859160791c4bb780",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "01-acceso-inicio-stress.json": {
+      "json": "08f069562a34656794cf6f63e7b96f7411d1361f8dd31f017d91b0099219ec97",
+      "png": "ff5e477dd0507a11d5825697502072427d550258eb559654b562c19cef6c41d9",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "01-acceso-inicio.json": {
+      "json": "6cffee9057cae95d17ed169092ce00bc6895da485fe6add016a75a15dfc26bf0",
+      "png": "11f40f92cdf4c66d1609b3685fc68202f840739ac4a3a4a558be67740302c779",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "02-acceso-error-desktop.json": {
+      "json": "535f93b18bfad5a577a3e59d71b7f22d50ab91925b94a1b1fd4396ce23d27d89",
+      "png": "ffa5c11eb6fb210b15c1b8f32ed4ff9766107fbb44389010e30147b00aa791a4",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "02-acceso-error-large-text.json": {
+      "json": "21689937692bdd43c52d60fc13d70d8c99b25dfa33a51d4c4800b057977df870",
+      "png": "807cac8f304ec294e541663088075511b9d6079e46c76008b631209a6f26dd31",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "02-acceso-error-narrow.json": {
+      "json": "8779195449e64280c0740752df0d606e98c4188412ac79bfb3d01504ccac0dbb",
+      "png": "bff4c6ad193210af637d4e2949920ff68d86fa2ac21c765dd7c905292665b0d3",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "02-acceso-error-stress.json": {
+      "json": "fe03d58d7439a9703ab74fabab44b44a09299a5276d29aa0923c35885a204775",
+      "png": "281b48a2181394eb3cbc37d8f190eb4c0beeb06011e12df64a250a328d9eff90",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "02-acceso-error.json": {
+      "json": "a53f209482281021786577cbe27c715236911ae6cc2dfab978193b6c7c4e329e",
+      "png": "4106c5d42d065a7960a1d9d30fff937f9d8137de8b7a425b59b2c6b42dba7f3f",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "03-tableros-vacio-desktop.json": {
+      "json": "5a16a5dca1c89a27e817021ce1956be319d2e357be134e459474265714159ceb",
+      "png": "1a28e3c51fdd1e2222122a10f6b85aef32cbd9001c1a08e7c6f2fcb822d9bd5a",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "03-tableros-vacio-large-text.json": {
+      "json": "d66b78bebe0fc41fb739398a5fff763d3a77124872a2fce4a3a35d2d5e86927d",
+      "png": "75feaa57bc036c7e3e120609a0a838ad60d67e87298ad5273723de87837af428",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "03-tableros-vacio-narrow.json": {
+      "json": "5400a5e48c488dd8e4613535c573ee0f27d88d431b055af6d84132e0c8cf3f18",
+      "png": "b74a8eb9f7b02bdf0708d23df7ea91d563de763508dc09363ce4f8822fc3bd3e",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "03-tableros-vacio-stress.json": {
+      "json": "e086e94e94cd33e60c1741119f8d2be4e2db8a8b7a15e88093a0d33c0caa5056",
+      "png": "d0a3fd17e573ffec0bd36282a4329dd19a5a1affbd8177601a41b6879be6b577",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "03-tableros-vacio.json": {
+      "json": "c4cb3e70c926b82b2afcdf34e27e82f84110cca3245ef4f4d48971aeff5b1378",
+      "png": "4b4b11f048e1e5a153333643c670010db89c44f77604f0423ca759665f4d1366",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "04-tableros-mixto-desktop.json": {
+      "json": "13ccc53af0f0c296b7afcac1cac54cb8083f78fa0bd557f329024dbfe19ab740",
+      "png": "9b85b40b6a8698b32f4514df883daeafb32774dcf06c8369cc0d14e1226cf5da",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "04-tableros-mixto-large-text.json": {
+      "json": "6ae71d14b516bffb565e24116f7d85661bc9d5c5fa9aa1b4d82b938ea4d3825f",
+      "png": "7af1ca61fa519e3a0caf9933a445737fe23638e0aff1afe3654b11737da12011",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "04-tableros-mixto-narrow.json": {
+      "json": "5264c57ba209f35e8aaa2fe81d6b63bceefc1add96356fe18939da022b2065bd",
+      "png": "dc25881bd83fa9dca6e7c7b54188c404e746fe68d386742e8f550aafe77eeaa8",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "04-tableros-mixto-stress.json": {
+      "json": "2269a8d6849f43ae3a1ccbd2b1ce5213339d4f5381e2a4e0a94ac5fa701eb011",
+      "png": "91847ef5ba93ced2618427f43aa8c15ab97a6907d1f460502eddf73d63384e33",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "04-tableros-mixto.json": {
+      "json": "db28dd1b25f98eb166c789397b9a0fe8acb6a59f58732d2a9b54be92300ff1c5",
+      "png": "2cf43cadba1a57e21543164055747a765199c868b9794a9ffda58bf73faceb8f",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "05-tableros-error-local-desktop.json": {
+      "json": "e047c5b108781d30c89940278f42c992f7e40b382a64e033c0af926cd6d30b88",
+      "png": "88c241a716a0d487e86103f3fbbcf0e16aedda5cbcd5283f7da75e4fbae82d25",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "05-tableros-error-local-large-text.json": {
+      "json": "5ffb6f65e9e482fe1bbc870ae0d778833d1ad80335199fb00f6ccf035e2423eb",
+      "png": "773d2084b9a41f51d971f75f5b64e83aac74662fff2314b7018b8c186e7807ed",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "05-tableros-error-local-narrow.json": {
+      "json": "daaa9e7da81e3b7bacc3072f63c9c699e5bc34374208118260d68bf90b348c8b",
+      "png": "39f7e8d9406af51f6d395b7d99fc5088481e79dcbc76ecb6f06ca336cbe1c2c7",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "05-tableros-error-local-stress.json": {
+      "json": "f0e251c7ce036ca17dc14d980150a9dbe31362965f73d9ea789039aef6bb3773",
+      "png": "fb4a50eeb6b6c2a76174e6f3f0b502540cd5c20b51d820d022a96872cc1ac353",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "05-tableros-error-local.json": {
+      "json": "9fece413154a264385a90dd83015d53d861b97c7786f060d8a3d2ba48a6f365c",
+      "png": "3dceda70ef8bf8343f7ceee550c1a0debedbc6c2760e8f217ba642745838dd79",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "06-tableros-borrado-desktop.json": {
+      "json": "7ad35ef615d083c09439bfe92eb72c867bff121d771596c5d123a4e3ba74c018",
+      "png": "851c651a14a7c06f4b426625c540fd42f9502eb10b94ce09f7d7f8c272a6d6f0",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "06-tableros-borrado-large-text.json": {
+      "json": "75fee7ab8ba99fac964de9ec256849676dda39518e870caa9b25f56e8668322c",
+      "png": "70d3c8c71db34b404792d7c15c4ab71e8262ba909b34fa58b55b4fc0ef80fa4a",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "06-tableros-borrado-narrow.json": {
+      "json": "8e5f7809c39e60319fdf1a7cd3e909f4e834f9b5ce91200c79271239e459b423",
+      "png": "7bf1a755308a5b2714c908f9d951c64daa11a651d4850883bc317604f41550c7",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "06-tableros-borrado-stress.json": {
+      "json": "5dd1048e7d18378e02b435e7cff4594989f4db35ed5cf31cf2ed393065b3bc47",
+      "png": "944ea78dd966599ee24ba0aef616ab412e3574fe49048e91eb4576185555f35d",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "06-tableros-borrado.json": {
+      "json": "efe3d4360e7388da51865820abbeaf230f89fca67376f29807e1a295c5253b2e",
+      "png": "e7f62325872d12ad5d1968349819df08b179637213d796031f6f9e179fc201c0",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "07-agentes-disponibles-desktop.json": {
+      "json": "b74e6b9b7f58decc711c5804439d80529e8f5dec7cbbe57f66fe2dd1a8e8a659",
+      "png": "0ef92b782b91608aaf91b3a64832a8712edb07d1de72a2d26d1bff44589accdf",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "07-agentes-disponibles-large-text.json": {
+      "json": "420dac2269a135b307ad41c9a2d1ec1d21f13785e2ac74e5ca9a090df8fae1a6",
+      "png": "ab4545140f245b109f295dccd9863ac4b64a83f17c513f50d434e17fb2cfae82",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "07-agentes-disponibles-narrow.json": {
+      "json": "c976884a2cbc16861351253142a280b7f4ac5d2ea1da6a511e4b6685b4f063f6",
+      "png": "73d122863d85003b851b4d0397ffd54b15ce619fcf727a7192322febeb3488e9",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "07-agentes-disponibles-stress.json": {
+      "json": "aa20157b131410f7ce624c394a7cafd872e4c7a4f96e69d47c782b8977328f47",
+      "png": "d2a9923ee785664082635766dbe79524b265a7050464257e18f33449c5b0dc53",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "07-agentes-disponibles.json": {
+      "json": "9403e6a5b121b298517e52ce67c62b3bdd624b0d743c442c7aee1580e74830b4",
+      "png": "5d0d772fde96fa1a77057ffec5839b8367d79af47b301da1d005afddd685b193",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "08-agentes-conexion-desktop.json": {
+      "json": "9c76bc744ac94850f8515e4b74de6e22cd75222adb135f6ce5c4119b4bfcbd71",
+      "png": "dafcc5ac63f3a89d9120a1218dbbd306a1cfe47e8dcb910c825d935392bfa52c",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "08-agentes-conexion-large-text.json": {
+      "json": "ce4173fc0d8e50dab3ae26fb7abf4d80f0413b561b8e4bc790e72e4aeece54e8",
+      "png": "d25da52de5ebefea8b121b568035bbf69ae281835a54df4d11be72f45f4d6cb3",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "08-agentes-conexion-narrow.json": {
+      "json": "7c3cc85508f6ad20bbc90ce74afc5845673e7bf8e064e3d1b6fab31fa8ec888c",
+      "png": "4abc0a044c72119a456e638d6924decaa2621b93bf246f9f2ec1f3a8e313bdc8",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "08-agentes-conexion-stress.json": {
+      "json": "b7fdce6423435471894511de22d6d2ac85a398e8a352aa8abf05de8dfda52cdd",
+      "png": "f0fb31ad324aa133930edd76ba87049fca084c5dc0758896c4f9d406aa88b293",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "08-agentes-conexion.json": {
+      "json": "ffc5f8be4c8752a64f3a6a8adc3b344dc7a5c91c2d9849d579fd6dff42225ece",
+      "png": "57a55e53c6a81899e8b798389bae6c0806f58a7d47b29847d05592724cad876f",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "09-agentes-error-desktop.json": {
+      "json": "18764308812dd9f1d80be84b294d0ae1088559ee6ebdeb073da5ee92bffc85fb",
+      "png": "e7987f39523e165ff8d47be266c32e9b8bc2a213755cac9ece6209fe65203f06",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "09-agentes-error-large-text.json": {
+      "json": "a8b4580dd0286734c2753dbd67ae7683e2fdb9f36f920d7741eb60333b76855a",
+      "png": "7ded7f62dcdd15f4237202872bb238ba47c46d29a06d24b3129c4f52eb9ed20d",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "09-agentes-error-narrow.json": {
+      "json": "b7f1719e83869a3cb10ebcda3cf5a579b74de8be3f72382fe56dbdf9e0be6581",
+      "png": "92e9e7fbc2d6a5bd601f241fc8894cfd83218a542b458ca20003d66d53f2d554",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "09-agentes-error-stress.json": {
+      "json": "8a26ab0848b2dbc014172efe0e75e642039b9007a4867425dbfa40b257d462b3",
+      "png": "ba05cfc788a7989bb7dae01a058bd1c73703a02e453f8fa3dd41c376e9475916",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    },
+    "09-agentes-error.json": {
+      "json": "fcdf0a8a5af325a2a36795a7d553fbc064cd12fbc0276297b21cb637336f2bed",
+      "png": "e5dfc1dc02eff630546c443d168317d31a6a4024fa4db12a9f305ddec2680c56",
+      "tree": "95cedb93624e09d7fcfc86d310c0d456ca24a687"
+    }
+  },
+  "gate": false,
+  "gates": {},
+  "passed": true,
+  "known_failures": [],
+  "at": 1797162836.812842,
+  "findings": []
+}

@@ -1,0 +1,53 @@
+{
+  "scenarios": [
+    {
+      "id": "OPE-005-access",
+      "entry": "/",
+      "data": "Entrar por el portal protegido con credenciales erróneas y luego válidas y navegar por ambas secciones y salir",
+      "expected": "Verificar error, foco, sección y retorno al acceso.",
+      "environment": "Playwright Chromium y WebKit móvil y escritorio con HTTPS local",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_portal_mobile.py PortalMobile.test_access"
+    },
+    {
+      "id": "OPE-005-catalog",
+      "entry": "/",
+      "data": "Abrir el catálogo mixto con nombres largos y comprobar orden, acciones de apertura y cierre, configuración, límites de proyectos locales y bloqueo sin agentes o ramas.",
+      "expected": "Activos primero con apertura o espera y cierre. Solo los remotos permiten actualizar ramas y publicar. Sin agentes o ramas se bloquea el arranque.",
+      "environment": "Playwright Chromium y WebKit móvil y escritorio con HTTPS local",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_portal_mobile.py PortalMobile.test_catalog"
+    },
+    {
+      "id": "OPE-005-create",
+      "entry": "/",
+      "data": "Abrir el catálogo vacío, cambiar modalidad, registrar un nombre local, repetirlo y corregirlo",
+      "expected": "Comprobar mensaje y altas resultantes.",
+      "environment": "Playwright Chromium y WebKit móvil y escritorio con HTTPS local",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_portal_mobile.py PortalMobile.test_create"
+    },
+    {
+      "id": "OPE-005-dialog",
+      "entry": "/",
+      "data": "En un proyecto inactivo abrir el diálogo con altura reducida, enfocar el nombre y cancelar",
+      "expected": "Verificar acciones alcanzables y proyecto intacto.",
+      "environment": "Playwright Chromium y WebKit móvil y escritorio con HTTPS local",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_portal_mobile.py PortalMobile.test_dialog"
+    },
+    {
+      "id": "OPE-005-agents",
+      "entry": "/agents",
+      "data": "Abrir /agents con conexión simulada y posterior fallo",
+      "expected": "Comprobar controles, campos y recuperación sin contactar proveedores.",
+      "environment": "Playwright Chromium y WebKit móvil y escritorio con HTTPS local",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_portal_mobile.py PortalMobile.test_agents"
+    },
+    {
+      "id": "OPE-005-layout",
+      "entry": "/ y /agents",
+      "data": "Recorrer las pantallas con anchos móvil y escritorio, texto ampliado y altura reducida en Chromium y WebKit",
+      "expected": "Medir zonas táctiles, desbordamiento y cobertura por elementos fijos.",
+      "environment": "Playwright Chromium y WebKit móvil y escritorio con HTTPS local",
+      "command": "\"${VISUAL_PYTHON:-python3}\" scripts/test_portal_mobile.py PortalMobile.test_layout"
+    }
+  ],
+  "dump": "\"${VISUAL_PYTHON:-python3}\" scripts/dump_portal_screens.py portal-movil"
+}

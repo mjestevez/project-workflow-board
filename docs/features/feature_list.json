@@ -89,5 +89,31 @@
     "path": "docs/features/archive/animacion-grafo-en-reposo",
     "created": "2026-12-12",
     "closed": "2026-12-12"
+  },
+  {
+    "id": "portal-movil",
+    "title": "Gestionar proyectos y agentes desde el móvil",
+    "areas": [
+      "operacion-local-y-remota"
+    ],
+    "depends_on": [],
+    "visual": true,
+    "status": "done",
+    "path": "docs/features/archive/portal-movil",
+    "created": "2026-12-13",
+    "closed": "2026-12-13"
+  },
+  {
+    "id": "tablero-movil",
+    "title": "Seguir y operar tareas desde el móvil",
+    "areas": [
+      "ejecucion-y-revision"
+    ],
+    "depends_on": [],
+    "visual": true,
+    "status": "draft",
+    "path": "docs/features/tablero-movil",
+    "created": "2026-12-13",
+    "closed": null
   }
 ]

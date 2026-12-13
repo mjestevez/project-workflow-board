@@ -129,6 +129,31 @@ El portal permite crear por nombre un proyecto en el almacenamiento configurado,
   - cuando la persona consulta su ficha y opciones de apertura,
   - entonces no ve una URL de remoto ni acciones de actualización o publicación que requieran uno; sí puede elegir su rama local, ejecutor y workflow.
 
+### OPE-005 — Uso del portal en pantallas pequeñas
+
+El portal permite operar en el navegador y como aplicación instalada. La navegación, los formularios y las acciones caben en el ancho disponible y respetan las áreas seguras. Con el teclado abierto se puede ver el campo enfocado y alcanzar los mensajes y botones mediante desplazamiento vertical. La versión y los elementos fijos no tapan controles.
+
+- **Scenario: Acceso y navegación**
+  - Dada una pantalla estrecha con autenticación habilitada,
+  - cuando la persona falla al identificarse, corrige sus datos y entra,
+  - entonces puede leer el error y reintentar, distinguir la sección actual, alternar entre Tableros y Agentes y cerrar sesión desde ambas.
+- **Scenario: Proyectos activos e inactivos**
+  - Dados proyectos locales y remotos con distintos estados y nombres largos,
+  - cuando se consulta el catálogo,
+  - entonces se identifican primero los activos con rama, ejecutor y acciones de abrir o esperar y cerrar. En los inactivos se puede configurar el arranque, con las opciones de remoto solo cuando proceden y con el arranque deshabilitado si faltan ramas o agentes.
+- **Scenario: Alta y corrección**
+  - Dado un catálogo vacío o con proyectos,
+  - cuando se alterna entre alta remota y local y se intenta crear un proyecto local con nombre repetido,
+  - entonces se accede a los campos de cada modalidad y, tras el rechazo, se encuentra el error junto al formulario local y se puede corregir y enviar el nombre.
+- **Scenario: Confirmación de borrado**
+  - Dado un proyecto inactivo,
+  - cuando se abre la confirmación y se enfoca el campo de nombre,
+  - entonces la advertencia y las acciones de cancelar y borrar siguen accesibles y cancelar conserva el proyecto.
+- **Scenario: Gestión de agentes**
+  - Dado el portal con agentes en distintos estados,
+  - cuando se consulta su disponibilidad o se sigue una conexión en curso,
+  - entonces cada estado y sus opciones permitidas se distinguen en su ficha, con acceso al código, enlace o campo solicitado, cancelación, actualización y mensajes de resultado según corresponda.
+
 ## Related Areas
 
 - [ejecucion-y-revision](./ejecucion-y-revision.md)
@@ -143,3 +168,4 @@ El portal permite crear por nombre un proyecto en el almacenamiento configurado,
 | 2026-12-12 | cerrar-sesion-rojo | ~OPE-003 |
 | 2026-12-12 | Revisión de referencias | OPE-001 a OPE-003 · Referencias por símbolo, sin cambio de comportamiento |
 | 2026-12-12 | crear-proyectos-locales-sin-remoto | +OPE-004, ~OPE-002 |
+| 2026-12-13 | portal-movil | +OPE-005 |

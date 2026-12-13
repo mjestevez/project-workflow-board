@@ -280,8 +280,8 @@ def dashboard(catalog, signed_in=False, local_form=False, error="", name_value="
         else:
             controls = f"""<form class="form-stack" action="/projects/{name}/start" method="post">
                 <div class="field-grid">
-                    <label>Rama <select name="branch" required {"data-testid=portal.proyecto-local.rama" if local else ""}>{options(branches, branch)}</select></label>
-                    <label>Agente <select name="executor" required {"data-testid=portal.proyecto-local.agente" if local else ""}>{options(installed, config.get('executor'))}</select></label>
+                    <label>Rama <select name="branch" required {"data-testid=portal.proyecto-local.rama" if local else ""}>{options(branches, branch) or '<option value="">Sin ramas</option>'}</select></label>
+                    <label>Agente <select name="executor" required {"data-testid=portal.proyecto-local.agente" if local else ""}>{options(installed, config.get('executor')) or '<option value="">Sin agentes</option>'}</select></label>
                     <label>Workflow <select name="workflow" required {"data-testid=portal.proyecto-local.workflow" if local else ""}>
                     {options(catalog.workflows, config.get('workflow'), {name: f"{name} · {version}" if (version := engine.plugin_version(folder)) else name
                                                          for name, folder in catalog.workflows.items()})}</select></label>
@@ -295,8 +295,8 @@ def dashboard(catalog, signed_in=False, local_form=False, error="", name_value="
                 {refresh}
                 <button type="button" class="action danger icon-only" aria-haspopup="dialog"
                     title="Borrar proyecto" aria-label="Borrar proyecto {title}"
-                    onclick="this.nextElementSibling.showModal()">{icon("trash")}</button>
-                <dialog class="dialog delete-project" aria-labelledby="delete-{name}" onclose="this.querySelector('form').reset()">
+                    onclick="this.focus(); this.nextElementSibling.showModal(); fitConfirmation()">{icon("trash")}</button>
+                <dialog class="dialog delete-project" data-testid="portal.borrado.dialogo" aria-labelledby="delete-{name}" onclose="this.querySelector('form').reset()">
                     <h2 id="delete-{name}">¿Borrar {title}?</h2>
                     <p>Se borrarán todas sus ramas descargadas y el trabajo sin publicar. No se puede deshacer.</p>
                     <form class="form-stack" action="/projects/{name}/delete" method="post">
@@ -310,38 +310,55 @@ def dashboard(catalog, signed_in=False, local_form=False, error="", name_value="
                 </dialog>
             </div>"""
         status = '<span class="badge ready">Activo</span>' if active else '<span class="badge stopped">Sin arrancar</span>'
-        cards.append((not active, f"""<section class="card project-card{' active' if active else ''}" {"data-testid=portal.proyecto-local.ficha" if local else ""}>
+        kind = "activo" if active else "proyecto-local" if local else "remoto"
+        cards.append((not active, f"""<section class="card project-card{' active' if active else ''}" data-testid="portal.{kind}.ficha">
             <header class="panel-head"><span class="panel-mark">{icon("git")}</span>
                 <div class="panel-title"><h2>{title}</h2><p class="remote" {"data-testid=portal.proyecto-local.origen" if local else ""}>{escape('Proyecto local' if local else config['remote'])}</p></div>
                 {status}{tools}
             </header>{controls}</section>"""))
-    notice = "" if installed else '<p class="feedback">No hay agentes disponibles en el servidor.</p>'
+    notice = "" if installed else '<p class="feedback" data-testid="portal.catalogo.aviso">No hay agentes disponibles en el servidor.</p>'
     projects = "".join(card for _, card in sorted(cards))
-    empty = f'<p class="card empty">{icon("git")} Aún no hay proyectos.</p>' if not cards else ""
+    empty = f'<p class="card empty" data-testid="portal.catalogo.vacio">{icon("git")} Aún no hay proyectos.</p>' if not cards else ""
     active_count = sum(not stopped for stopped, _ in cards)
     summary = f"{len(cards)} {'proyecto' if len(cards) == 1 else 'proyectos'} · {active_count} {'activo' if active_count == 1 else 'activos'}"
     form = (f'''<form class="form-stack" action="/projects" method="post">
                     <input type="hidden" name="origin" value="local">
-                    {f'<p class="feedback" role="alert" data-testid="portal.alta.error-local">{escape(error)}</p>' if error else ''}
-                    <label>Nombre <input name="name" data-testid="portal.alta.nombre-local" value="{escape(name_value, quote=True)}" required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{{0,62}}" placeholder="mi-proyecto"></label>
+                    {f'<p class="feedback" role="alert" id="local-error" data-testid="portal.alta.error-local">{escape(error)}</p>' if error else ''}
+                    <label>Nombre <input name="name" data-testid="portal.alta.nombre-local" value="{escape(name_value, quote=True)}"
+                        {'autofocus aria-invalid="true" aria-describedby="local-error"' if error else ''} required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{{0,62}}" placeholder="mi-proyecto"></label>
                     <p class="metadata" data-testid="portal.alta.ayuda-local">Se creará un repositorio local sin remoto.</p>
                     {button("Crear proyecto local", "plus", "primary", testid="portal.alta.crear-local")}
                 </form>''' if local_form else '''<form class="form-stack" action="/projects" method="post">
-                    <label>Nombre <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{0,62}"></label>
-                    <label>URL Git <input name="remote" required placeholder="git@github.com:equipo/proyecto.git"></label>
-                    ''' + button("Añadir proyecto", "plus", "primary") + '</form>')
+                    <label>Nombre <input name="name" data-testid="portal.alta.nombre-remoto" required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{0,62}"></label>
+                    <label>URL Git <input name="remote" data-testid="portal.alta.url" required placeholder="git@github.com:equipo/proyecto.git"></label>
+                    ''' + button("Añadir proyecto", "plus", "primary", testid="portal.alta.crear-remoto") + '</form>')
     return page("Tableros", f"""
         {notice}<div class="workspace">
             <div class="project-list">{projects}{empty}</div>
-            <section class="card add-project">
+            <section class="card add-project" id="alta">
                 <header class="panel-head"><span class="panel-mark">{icon("plus")}</span><h2>Añadir proyecto</h2></header>
                 <nav class="project-types" aria-label="Tipo de proyecto" data-testid="portal.alta.tipo">
-                    <a href="/" {'aria-current="page"' if not local_form else ''}>Repositorio remoto</a>
-                    <a href="/?tipo=local" {'aria-current="page"' if local_form else ''}>Proyecto local</a>
+                    <a href="/#alta" {'aria-current="page"' if not local_form else ''}>Repositorio remoto</a>
+                    <a href="/?tipo=local#alta" {'aria-current="page"' if local_form else ''}>Proyecto local</a>
                 </nav>
                 {form}
             </section>
-        </div>""", current="/", summary=summary, signed_in=signed_in)
+        </div>
+        <script>
+        // The on-screen keyboard can shrink the visual viewport without resizing the layout.
+        const viewport = window.visualViewport;
+        function fitConfirmation() {{
+            const dialog = document.querySelector(".delete-project[open]");
+            if (!dialog || !viewport || viewport.scale !== 1) return;
+            dialog.style.setProperty("--visible-height", viewport.height + "px");
+            dialog.style.setProperty("--visible-top", viewport.offsetTop + "px");
+            if (dialog.querySelector("input:focus")) {{
+                document.activeElement.scrollIntoView({{block: "nearest"}});
+            }}
+        }}
+        viewport?.addEventListener("resize", fitConfirmation);
+        viewport?.addEventListener("scroll", fitConfirmation);
+        </script>""", current="/", summary=summary, signed_in=signed_in)
 
 
 def agents_page(agents, signed_in=False):
@@ -398,10 +415,10 @@ def agents_page(agents, signed_in=False):
                     "expired": "Ha caducado el tiempo de la operación.",
                     "cancelled": "Operación cancelada.",
                 }
-                controls = f'<p class="feedback {result}" role="status">{messages[result]}</p>' + controls
+                controls = f'<p class="feedback {result}" role="status" data-testid="portal.agentes.resultado">{messages[result]}</p>' + controls
         badge = "ready" if state in {"Listo", "Configuración cargada"} else "waiting" if installed else ""
         version_label = f'<span class="version">{escape(version)}</span>' if version else ""
-        cards.append(f"""<section class="card agent-card {name}">
+        cards.append(f"""<section class="card agent-card {name}" data-testid="portal.agentes.{name}">
             <header class="panel-head"><span class="panel-mark">{icon("agents")}</span>
                 <div class="panel-title"><h2>{title}</h2><div class="agent-state">
                     <span class="badge {badge}">{escape(state)}</span>{version_label}
@@ -417,9 +434,10 @@ def page(title, content, current=None, summary="", refresh=False, signed_in=Fals
         f'<a class="nav-item" href="{href}" data-testid="portal.navegacion.{testid}"{" aria-current=page" if href == current else ""}>{icon(symbol)}{label}</a>'
         for href, label, symbol, testid in (("/", "Tableros", "grid", "tableros"), ("/agents", "Agentes", "agents", "agentes"))
     )
+    logout = ""
     if signed_in:
-        links += f'''<form action="/logout" method="post">
-            <button type="submit" class="nav-item nav-logout" data-testid="portal.navegacion.cerrar-sesion">
+        logout = f'''<form action="/logout" method="post">
+            <button type="submit" class="action danger nav-logout" data-testid="portal.navegacion.cerrar-sesion">
                 {icon("power")}Cerrar sesión</button></form>'''
     navigation = "" if access else f'<nav class="navigation" aria-label="Navegación principal" data-testid="portal.navegacion">{links}</nav>'
     subtitle = f'<p class="summary">{escape(summary)}</p>' if summary else ""
@@ -429,11 +447,11 @@ def page(title, content, current=None, summary="", refresh=False, signed_in=Fals
     brand = f'<img class="brand-mark" src="{mark}" alt=""><span>Workflow <strong>Board</strong></span>'
     brand = f'<div class="brand">{brand}</div>' if access else f'<a class="brand" href="/">{brand}</a>'
     return f'''<!doctype html><html lang="es"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">{reload}<title>{escape(title)} · Workflow Board</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">{reload}<title>{escape(title)} · Workflow Board</title>
     <link rel="icon" type="image/svg+xml" href="{mark}">
     {engine.MOBILE_LINKS}
     <style>{PORTAL_STYLE}</style></head>
-    <body>{engine.ui_icons()}<header class="topbar"><div class="shell">{brand}{navigation}</div></header>
+    <body>{engine.ui_icons()}<header class="topbar"><div class="shell">{brand}{logout}{navigation}</div></header>
     <main class="{main_class}">{heading}{content}</main>
     <footer class="version">Workflow Board {escape(engine.BOARD_VERSION)}</footer></body></html>'''
 
@@ -446,15 +464,16 @@ def message_page(title, message="", signed_in=False):
 
 def login_page(status):
     feedback = {
-        401: '<p class="feedback failed" role="alert" data-testid="acceso.formulario.error">Usuario o contraseña incorrectos.</p>',
-        429: '<p class="feedback waiting" role="alert" data-testid="acceso.formulario.espera">Demasiados intentos. Espera antes de volver a intentarlo.</p>',
+        401: '<p class="feedback failed" role="alert" id="access-error" data-testid="acceso.formulario.error">Usuario o contraseña incorrectos.</p>',
+        429: '<p class="feedback waiting" role="alert" id="access-error" data-testid="acceso.formulario.espera">Demasiados intentos. Espera antes de volver a intentarlo.</p>',
     }
     return page("Iniciar sesión", f'''<section class="card access-panel">
         <h1 data-testid="acceso.formulario.titulo">Iniciar sesión</h1>
         {feedback.get(status, "")}
         <form class="form-stack" action="/login" method="post">
             <label for="username" data-testid="acceso.formulario.usuario">Usuario</label>
-            <input id="username" name="username" required autocomplete="username">
+            <input id="username" name="username" required autocomplete="username"
+                {'autofocus aria-describedby="access-error"' if status in feedback else ''}>
             <label for="password" data-testid="acceso.formulario.contrasena">Contraseña</label>
             <input id="password" name="password" type="password" required autocomplete="current-password">
             <button type="submit" class="action primary" data-testid="acceso.formulario.entrar">Iniciar sesión</button>

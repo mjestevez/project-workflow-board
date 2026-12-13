@@ -429,8 +429,8 @@ class RemoteBoardTest(unittest.TestCase):
                     status, body = self.request(route, cookie=cookie)
                     self.assertEqual(status, 200)
                     self.assertIn(b"portal.navegacion.cerrar-sesion", body)
-                    ids = [b'data-testid="portal.navegacion"', b'data-testid="portal.navegacion.tableros"',
-                           b'data-testid="portal.navegacion.agentes"', b'data-testid="portal.navegacion.cerrar-sesion"']
+                    ids = [b'data-testid="portal.navegacion.cerrar-sesion"', b'data-testid="portal.navegacion"',
+                           b'data-testid="portal.navegacion.tableros"', b'data-testid="portal.navegacion.agentes"']
                     self.assertEqual([body.index(item) for item in ids], sorted(body.index(item) for item in ids))
                     current = b'href="%s" data-testid="portal.navegacion.%s" aria-current=page' % (
                         (b"/", b"tableros") if route == "/" else (b"/agents", b"agentes"))
@@ -452,7 +452,7 @@ class RemoteBoardTest(unittest.TestCase):
                 self.assertEqual(self.request("/boards/example/api/state", cookie=cookie)[0], 401)
                 self.assertEqual(self.request("/projects", form={}, cookie=cookie)[0], 401)
 
-    def test_mobile_icons_load_before_login_and_on_hosted_boards(self):
+    def test_OPE_005_mobile_icons_load_before_login_and_on_hosted_boards(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.serving(remote.Catalog(Path(directory), {})):
                 status, login, headers = self.request("/login", include_headers=True)

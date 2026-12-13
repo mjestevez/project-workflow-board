@@ -9,7 +9,8 @@ prepares for the visual validator:
 Sizes are names of SIZES (or `"widths": {"name": px}` for others); `large-text` doubles the text. Steps, in order,
 from the portal's root: `{"login": "ok" | "wrong", "status": 303, "times": N | "allowed"}` submits the login form,
 `{"goto": "/path"}`, `{"click" | "hover" | "focus": "<data-testid>"}`, `{"link": "<link name>"}`,
-`{"press": "<key>"}` and `{"mouse": [x, y]}`.
+`{"press": "<key>"}` and `{"mouse": [x, y]}`. A frame's "portal" references a fixture with installed agent
+names, project configurations, active board details and simulated agent views.
 """
 
 import argparse
@@ -79,7 +80,7 @@ def openssl():
 
 
 @contextmanager
-def serve(root, password):
+def serve(root, password, fixture=None):
     cert = root / "cert.pem"
     key = root / "key.pem"
     subprocess.run([openssl(), "req", "-x509", "-newkey", "rsa:2048", "-keyout", str(key),
@@ -89,6 +90,12 @@ def serve(root, password):
     tls.load_cert_chain(cert, key)
     workflow = os.environ.get("FEATURE_FLOW_DIR")
     catalog = portal.Catalog(root / "state", {"feature-flow": Path(workflow)} if workflow else {})
+    fixture = fixture or {}
+    installed = fixture.get("installed", ["codex"])
+    for name, config in fixture.get("projects", {}).items():
+        folder = catalog.project(name)
+        folder.mkdir()
+        portal.engine.write_json(folder / "project.json", config)
     agents = catalog.agents
     with portal.ThreadingHTTPServer(("127.0.0.1", 0), None) as server:
         origin = f"https://127.0.0.1:{server.server_port}"
@@ -97,9 +104,17 @@ def serve(root, password):
         worker = threading.Thread(target=server.serve_forever)
         worker.start()
         try:
-            with patch.object(agents, "status", side_effect=lambda name: (
-                ("", "Listo") if name == "codex" else ("", "Sin instalar")
-            )), patch.object(agents, "executable", side_effect=lambda name: name if name == "codex" else None):
+            with ExitStack() as stack:
+                stack.enter_context(patch.object(type(agents), "supported", True))
+                stack.enter_context(patch.object(agents, "status", side_effect=lambda name: (
+                    "", "Listo" if name in installed else "Sin instalar")))
+                stack.enter_context(patch.object(agents, "executable", side_effect=lambda name:
+                                                 name if name in installed else None))
+                stack.enter_context(patch.object(catalog, "active", side_effect=fixture.get("active", {}).get))
+                for method in ("start", "cancel", "submit"):
+                    stack.enter_context(patch.object(agents, method))
+                if "views" in fixture:
+                    stack.enter_context(patch.object(agents, "view", side_effect=fixture["views"]))
                 yield origin
         finally:
             server.shutdown()
@@ -206,7 +221,7 @@ def capture(browser, root, output, index, frame, size, width, fixtures):
             origin = stack.enter_context(board_fixture(fixtures[frame["fixture"]]))
         else:
             directory = stack.enter_context(tempfile.TemporaryDirectory(dir=root))
-            origin = stack.enter_context(serve(Path(directory), password))
+            origin = stack.enter_context(serve(Path(directory), password, fixtures[frame["portal"]] if "portal" in frame else None))
         context = browser.new_context(ignore_https_errors=True, viewport={"width": width, "height": 900}, reduced_motion=frame.get("reduced_motion", "reduce"))
         try:
             page = context.new_page()
@@ -216,7 +231,11 @@ def capture(browser, root, output, index, frame, size, width, fixtures):
             if size == "large-text":
                 page.evaluate("document.documentElement.style.zoom = 2")
             page.wait_for_timeout(500)
-            elements = page.locator("[data-testid]").evaluate_all(ELEMENTS)
+            # A native modal makes everything outside it inert, including the card
+            # that opened it. Only its foreground controls can collide with each other.
+            modal = page.locator("dialog:modal")
+            selector = "dialog:modal[data-testid], dialog:modal [data-testid]" if modal.count() else "[data-testid]"
+            elements = page.locator(selector).evaluate_all(ELEMENTS)
             data = {"screen": screen, "state": state, "size": size,
                     "viewport": {"width": width, "height": 900}, "elements": elements}
             output.mkdir(parents=True, exist_ok=True)
