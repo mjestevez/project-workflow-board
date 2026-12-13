@@ -4885,11 +4885,16 @@ class Bot:
 
     @staticmethod
     def setup_scope(step):
+        companions = "CONTEXT.md, docs/domain-model.md and docs/risks-and-open-questions.md"
         if step == "build-brief":
-            return ("Record only UI requirements and existing references in discovery documents. "
+            return (f"For new projects include docs/build-brief.md plus {companions} in the plan and verify all four "
+                    "when applying it. For UI work record only requirements and existing references. "
                     "Never ask about or generate concept images, write DESIGN.md or prepare a visual inventory. "
                     "Missing visual assets never block the brief. ")
-        return ("For UI projects include DESIGN.md and the visual inventory, preserving existing guidance. "
+        return (f"For new projects with an approved brief, include missing companions ({companions}) in the "
+                "harness plan and derive them from the brief only after approval. Preserve existing files. "
+                "Missing companions alone never block the harness or require repeating discovery. "
+                "For UI projects include DESIGN.md and the visual inventory, preserving existing guidance. "
                 "Concept images are optional and require explicit approval and an available generator. "
                 "Default to written guidance. Skip design work for projects without a UI. ")
 
@@ -5111,9 +5116,12 @@ class Bot:
             fields = PROPOSAL_FIELDS if chat.get("mode") == "proposal" else BOT_FIELDS
             if chat.get("mode") == "setup" and level == "read":
                 fields = INTERVIEW_FIELDS
+            properties = {field: {"type": "string"} for field in fields}
+            if fields == INTERVIEW_FIELDS:
+                properties["state"]["enum"] = ["decision", "confirm"]
             result, session = execute(board.args.executor, prompt, {
                 "type": "object", "additionalProperties": False, "required": list(fields),
-                "properties": {field: {"type": "string"} for field in fields}},
+                "properties": properties},
                 board.root, board.args.timeout, log, "Feature board · operador", resume=chat.get("session"),
                 fields=fields, access={"level": level, "dirs": dirs},
                 model=board.flow.model(board.flow.models["operator"], board.args.executor)
@@ -5124,7 +5132,10 @@ class Bot:
             chat["session"] = session
             chat["messages"].append({"who": "bot", "text": result["reply"].strip(), "at": time.time(), "level": level})
             if fields == INTERVIEW_FIELDS:
-                state = result["state"].strip()
+                state = result["state"].strip().casefold()
+                # Some executors return a question despite the schema. Keep it read-only.
+                if state == "question":
+                    state = "decision"
                 summary = result["reply"].strip()
                 options = [line.strip() for line in result["options"].splitlines() if line.strip()]
                 require(summary and state in ("decision", "confirm"), "Respuesta de preparación inválida")

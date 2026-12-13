@@ -53,14 +53,18 @@ class ProposalBrowser(HttpBoard, BoardCase):
             level = kwargs["access"]["level"]
             access.append(level)
             brief = "build-brief/SKILL.md" in prompt
+            for name in ("CONTEXT.md", "docs/domain-model.md", "docs/risks-and-open-questions.md"):
+                self.assertIn(name, prompt)
             if brief:
                 self.assertIn("Never ask about or generate concept images", prompt)
             else:
                 self.assertIn("harness-starter/SKILL.md", prompt)
                 self.assertIn("include DESIGN.md and the visual inventory", prompt)
+                self.assertIn("Missing companions alone never block", prompt)
             if level == "read":
+                self.assertEqual(args[0]["properties"]["state"]["enum"], ["decision", "confirm"])
                 if "Empieza la entrevista" in prompt:
-                    return {"reply": "¿Qué alcance prefieres?", "state": "decision",
+                    return {"reply": "¿Qué alcance prefieres?", "state": "decision" if brief else "question",
                             "options": "Mínimo (recomendado)\nCompleto"}, "interview"
                 summary = "Plan revisado" if "Añade pruebas" in prompt else "Plan inicial"
                 return {"reply": summary, "state": "confirm", "options": ""}, "interview"

@@ -46,6 +46,7 @@ El portal prepara una instancia por proyecto con la configuración seleccionada,
   - una vez guardado el brief, si falta `AGENTS.md`, `ENVIRONMENT.md`, `init.sh` o el índice del manifiesto, el tablero ofrece preparar el harness,
   - en ambos pasos el operador pregunta una decisión cada vez, ofrece opciones y acepta texto libre en modo de solo lectura,
   - la persona puede cerrar y retomar la conversación, cancelar o pedir cambios en el resumen. Solo confirmar el resumen vigente permite al operador escribir y guardar ese paso en Git,
+  - en proyectos nuevos, el plan del brief incluye también `CONTEXT.md`, `docs/domain-model.md` y `docs/risks-and-open-questions.md`. Si ya existe un brief aprobado, el harness propone completar solo los documentos que falten sin repetir el descubrimiento y los escribe tras la confirmación,
   - el brief recoge requisitos y referencias existentes. En proyectos con interfaz, el harness prepara `DESIGN.md` y el inventario visual. Solo se generan conceptos si se han aprobado en la entrevista del harness y hay un generador disponible,
   - tras confirmar cada paso, el operador aplica lo acordado sin nuevas preguntas y comunica cualquier impedimento,
   - al guardar todos los archivos en Git, el tablero comprueba si queda una migración pendiente.
