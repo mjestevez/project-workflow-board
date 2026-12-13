@@ -47,8 +47,28 @@ class ProposalBrowser(HttpBoard, BoardCase):
     def test_local_setup(self):
         self.board.args.portal_project = True
         self.serve()
-        result = ({"reply": "¿Qué problema quieres resolver?", "level": "board", "action": ""}, "setup")
-        with patch.object(board_module, "execute", return_value=result), sync_playwright() as pw:
+        access = []
+
+        def fake(executor, prompt, *args, **kwargs):
+            level = kwargs["access"]["level"]
+            access.append(level)
+            if level == "read":
+                if "Empieza la entrevista" in prompt:
+                    return {"reply": "¿Qué alcance prefieres?", "state": "decision",
+                            "options": "Mínimo (recomendado)\nCompleto"}, "interview"
+                summary = "Plan revisado" if "Añade pruebas" in prompt else "Plan inicial"
+                return {"reply": summary, "state": "confirm", "options": ""}, "interview"
+            self.assertEqual(level, "board")
+            self.assertIsNone(kwargs["resume"])
+            self.assertIn("Plan revisado", prompt)
+            files = ("docs/build-brief.md",) if "build-brief/SKILL.md" in prompt else ("AGENTS.md", "init.sh", "ENVIRONMENT.md")
+            for name in files:
+                (self.root / name).write_text("# Setup")
+            self.git("add", *files)
+            self.git("commit", "-m", "docs: apply confirmed plan")
+            return {"reply": "Guardado", "level": "board", "action": ""}, "applied"
+
+        with patch.object(board_module, "execute", side_effect=fake), sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
             page = browser.new_page(viewport={"width": 390, "height": 800})
             page.set_default_timeout(6000)
@@ -56,19 +76,30 @@ class ProposalBrowser(HttpBoard, BoardCase):
             page.goto(self.base + "/?t=t")
             page.get_by_text("Crear brief", exact=True).wait_for()
             page.keyboard.press("Escape")
-            page.locator("#prepare").click()
-            page.locator("#setup #bot-text").wait_for()
-            page.locator("#bot-close").click()
-            page.get_by_text("Continuar conversación").wait_for()
-            (self.root / "docs/build-brief.md").write_text("# Brief")
-            self.git("add", "docs/build-brief.md")
-            self.git("commit", "-m", "docs: add brief")
-            page.get_by_text("Preparar harness", exact=True).wait_for()
-            for name in ("init.sh", "ENVIRONMENT.md", "AGENTS.md"):
-                (self.root / name).write_text("# Setup")
-            self.git("add", ".")
-            self.git("commit", "-m", "docs: add harness")
+            page.get_by_role("button", name="Crear brief").click()
+            page.get_by_text("Mínimo (recomendado)", exact=True).click()
+            page.locator(".proposal-review").get_by_text("Cancelar preparación").click()
+            page.get_by_role("button", name="Crear brief").wait_for()
+            self.assertEqual(access, ["read", "read"])
+            self.assertFalse((self.root / "docs/build-brief.md").exists())
+            access.clear()
+            for action, subject in (("Crear brief", "brief"), ("Preparar harness", "harness")):
+                page.get_by_role("button", name=action, exact=True).click()
+                page.get_by_text("Mínimo (recomendado)", exact=True).click()
+                review = page.locator(".proposal-review")
+                review.get_by_text("Plan inicial").wait_for()
+                old = self.board.bot.view()["proposal"]["id"]
+                page.locator("#bot-close").click()
+                page.get_by_text("Continuar conversación").click()
+                page.locator("#bot-text").fill("Añade pruebas")
+                page.locator("#bot-send").click()
+                review.get_by_text("Plan revisado").wait_for()
+                with self.assertRaises(board_module.WorkflowError):
+                    self.board.bot.confirm_setup(old)
+                self.assertEqual(access[-3:], ["read"] * 3)
+                page.get_by_role("button", name="Confirmar " + subject).click()
             page.locator("#setup").wait_for(state="hidden")
+            self.assertEqual(access, ["read", "read", "read", "board"] * 2)
             browser.close()
 
     def scroll_fixture(self, error=False):

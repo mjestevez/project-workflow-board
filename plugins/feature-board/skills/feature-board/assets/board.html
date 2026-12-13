@@ -2128,7 +2128,9 @@ function renderBot() {
   $("bot-level").value = botLevel;
   $("bot-level").classList.toggle("full", botLevel === "full");
   $("bot-about").textContent = botAbout ? `sobre ${botAbout}` : "";
-  const proposal = bot.mode === "proposal", stage = bot.proposal_state;
+  const setup = bot.mode === "setup";
+  const proposal = setup || bot.mode === "proposal", stage = bot.proposal_state;
+  const subject = bot.setup === "build-brief" ? "brief" : "harness";
   $("bot").setAttribute("aria-label", proposal ? "Nueva propuesta" : "Operador");
   if (proposal) $("bot").dataset.testid = "conversacion.panel.propuesta"; else delete $("bot").dataset.testid;
   $("bot-title").textContent = proposal ? "Nueva propuesta" : "Operador";
@@ -2144,10 +2146,21 @@ function renderBot() {
   if (proposal) $("bot-send").dataset.testid = "conversacion.respuesta.enviar"; else delete $("bot-send").dataset.testid;
   $("bot-cancel").hidden = !proposal || ["confirm", "created", "cancelled"].includes(stage);
   $("bot-cancel").disabled = bot.busy;
-  $("bot-stop").hidden = !bot.busy || proposal;
+  $("bot-cancel").textContent = setup ? "Cancelar preparación" : "Cancelar propuesta";
+  if (setup) {
+    const title = subject === "brief" ? "Crear brief" : "Preparar harness";
+    $("bot-title").textContent = title;
+    $("bot").setAttribute("aria-label", title);
+    $("bot-close").setAttribute("aria-label", "Cerrar y continuar después");
+    $("bot-sub").textContent = stage === "applying" ? "Aplicando los cambios confirmados…" : "Operador · preparación del proyecto";
+    $("bot-text").hidden = $("bot-send").hidden = stage === "applying";
+    $("bot-text").placeholder = stage === "confirm" ? "¿Qué quieres cambiar del resumen?" : "Elige una opción o escribe tu respuesta";
+    $("bot-cancel").hidden = stage === "confirm" || stage === "applying";
+  }
+  $("bot-stop").hidden = !bot.busy || (proposal && !setup);
   $("bot-send").disabled = bot.busy;
   $("bot-new").disabled = bot.busy;
-  const key = JSON.stringify([bot.id, bot.messages, bot.busy, bot.steps, bot.request, bot.proposal_state, bot.options]);
+  const key = JSON.stringify([bot.id, bot.messages, bot.busy, bot.steps, bot.request, bot.proposal_state, bot.options, bot.proposal?.id]);
   if (key === botKey) return;
   botKey = key;
   const body = $("bot-body");
@@ -2176,11 +2189,26 @@ function renderBot() {
       ? `${history ? `<details class="proposal-history"><summary>Conversación anterior</summary>${history}</details>` : ""}${conversationParts[lastUser] || ""}`
       : conversationParts.join("");
     const options = stage === "decision" && bot.options?.length ? `<div class="proposal-options" data-testid="conversacion.decision.opciones">${bot.options.map((o) => `<button class="action" data-testid="conversacion.decision.opcion" data-option="${esc(o)}" ${bot.busy ? "disabled" : ""}>${esc(o)}</button>`).join("")}</div>` : "";
-    const review = stage === "confirm" && !bot.busy ? `<div class="proposal-review" data-testid="conversacion.confirmacion.alcance"><b>Revisa el alcance</b><div class="md"><h3>${esc(bot.proposal?.title || "")}</h3><p>${esc(bot.proposal?.summary || "")}</p>${DOMPurify.sanitize(marked.parse(bot.proposal?.scope || ""))}</div><details class="proposal-history"><summary>Detalles de registro</summary><div class="md">${DOMPurify.sanitize(marked.parse(bot.messages[last]?.text || ""))}</div></details><p>¿Quieres registrar esta propuesta como borrador?</p><div class="actions"><button class="action" data-testid="conversacion.confirmacion.cancelar" data-cancel>Cancelar propuesta</button><button class="action launch" data-testid="conversacion.confirmacion.confirmar" data-confirm>Confirmar propuesta</button></div></div>` : "";
+    const review = stage !== "confirm" || bot.busy ? "" : setup ? `
+      <div class="proposal-review" data-testid="conversacion.confirmacion.alcance">
+        <b>Revisa el resumen del ${subject}</b>
+        <div class="md">${DOMPurify.sanitize(marked.parse(bot.proposal.summary))}</div>
+        <p>Puedes pedir cambios en el chat. Al confirmar, el operador aplicará el plan y guardará los cambios en Git.</p>
+        <div class="actions">
+          <button class="action" data-cancel>Cancelar preparación</button>
+          <button class="action launch" data-confirm>Confirmar ${subject}</button>
+        </div>
+      </div>` : `<div class="proposal-review" data-testid="conversacion.confirmacion.alcance"><b>Revisa el alcance</b><div class="md"><h3>${esc(bot.proposal?.title || "")}</h3><p>${esc(bot.proposal?.summary || "")}</p>${DOMPurify.sanitize(marked.parse(bot.proposal?.scope || ""))}</div><details class="proposal-history"><summary>Detalles de registro</summary><div class="md">${DOMPurify.sanitize(marked.parse(bot.messages[last]?.text || ""))}</div></details><p>¿Quieres registrar esta propuesta como borrador?</p><div class="actions"><button class="action" data-testid="conversacion.confirmacion.cancelar" data-cancel>Cancelar propuesta</button><button class="action launch" data-testid="conversacion.confirmacion.confirmar" data-confirm>Confirmar propuesta</button></div></div>`;
     body.innerHTML = conversation + steps + options + review;
     body.querySelectorAll("[data-option]").forEach((button) => button.onclick = () => botPost("send", {text: button.dataset.option, level: "read"}, button));
-    body.querySelectorAll("[data-cancel]").forEach((button) => button.onclick = async () => { if (await botPost("proposal-cancel", {}, button)) $("bot").classList.remove("open"); });
-    body.querySelectorAll("[data-confirm]").forEach((button) => button.onclick = async () => { if (await botPost("proposal-confirm", {}, button) && state.bot?.proposal_state === "created") $("bot").classList.remove("open"); });
+    body.querySelectorAll("[data-cancel]").forEach((button) => button.onclick = () => cancelInterview(button));
+    body.querySelectorAll("[data-confirm]").forEach((button) => button.onclick = async () => {
+      if (setup) {
+        await botPost("setup-confirm", { review: bot.proposal.id }, button);
+      } else if (await botPost("proposal-confirm", {}, button) && state.bot?.proposal_state === "created") {
+        $("bot").classList.remove("open");
+      }
+    });
   } else body.innerHTML = empty + bubbles + steps + request;
   body.querySelectorAll("[data-allow]").forEach((button) => button.onclick = () => botPost("answer", { allow: button.dataset.allow === "1" }, button));
   if (bottom || bot.busy) body.scrollTop = body.scrollHeight;
@@ -2203,9 +2231,14 @@ async function botPost(action, payload, button) {
   }
 }
 
+function canResumeSetup(step) {
+  return state.bot.setup === step && (step.startsWith("migrate:") || state.bot.mode === "setup");
+}
+
 function renderSetup() {
   const modal = $("setup"), step = state.setup;
   if (modal.dataset.step !== (step || "")) {
+    if (modal.dataset.step) $("bot-text").value = "";
     modal.dataset.step = step || "";
     $("setup-error").textContent = "";
     $("bot").classList.remove("open");
@@ -2215,7 +2248,7 @@ function renderSetup() {
     if (modal.open) modal.close();
     return;
   }
-  const resume = state.bot.setup === step;
+  const resume = canResumeSetup(step);
   const waiting = state.settings.busy && !resume;
   let title, detail, action;
   if (step === "build-brief") {
@@ -2244,7 +2277,7 @@ $("setup").oncancel = event => event.preventDefault();
 $("prepare").onclick = async () => {
   const step = state.setup;
   const action = step.startsWith("migrate:") ? "migrate" : "prepare";
-  if (state.bot.setup !== step && !await botPost(action, { step }, $("prepare"))) {
+  if (!canResumeSetup(step) && !await botPost(action, { step }, $("prepare"))) {
     $("setup-error").textContent = $("bot-msg").textContent;
     return;
   }
@@ -2284,7 +2317,14 @@ $("bot-send").onclick = async () => {
   if (await botPost("send", { text, level: botLevel, feature: botAbout }, $("bot-send"))) $("bot-text").value = "";
 };
 $("bot-stop").onclick = () => botPost("stop", {}, $("bot-stop"));
-$("bot-cancel").onclick = async () => { if (await botPost("proposal-cancel", {}, $("bot-cancel"))) $("bot").classList.remove("open"); };
+async function cancelInterview(button) {
+  const action = state.bot.mode === "setup" ? "new" : "proposal-cancel";
+  if (await botPost(action, {}, button)) {
+    $("bot-text").value = "";
+    $("bot").classList.remove("open");
+  }
+}
+$("bot-cancel").onclick = () => cancelInterview($("bot-cancel"));
 $("bot-new").onclick = async () => { if (await botPost("new", {}, $("bot-new"))) { botLevel = "board"; botAbout = selected; } };
 
 // A dropped event stream alone does not mean the hosted board has closed.

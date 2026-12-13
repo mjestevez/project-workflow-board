@@ -140,7 +140,8 @@ ORCHESTRATOR_AVATAR = "conductor"
 # The board's operator: a chat with an agent of the board's executor that fixes what blocks the board.
 BOT_LEVELS = ("read", "board", "full")
 BOT_FIELDS = ("reply", "level", "action")
-PROPOSAL_FIELDS = ("reply", "state", "options", "proposal")
+INTERVIEW_FIELDS = ("reply", "state", "options")
+PROPOSAL_FIELDS = (*INTERVIEW_FIELDS, "proposal")
 BOARD_PACKAGE_INSTALLER = Path("/usr/local/sbin/workflow-board-install")
 # Other root brokers the service account may run with sudo -n, each with fixed arguments.
 BOARD_DOCKER_BROKER = Path("/usr/local/sbin/workflow-board-docker")
@@ -3465,21 +3466,22 @@ class Board:
         require(step and step == self.setup_step(), "La preparación del proyecto ha cambiado")
         skill = self.flow.folder.parent / step / "SKILL.md"
         require(skill.is_file(), f"No se encuentra la skill {step}")
-        message = (f"Prepara el proyecto con {step}. Lee {skill} y sigue sus instrucciones en {self.root}. "
-                   "Usa esta conversación para las decisiones interactivas. Pregunta y espera mi respuesta. "
-                   "Conserva el trabajo existente. Tras mi confirmación, verifica y haz commit solo de los "
-                   f"archivos de este paso en {self.base}, sin push. No inicies el siguiente paso.")
-        self.start_setup(step, message)
+        self.start_setup(step)
 
-    def start_setup(self, step, message):
+    def start_setup(self, step, message=None):
         require(not self.busy(), "Espera a que terminen las tareas activas")
         with self.bot.lock:
             chat = self.bot.current()
-            if chat.get("setup") == step:
+            if chat.get("setup") == step and (message or chat.get("mode") == "setup"):
                 return
             require(not self.bot.busy(), "El operador todavía está trabajando")
             chat = {"id": uuid.uuid4().hex, "session": None, "level": "board", "request": None,
-                    "setup": step, "messages": [{"who": "user", "text": message, "at": time.time()}]}
+                    "setup": step, "messages": []}
+            if message is None:
+                chat.update(mode="setup", proposal_state="decision", level="read")
+                self.bot.interview_setup(chat, "Empieza la entrevista.")
+                return
+            chat["messages"].append({"who": "user", "text": message, "at": time.time()})
             self.bot.start(chat, self.bot.prompt(chat, message, "board", ""), "board")
 
     def migration(self, fresh=False):
@@ -4881,6 +4883,39 @@ class Bot:
             self.steps = ((log, size), [item["what"] for item in items][-12:])
         return self.steps[1]
 
+    def interview_setup(self, chat, text):
+        step = chat["setup"]
+        skill = self.board.flow.folder.parent / step / "SKILL.md"
+        prompt = (f"Plan {step} using {skill} in {self.board.root}. Inspect existing work read-only. "
+                  "Never write files, run setup, delegate or commit during this interview. Use the board chat "
+                  "instead of interactive tools. Reply in Spanish. For state decision ask one question in reply "
+                  "and give 2 to 4 concrete choices in options, one per line, recommended first. Accept free text. "
+                  "When ready use state confirm, empty options and a complete Markdown summary in reply: "
+                  "decisions, scope, files to create or change and verification. The board will ask for approval. "
+                  "If the user requests changes update the plan before confirmation. User: " + text)
+        if not chat.get("session") and chat["messages"]:
+            prompt += "\nPrevious conversation: " + json.dumps(chat["messages"][-20:], ensure_ascii=False)
+        chat.update(proposal_state="decision", options=[], proposal=None)
+        self.start(chat, prompt, "read")
+
+    def confirm_setup(self, review):
+        with self.lock:
+            chat = self.current()
+            require(not self.busy() and not self.board.busy(), "Espera a que terminen las tareas activas")
+            require(chat.get("mode") == "setup" and chat.get("proposal_state") == "confirm"
+                    and chat["setup"] == self.board.setup_step() and chat["proposal"]["id"] == review,
+                    "La preparación ha cambiado. Revisa el resumen actual.")
+            step = chat["setup"]
+            skill = self.board.flow.folder.parent / step / "SKILL.md"
+            message = (f"Aplica solo el plan confirmado para {step} en {self.board.root} siguiendo {skill}. "
+                       "Conserva el trabajo existente. Comprueba el resultado y haz commit solo de los archivos "
+                       f"de este paso en {self.board.base}, sin push. No inicies el siguiente paso. "
+                       "Si falta una decisión, para y explica qué queda pendiente. Plan confirmado:\n"
+                       + chat["proposal"]["summary"])
+            chat.update(session=None, proposal_state="applying", options=[])
+            chat["messages"].append({"who": "user", "text": "Confirmo el resumen.", "at": time.time()})
+            self.start(chat, self.prompt(chat, message, "board", ""), "board")
+
     def send(self, text, level, feature=""):
         """Start a turn with the user's message at the conversation's access level."""
         require(text.strip(), "Escribe qué te pasa con el tablero")
@@ -4888,6 +4923,11 @@ class Bot:
         with self.lock:
             require(not self.busy(), "El operador todavía está trabajando")
             chat = self.current()
+            if chat.get("mode") == "setup":
+                require(chat["setup"] == self.board.setup_step(), "La preparación ha cambiado")
+                chat["messages"].append({"who": "user", "text": text.strip(), "at": time.time()})
+                self.interview_setup(chat, text.strip())
+                return
             if chat.get("mode") == "proposal":
                 require(chat.get("proposal_state") in ("idea", "decision"), "La propuesta no espera una respuesta")
                 chat["messages"].append({"who": "user", "text": text.strip(), "at": time.time()})
@@ -5053,6 +5093,8 @@ class Bot:
         try:
             chat = read_json(self.path(ident))
             fields = PROPOSAL_FIELDS if chat.get("mode") == "proposal" else BOT_FIELDS
+            if chat.get("mode") == "setup" and level == "read":
+                fields = INTERVIEW_FIELDS
             result, session = execute(board.args.executor, prompt, {
                 "type": "object", "additionalProperties": False, "required": list(fields),
                 "properties": {field: {"type": "string"} for field in fields}},
@@ -5065,6 +5107,15 @@ class Bot:
             chat = read_json(self.path(ident))
             chat["session"] = session
             chat["messages"].append({"who": "bot", "text": result["reply"].strip(), "at": time.time(), "level": level})
+            if fields == INTERVIEW_FIELDS:
+                state = result["state"].strip()
+                summary = result["reply"].strip()
+                options = [line.strip() for line in result["options"].splitlines() if line.strip()]
+                require(summary and state in ("decision", "confirm"), "Respuesta de preparación inválida")
+                require(state == "confirm" or 2 <= len(options) <= 4, "Faltan opciones para esta decisión")
+                review = {"id": uuid.uuid4().hex, "summary": summary} if state == "confirm" else None
+                chat.update(proposal_state=state, options=options, proposal=review)
+                return
             if chat.get("mode") == "proposal":
                 state = result["state"].strip()
                 require(state in ("decision", "confirm"), "Estado de propuesta inválido")
@@ -5090,6 +5141,16 @@ class Bot:
             chat["messages"].append({"who": "note" if self.stopped else "error", "at": time.time(),
                                      "text": "Detenido por ti" if self.stopped else str(error)})
         finally:
+            if chat.get("mode") == "setup" and level == "board":
+                chat.update(session=None, request=None, proposal_state="decision", proposal=None)
+                try:
+                    if board.setup_step() != chat["setup"]:
+                        chat.update(mode="assistant", setup=None, level="board", proposal_state=None)
+                    else:
+                        chat["messages"].append({"who": "note", "at": time.time(),
+                            "text": "El paso sigue pendiente en Git. Puedes revisar el plan y volver a confirmarlo."})
+                except (WorkflowError, OSError, subprocess.SubprocessError) as error:
+                    chat["messages"].append({"who": "error", "text": str(error), "at": time.time()})
             board.maintenance = False
             with self.lock:
                 self.save(chat)
@@ -5258,7 +5319,7 @@ def handler(board, token):
             if not self.authorized(url, header=True):
                 return self.reply(403, {"error": "Token no válido"})
             match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|allow|retry|archive|resume|pause|quota|enqueue|dequeue|recover|release|rollback)", url.path)
-            bot = re.fullmatch(r"/api/bot/(prepare|send|answer|new|stop|proposal-new|proposal-confirm|proposal-cancel|proposal-restore)", url.path)
+            bot = re.fullmatch(r"/api/bot/(prepare|setup-confirm|send|answer|new|stop|proposal-new|proposal-confirm|proposal-cancel|proposal-restore)", url.path)
             operator = self.headers.get("X-Board-Operator") == "1"
             if url.path not in {"/api/close", "/api/settings", "/api/migrate"} and not bot and (not match or not ID.fullmatch(match[1])):
                 return self.reply(404, {"error": "No encontrado"})
@@ -5272,6 +5333,8 @@ def handler(board, token):
                 elif url.path == "/api/settings":
                     require(isinstance(payload, dict), "Configuración inválida")
                     board.update_settings(payload)
+                elif bot and bot[1] == "setup-confirm":
+                    board.bot.confirm_setup(payload.get("review"))
                 elif bot and bot[1] == "prepare":
                     board.prepare_project(payload.get("step"))
                 elif bot and bot[1] == "send":
