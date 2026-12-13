@@ -210,7 +210,8 @@ class Catalog:
             elif not local:
                 self.git("fetch", "origin", f"refs/heads/{branch}", cwd=checkout)
                 self.git("merge", "--ff-only", "FETCH_HEAD", cwd=checkout)
-            args = ["--base", branch, "--executor", executor, "--workflow", str(self.workflows[workflow])]
+            args = ["--base", branch, "--executor", executor, "--workflow", str(self.workflows[workflow]),
+                    "--portal-project"]
             if push:
                 args.append("--push")
             engine.command(sys.executable, "-B", str(engine.SCRIPT), *args, "open", cwd=checkout,

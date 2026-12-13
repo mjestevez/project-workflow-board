@@ -262,6 +262,28 @@ class BaseSyncTest(BoardCase):
 
 
 class BoardTest(HttpBoard, BoardCase):
+    def test_portal_project_setup(self):
+        board = self.board
+        self.assertIsNone(board.setup_step())
+        board.args.portal_project = True
+        self.assertEqual(board.snapshot()["setup"], "build-brief")
+        with self.assertRaises(board_module.WorkflowError):
+            board.bot.proposal_new()
+        with patch.object(board.bot, "start", side_effect=lambda chat, *_: board.bot.save(chat)) as start:
+            board.prepare_project("build-brief")
+            board.prepare_project("build-brief")
+            start.assert_called_once()
+            self.assertIn("build-brief/SKILL.md", start.call_args.args[1])
+        (self.root / "docs/build-brief.md").write_text("# Brief")
+        self.git("add", ".")
+        self.git("commit", "-m", "docs: add brief")
+        self.assertEqual(board.setup_step(), "harness-starter")
+        for name in ("init.sh", "ENVIRONMENT.md", "AGENTS.md"):
+            (self.root / name).write_text("# Setup")
+        self.git("add", ".")
+        self.git("commit", "-m", "docs: add harness")
+        self.assertIsNone(board.setup_step())
+
     def test_EJE_008_artifact_open_requires_token_and_restricts_assets(self):
         self.artifact_fixture()
         self.serve()
@@ -1054,10 +1076,16 @@ class BoardTest(HttpBoard, BoardCase):
             self.assertEqual(self.board.snapshot()["migration"], status)
             with self.assertRaisesRegex(board_module.WorkflowError, "migra el proyecto"):
                 self.board.startable("example")
-            with patch.object(self.board.bot, "send") as send:
+            self.assertEqual(self.board.snapshot()["setup"], "migrate:0.19.0")
+            with self.assertRaisesRegex(board_module.WorkflowError, "migra el proyecto"):
+                self.board.bot.proposal_new()
+            bot = self.board.bot
+            with patch.object(bot, "start", side_effect=lambda chat, *_: bot.save(chat)) as start:
                 self.board.migrate()
-            self.assertIn("workflow-migrate/SKILL.md", send.call_args[0][0])
-            self.assertEqual(send.call_args[0][1], "board")
+                self.board.migrate()
+            start.assert_called_once()
+            self.assertIn("workflow-migrate/SKILL.md", start.call_args.args[1])
+            self.assertEqual(start.call_args.args[2], "board")
         done = {"installed": "0.19.0", "recorded": "0.19.0", "pending": []}
         with patch.object(self.board, "workflow", return_value=json.dumps(done)):
             self.assertIsNone(self.board.migration(fresh=True))

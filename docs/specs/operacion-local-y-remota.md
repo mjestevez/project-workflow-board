@@ -40,6 +40,14 @@ El portal prepara una instancia por proyecto con la configuración seleccionada,
   - Dado un proyecto local sin tablero activo y con su commit inicial,
   - cuando la persona elige su rama local inicial, ejecutor y workflow y lo levanta,
   - entonces el portal prepara o reutiliza el checkout de esa rama y arranca la instancia sin consultar ni configurar un remoto.
+- **Scenario: Preparación de proyectos con Project Workflow**
+  - Dado un proyecto local o clonado de un remoto abierto desde el portal con `feature-flow`,
+  - cuando falta `docs/build-brief.md` en la rama base, el tablero bloquea el trabajo y ofrece crear el brief con el operador,
+  - una vez guardado el brief, si falta `AGENTS.md`, `ENVIRONMENT.md`, `init.sh` o el índice del manifiesto, el tablero ofrece preparar el harness,
+  - al guardar todos los archivos en Git, el tablero comprueba si queda una migración pendiente.
+- **Scenario: Migración pendiente**
+  - Si el workflow informa de migraciones pendientes, el tablero bloquea el trabajo y muestra la versión del proyecto, la instalada y la acción «Migrar proyecto».
+  - La persona puede continuar la conversación con el operador. El tablero se desbloquea sin recargar la página cuando el workflow confirma que ya no hay migraciones pendientes.
 
 ### OPE-003 — Acceso al portal
 

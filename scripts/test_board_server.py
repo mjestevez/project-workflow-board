@@ -101,6 +101,13 @@ class RemoteBoardTest(unittest.TestCase):
                 for args in (("init", "-b", "main"), ("-c", "user.name=Test", "-c", "user.email=test@example.com",
                               "commit", "--allow-empty", "-m", "Initial"), ("branch", "release/next")):
                     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+            # Only main has a brief. The portal must inspect the selected branch after cloning.
+            main = repositories / "uno"
+            (main / "docs").mkdir()
+            (main / "docs/build-brief.md").write_text("# Brief")
+            subprocess.run(["git", "add", "docs/build-brief.md"], cwd=main, check=True)
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                            "commit", "-m", "docs: add brief"], cwd=main, check=True, capture_output=True)
             rewrite = {"GIT_CONFIG_COUNT": "3",
                        "GIT_CONFIG_KEY_0": f"url.{repositories.as_uri()}/.insteadOf",
                        "GIT_CONFIG_VALUE_0": "https://git.test/",
@@ -159,9 +166,13 @@ class RemoteBoardTest(unittest.TestCase):
                         for snapshot in (event_state, api_state):
                             self.assertRegex(snapshot["bot"].pop("id"), r"^\d{8}-\d{6}$")
                         self.assertEqual(event_state, api_state)
+                        self.assertEqual(api_state["setup"], "build-brief")
                         self.assertEqual(self.request("/projects/uno/start", form={})[0], 409)
                         self.close("uno")
                         self.start("uno")
+                        status, payload = self.request("/boards/uno/api/state")
+                        self.assertEqual(status, 200)
+                        self.assertEqual(json.loads(payload)["setup"], "harness-starter")
                         self.close("uno")
                         self.start("uno", "release/next")
                         self.assertEqual(len(self.catalog.checkouts("uno")), 2)

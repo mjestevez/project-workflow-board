@@ -67,6 +67,8 @@ class VisualSystem(HttpBoard, BoardCase):
                         page.get_by_label("Contraseña", exact=True).fill("test-password")
                         page.get_by_test_id("acceso.formulario.entrar").click()
                         page.get_by_role("link", name="Proyecto local", exact=True).focus()
+                        links = page.get_by_test_id("portal.alta.tipo").get_by_role("link")
+                        self.assertEqual(links.evaluate_all("els => els.map(el => getComputedStyle(el).textDecorationLine)"), ["none", "none"])
                         self.assertTrue(page.get_by_role("link", name="Proyecto local", exact=True).evaluate("el => el === document.activeElement"))
                         page.keyboard.press("Enter")
                         field = page.get_by_test_id("portal.alta.nombre-local")
@@ -85,16 +87,22 @@ class VisualSystem(HttpBoard, BoardCase):
                         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
                         page.get_by_test_id("portal.proyecto-local.levantar").click()
                         self.assertIsNotNone(catalog.active("mi-proyecto"))
+                        page.goto(origin + "/boards/mi-proyecto/")
+                        page.get_by_role("button", name="Crear brief").wait_for(timeout=6000)
                         browser.close()
                 finally:
+                    server.shutdown()
+                    worker.join()
                     info = catalog.active("mi-proyecto")
                     if info:
                         import urllib.request
                         request = urllib.request.Request(f'http://127.0.0.1:{info["port"]}/api/close', data=b'{"mode":"now"}',
                                                          headers={"X-Board-Token": info["token"], "Content-Type": "application/json"})
-                        urllib.request.urlopen(request, timeout=10).close()
-                    server.shutdown()
-                    worker.join()
+                        from http.client import RemoteDisconnected
+                        try:
+                            urllib.request.urlopen(request, timeout=10).close()
+                        except RemoteDisconnected:
+                            self.assertFalse(portal.engine.alive(info))
 
     def test_OPE_002_return_only_when_hosted_board_is_closed(self):
         root = "https://panel.test/boards/example/"

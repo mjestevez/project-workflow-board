@@ -316,7 +316,6 @@ body:has(.bot.open[data-testid="conversacion.panel.propuesta"]) > header button 
     <button id="quota-toggle" type="button"></button>
     <span id="queue-state" role="status"></span>
   </div>
-  <button class="action warning" id="migrate" type="button" hidden></button>
   <span class="pill maint" id="maint" hidden title="El operador está cambiando cosas: el tablero no inicia nada hasta que termine">mantenimiento</span>
   <div class="live" id="live"><i></i><span>conectando</span></div>
   <button class="action operator bot-open" id="bot-open" title="Pide ayuda al operador con un problema del tablero"><span id="bot-face"></span>Operador</button>
@@ -364,6 +363,12 @@ body:has(.bot.open[data-testid="conversacion.panel.propuesta"]) > header button 
 <div class="version" id="version"></div>
 <div class="toast" id="toast" role="status"></div>
 <div class="banner" id="banner"></div>
+<dialog class="dialog" id="setup" aria-labelledby="setup-title">
+  <h2 id="setup-title"></h2>
+  <p id="setup-detail"></p>
+  <button class="action launch" id="prepare"></button>
+  <p role="alert" id="setup-error"></p>
+</dialog>
 <dialog class="dialog" id="dialog" aria-labelledby="dialog-title"></dialog>
 <div class="closed" id="closed"><div><h2>Tablero cerrado</h2><p>Vuelve a abrirlo desde la skill que lo lanzó. Todo sigue donde lo dejaste.</p></div></div>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
@@ -2020,6 +2025,7 @@ function update(data, full) {
   renderBoard();
   renderClosing();
   renderBot();
+  renderSetup();
   if (!selected) return;
   const current = feature();
   const changed = !previous || !current || previous.status !== current.status || previous.summary !== current.summary || previous.updated !== current.updated
@@ -2115,13 +2121,6 @@ function renderBot() {
   const bot = state.bot;
   if (!bot) return;
   $("maint").hidden = !state.maintenance;
-  // A project behind the installed workflow version starts no feature until the operator migrates it.
-  const migration = state.migration;
-  $("migrate").hidden = !migration || bot.busy;
-  if (migration) {
-    $("migrate").textContent = `Migrar ${migration.recorded || "?"} → ${migration.installed}`;
-    $("migrate").title = `Faltan las migraciones ${migration.pending.join(", ")}: no se pueden empezar features hasta aplicarlas`;
-  }
   $("bot-open").classList.toggle("busy", bot.busy);
   const face = buddy("robot", botActivity(bot));
   if ($("bot-face").dataset.face !== face) { $("bot-face").innerHTML = face; $("bot-face2").innerHTML = face; $("bot-face").dataset.face = face; }
@@ -2190,7 +2189,7 @@ function renderBot() {
 async function botPost(action, payload, button) {
   if (button) button.disabled = true;
   try {
-    const response = await fetch(api(`/api/bot/${action}`), {
+    const response = await fetch(api(action === "migrate" ? "/api/migrate" : `/api/bot/${action}`), {
       method: "POST", headers: { "Content-Type": "application/json", "X-Board-Token": TOKEN }, body: JSON.stringify(payload || {}) });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "No se pudo completar la acción");
@@ -2204,20 +2203,56 @@ async function botPost(action, payload, button) {
   }
 }
 
-$("migrate").onclick = async () => {
-  $("migrate").disabled = true;
-  try {
-    const response = await fetch(api("/api/migrate"), {
-      method: "POST", headers: { "Content-Type": "application/json", "X-Board-Token": TOKEN }, body: "{}" });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "No se pudo lanzar la migración");
-    update(data, false);
-    openBot();
-  } catch (error) {
-    alert(error.message);
-  } finally {
-    $("migrate").disabled = false;
+function renderSetup() {
+  const modal = $("setup"), step = state.setup;
+  if (modal.dataset.step !== (step || "")) {
+    modal.dataset.step = step || "";
+    $("setup-error").textContent = "";
+    $("bot").classList.remove("open");
+    if (modal.contains($("bot"))) modal.before($("bot"));
   }
+  if (!step) {
+    if (modal.open) modal.close();
+    return;
+  }
+  const resume = state.bot.setup === step;
+  const waiting = state.settings.busy && !resume;
+  let title, detail, action;
+  if (step === "build-brief") {
+    title = "Falta el brief del proyecto";
+    detail = "Define con el operador para quién es el proyecto, qué problema resuelve y qué incluirá la primera versión.";
+    action = "Crear brief";
+  } else if (step === "harness-starter") {
+    title = "Falta preparar el harness";
+    detail = "Prepara con el operador las instrucciones, las comprobaciones de arranque y el índice de features.";
+    action = "Preparar harness";
+  } else {
+    const { recorded, installed } = state.migration;
+    title = "Migración pendiente";
+    detail = recorded ? `El proyecto usa la versión ${recorded} del workflow. Para continuar, migra a la versión ${installed}.`
+                      : `El proyecto no tiene una versión registrada. Para continuar, migra a la versión ${installed}.`;
+    action = "Migrar proyecto";
+  }
+  $("setup-title").textContent = title;
+  $("setup-detail").textContent = detail + (waiting ? " Espera a que terminen las tareas activas." : "");
+  $("prepare").textContent = resume ? "Continuar conversación" : action;
+  $("prepare").disabled = waiting;
+  if (!modal.open) modal.showModal();
+}
+
+$("setup").oncancel = event => event.preventDefault();
+$("prepare").onclick = async () => {
+  const step = state.setup;
+  const action = step.startsWith("migrate:") ? "migrate" : "prepare";
+  if (state.bot.setup !== step && !await botPost(action, { step }, $("prepare"))) {
+    $("setup-error").textContent = $("bot-msg").textContent;
+    return;
+  }
+  if (state.setup !== step) return;
+  $("setup-error").textContent = "";
+  $("setup").append($("bot"));
+  botLevel = state.bot.level;
+  openBot();
 };
 
 function openBot() {

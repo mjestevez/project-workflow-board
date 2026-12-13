@@ -73,8 +73,9 @@ h2 { font-size: var(--heading); font-weight: 650; line-height: 1.3; overflow-wra
 .add-project input[data-testid="portal.alta.nombre-local"],
 .project-card[data-testid="portal.proyecto-local.ficha"] select { border-color: #8585a5; }
 .project-types { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-.project-types a { color: var(--text); padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
-.project-types a[aria-current] { color: var(--cyan); border-color: var(--cyan); }
+.project-types a { flex: 1 1 120px; text-align: center; text-decoration: none; font-size: 14px; font-weight: 600; color: var(--muted); padding: 10px 6px; border: 1px solid var(--line); border-radius: 8px; }
+.project-types a:hover { border-color: var(--cyan); }
+.project-types a[aria-current] { background: #2ef2ff12; color: var(--cyan); border-color: var(--cyan); }
 .project-types a:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 .agent-card { display: flex; flex-direction: column; }
 .agent-card.codex { --accent: var(--cyan); }

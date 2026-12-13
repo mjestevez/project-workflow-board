@@ -2789,6 +2789,8 @@ class Board:
                 for dep in by_id.get(feature["id"], {}).get("depends_on", [])]
             feature["blocks"] = [entry["id"] for entry in entries
                                  if feature["id"] in entry["depends_on"] and entry["status"] not in self.flow.items["done"]]
+        migration = self.migration()
+        setup = self.setup_step() or (f'migrate:{migration["installed"]}' if migration else None)
         return {"base": self.base, "executor": self.args.executor,  "nodes": nodes,
                 "edges": self.flow.visible_edges(visible), "ui": self.flow.ui,
                 "versions": {"board": BOARD_VERSION, "workflow": plugin_version(self.flow.folder),
@@ -2798,7 +2800,7 @@ class Board:
                              "queue_ready": len(self.ready_queue()),
                              "modes": {key: mode["label"] for key, mode in modes.items()}},
                 "features": features, "closing": self.closing, "quota": self.quota_view(), "pause_at": self.pause_at,
-                "maintenance": self.maintenance, "bot": self.bot.view(), "migration": self.migration()}
+                "setup": setup, "maintenance": self.maintenance, "bot": self.bot.view(), "migration": migration}
 
     def closed_elsewhere(self, features, entries, states):
         """Add the index's closed items the board has no state for (closed in another session), read-only, and keep
@@ -3447,6 +3449,39 @@ class Board:
         """The folder where the board leaves the user's one-time permits of system commands for the guard."""
         return self.store / "guard" / f'{state["id"]}.permits'
 
+    def setup_step(self):
+        if not getattr(self.args, "portal_project", False) or self.flow.folder.name != "feature-flow":
+            return None
+        brief = "docs/build-brief.md"
+        harness = ("AGENTS.md", "init.sh", "ENVIRONMENT.md", self.flow.items["index"])
+        files = self.git("ls-tree", "-r", "--name-only", self.base, "--", brief, *harness).splitlines()
+        if brief not in files:
+            return "build-brief"
+        if not all(name in files for name in harness):
+            return "harness-starter"
+        return None
+
+    def prepare_project(self, step):
+        require(step and step == self.setup_step(), "La preparación del proyecto ha cambiado")
+        skill = self.flow.folder.parent / step / "SKILL.md"
+        require(skill.is_file(), f"No se encuentra la skill {step}")
+        message = (f"Prepara el proyecto con {step}. Lee {skill} y sigue sus instrucciones en {self.root}. "
+                   "Usa esta conversación para las decisiones interactivas. Pregunta y espera mi respuesta. "
+                   "Conserva el trabajo existente. Tras mi confirmación, verifica y haz commit solo de los "
+                   f"archivos de este paso en {self.base}, sin push. No inicies el siguiente paso.")
+        self.start_setup(step, message)
+
+    def start_setup(self, step, message):
+        require(not self.busy(), "Espera a que terminen las tareas activas")
+        with self.bot.lock:
+            chat = self.bot.current()
+            if chat.get("setup") == step:
+                return
+            require(not self.bot.busy(), "El operador todavía está trabajando")
+            chat = {"id": uuid.uuid4().hex, "session": None, "level": "board", "request": None,
+                    "setup": step, "messages": [{"who": "user", "text": message, "at": time.time()}]}
+            self.bot.start(chat, self.bot.prompt(chat, message, "board", ""), "board")
+
     def migration(self, fresh=False):
         """The project's pending migrations ({installed, recorded, pending}), or None when it is up to date or the
         manifest declares no `migrate` command. Checked again at most every MIGRATION_TTL seconds."""
@@ -3457,11 +3492,13 @@ class Board:
             output = json.loads(self.workflow(self.root, *self.flow.command("migrate", {})))
             status = {key: output.get(key) for key in ("installed", "recorded", "pending")} if output.get("pending") else None
         except (WorkflowError, ValueError, OSError, subprocess.SubprocessError):
-            status = None
+            # A failed check cannot confirm that a pending migration is complete.
+            pass
         self.migration_cache = (time.time(), status)
         return status
 
     def require_migrated(self):
+        require(not self.setup_step(), "Completa la preparación del proyecto antes de empezar")
         pending = self.migration()
         if pending:
             raise WorkflowError(f'El proyecto está en la versión {pending["recorded"]} del workflow y la instalada es la '
@@ -3469,16 +3506,17 @@ class Board:
 
     def migrate(self):
         """Have the operator apply the pending migrations with the workflow-migrate skill while no item works."""
+        require(not self.setup_step(), "Completa la preparación del proyecto antes de migrar")
         pending = self.migration(fresh=True)
         require(pending, "El proyecto ya está en la versión instalada del workflow")
-        require(not self.busy(), "Hay tareas trabajando: espera a que terminen o páusalas antes de migrar")
         skill = (self.flow.folder.parent / "workflow-migrate" / "SKILL.md").as_posix()
-        self.bot.send(
+        self.start_setup(
+            f'migrate:{pending["installed"]}',
             f'Migra el proyecto de la versión {pending["recorded"]} a la {pending["installed"]} del workflow '
             f'(pendientes: {", ".join(pending["pending"])}). Lee {skill} y síguelo en {self.root}. El tablero está en '
             "mantenimiento y ninguna tarea trabaja, así que no hace falta pararlo. Si un paso necesita una decisión "
             "del usuario (lo que la migración pone en Ask), pregúntala en tu respuesta y para. Al terminar, ejecuta "
-            "`migrate --record`, haz el commit y comprueba con `migrate` que no queda nada pendiente.", "board")
+            "`migrate --record`, haz el commit y comprueba con `migrate` que no queda nada pendiente.")
 
     def admission(self, state, path):
         if not self.flow.handoffs:
@@ -4823,7 +4861,7 @@ class Bot:
         chat = self.current()
         return {"id": chat["id"], "level": chat["level"], "messages": chat["messages"][-60:],
                 "request": chat.get("request"), "busy": self.busy(), "steps": self.live_steps(chat) if self.busy() else [],
-                "mode": chat.get("mode", "assistant"), "proposal_state": chat.get("proposal_state"),
+                "setup": chat.get("setup"), "mode": chat.get("mode", "assistant"), "proposal_state": chat.get("proposal_state"),
                 "options": chat.get("options", []), "proposal": chat.get("proposal")}
 
     def live_steps(self, chat):
@@ -4887,6 +4925,7 @@ class Bot:
             self.save(chat)
 
     def proposal_new(self):
+        self.board.require_migrated()
         with self.lock:
             require(not self.busy(), "El operador todavía está trabajando")
             previous = self.current()
@@ -5071,6 +5110,8 @@ class Bot:
         parts = []
         if not chat.get("session"):
             parts.append(BOT_RULES)
+            if chat.get("setup"):
+                parts.append("Preparing this project using the requested skill is part of your operator duties.")
             environment = board.root / "ENVIRONMENT.md"
             parts.append(
                 f"Project: {board.root} (principal branch {board.base}); worktrees: {board.worktrees}; executor: "
@@ -5217,7 +5258,7 @@ def handler(board, token):
             if not self.authorized(url, header=True):
                 return self.reply(403, {"error": "Token no válido"})
             match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|allow|retry|archive|resume|pause|quota|enqueue|dequeue|recover|release|rollback)", url.path)
-            bot = re.fullmatch(r"/api/bot/(send|answer|new|stop|proposal-new|proposal-confirm|proposal-cancel|proposal-restore)", url.path)
+            bot = re.fullmatch(r"/api/bot/(prepare|send|answer|new|stop|proposal-new|proposal-confirm|proposal-cancel|proposal-restore)", url.path)
             operator = self.headers.get("X-Board-Operator") == "1"
             if url.path not in {"/api/close", "/api/settings", "/api/migrate"} and not bot and (not match or not ID.fullmatch(match[1])):
                 return self.reply(404, {"error": "No encontrado"})
@@ -5231,6 +5272,8 @@ def handler(board, token):
                 elif url.path == "/api/settings":
                     require(isinstance(payload, dict), "Configuración inválida")
                     board.update_settings(payload)
+                elif bot and bot[1] == "prepare":
+                    board.prepare_project(payload.get("step"))
                 elif bot and bot[1] == "send":
                     board.bot.send(str(payload.get("text", "")), str(payload.get("level", "board")),
                                    str(payload.get("feature") or ""))
@@ -5357,6 +5400,8 @@ def open_board(args):
             options += ["--worktrees", str(args.worktrees.resolve())]
         if args.models:
             options += ["--models", str(args.models.resolve())]
+        if args.portal_project:
+            options.append("--portal-project")
         if args.push:
             options.append("--push")
         platform = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
@@ -5503,6 +5548,7 @@ def main():
     parser.add_argument("--base", help="Principal branch (default: develop, main or master)")
     parser.add_argument("--worktrees", type=Path)
     parser.add_argument("--executor", choices=("codex", "claude", "opencode"), help="Default: codex")
+    parser.add_argument("--portal-project", action="store_true", help="Check project prerequisites when opening from the portal")
     parser.add_argument("--push", action="store_true", help="Push the principal branch after integrating")
     parser.add_argument("--agents", type=int, default=4, help=argparse.SUPPRESS)
     parser.add_argument("--timeout", type=int, default=3600,

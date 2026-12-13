@@ -15,6 +15,62 @@ from test_feature_board import BoardCase, HttpBoard, board_module, INDEX
 class ProposalBrowser(HttpBoard, BoardCase):
     LONG = "Contenido de la propuesta con suficiente detalle para recorrer el historial. " * 35
 
+    def test_migration_setup(self):
+        pending = {"recorded": "1.0", "installed": "2.0", "pending": ["2.0"]}
+        self.board.flow.cli.setdefault("commands", {})["migrate"] = ["migrate"]
+        with patch.object(self.board, "workflow", side_effect=lambda *_: json.dumps(pending)):
+            self.check_migration_dialog(pending)
+
+    def check_migration_dialog(self, pending):
+        self.serve()
+        result = ({"reply": "¿Continuamos?", "level": "board", "action": ""}, "setup")
+        with patch.object(board_module, "execute", return_value=result), sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 390, "height": 800})
+            page.set_default_timeout(6000)
+            page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(status=200, content_type="application/javascript", body="window.marked={parse:s=>s};window.DOMPurify={sanitize:s=>s};"))
+            page.goto(self.base + "/?t=t")
+            page.get_by_text("Migración pendiente", exact=True).wait_for()
+            self.assertIn("1.0", page.locator("#setup-detail").inner_text())
+            self.assertIn("2.0", page.locator("#setup-detail").inner_text())
+            page.keyboard.press("Escape")
+            page.get_by_role("button", name="Migrar proyecto").click()
+            page.locator("#setup #bot-text").wait_for()
+            page.locator("#bot-close").click()
+            page.get_by_text("Continuar conversación").click()
+            pending["pending"] = []
+            page.locator("#bot-text").fill("Sí")
+            page.locator("#bot-send").click()
+            page.locator("#setup").wait_for(state="hidden")
+            browser.close()
+
+    def test_local_setup(self):
+        self.board.args.portal_project = True
+        self.serve()
+        result = ({"reply": "¿Qué problema quieres resolver?", "level": "board", "action": ""}, "setup")
+        with patch.object(board_module, "execute", return_value=result), sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 390, "height": 800})
+            page.set_default_timeout(6000)
+            page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(status=200, content_type="application/javascript", body="window.marked={parse:s=>s};window.DOMPurify={sanitize:s=>s};"))
+            page.goto(self.base + "/?t=t")
+            page.get_by_text("Crear brief", exact=True).wait_for()
+            page.keyboard.press("Escape")
+            page.locator("#prepare").click()
+            page.locator("#setup #bot-text").wait_for()
+            page.locator("#bot-close").click()
+            page.get_by_text("Continuar conversación").wait_for()
+            (self.root / "docs/build-brief.md").write_text("# Brief")
+            self.git("add", "docs/build-brief.md")
+            self.git("commit", "-m", "docs: add brief")
+            page.get_by_text("Preparar harness", exact=True).wait_for()
+            for name in ("init.sh", "ENVIRONMENT.md", "AGENTS.md"):
+                (self.root / name).write_text("# Setup")
+            self.git("add", ".")
+            self.git("commit", "-m", "docs: add harness")
+            page.locator("#setup").wait_for(state="hidden")
+            browser.close()
+
     def scroll_fixture(self, error=False):
         proposal = {"id": "scroll-example", "title": "Propuesta extensa", "summary": "Resumen",
                     "motivation": "Motivo", "scope": self.LONG, "impact": "Impacto",
