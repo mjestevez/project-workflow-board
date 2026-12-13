@@ -38,7 +38,14 @@ FAILURES_ALLOWED = 5
 LOCKOUT = 15 * 60
 SESSION_LENGTH = 30 * 24 * 60 * 60
 SESSION_COOKIE = "__Host-workflow-board"
-PORTAL_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+PORTAL_CSP = ("default-src 'none'; img-src 'self' data:; manifest-src 'self'; style-src 'unsafe-inline'; "
+              "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+PUBLIC_ASSETS = {
+    "/apple-touch-icon.png": "image/png",
+    "/workflow-192.png": "image/png",
+    "/workflow-512.png": "image/png",
+    "/manifest.webmanifest": "application/manifest+json",
+}
 PORTAL_STYLE = engine.ui_style() + engine.PAGE.with_name("portal.css").read_text(encoding="utf-8")
 
 
@@ -424,6 +431,7 @@ def page(title, content, current=None, summary="", refresh=False, signed_in=Fals
     return f'''<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">{reload}<title>{escape(title)} · Workflow Board</title>
     <link rel="icon" type="image/svg+xml" href="{mark}">
+    {engine.MOBILE_LINKS}
     <style>{PORTAL_STYLE}</style></head>
     <body>{engine.ui_icons()}<header class="topbar"><div class="shell">{brand}{navigation}</div></header>
     <main class="{main_class}">{heading}{content}</main>
@@ -555,10 +563,10 @@ def handler(catalog, origins, password, lan=None, proxies=(), throttle=None, *, 
             if length is not None:
                 self.send_header("Content-Length", str(length))
 
-        def reply(self, status, body="", **headers):
-            data = body.encode()
+        def reply(self, status, body="", *, kind="text/html; charset=utf-8", **headers):
+            data = body if isinstance(body, bytes) else body.encode()
             self.send_response(status)
-            self.headers_for("text/html; charset=utf-8", len(data))
+            self.headers_for(kind, len(data))
             for name, value in headers.items():
                 self.send_header(name.replace("_", "-"), value)
             self.end_headers()
@@ -617,6 +625,9 @@ def handler(catalog, origins, password, lan=None, proxies=(), throttle=None, *, 
             path = urlsplit(self.path).path
             signed_in = False
             try:
+                # Home-screen installers fetch icons and the manifest without session cookies.
+                if self.command == "GET" and path in PUBLIC_ASSETS:
+                    return self.reply(200, engine.PAGE.with_name(path[1:]).read_bytes(), kind=PUBLIC_ASSETS[path])
                 match = re.fullmatch(rf"/boards/({PROJECT})(/.*)", path)
                 if sessions is not None:
                     token = self.session_token()

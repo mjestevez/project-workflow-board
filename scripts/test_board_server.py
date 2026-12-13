@@ -452,6 +452,35 @@ class RemoteBoardTest(unittest.TestCase):
                 self.assertEqual(self.request("/boards/example/api/state", cookie=cookie)[0], 401)
                 self.assertEqual(self.request("/projects", form={}, cookie=cookie)[0], 401)
 
+    def test_mobile_icons_load_before_login_and_on_hosted_boards(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.serving(remote.Catalog(Path(directory), {})):
+                status, login, headers = self.request("/login", include_headers=True)
+                self.assertEqual(status, 200)
+                policy = headers["Content-Security-Policy"]
+                for rule in ("default-src 'none'", "img-src 'self' data:", "manifest-src 'self'"):
+                    self.assertIn(rule, policy)
+                for html in (login.decode(), remote.engine.board_html(hosted=True)):
+                    self.assertIn('rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"', html)
+                    self.assertIn('rel="manifest" href="/manifest.webmanifest"', html)
+                self.assertNotIn('rel="manifest"', remote.engine.board_html())
+                status, body, headers = self.request("/manifest.webmanifest", include_headers=True)
+                self.assertEqual((status, headers["Content-Type"]), (200, "application/manifest+json"))
+                manifest = json.loads(body)
+                self.assertEqual(manifest["start_url"], "/")
+                icons = {icon["src"]: icon["sizes"] for icon in manifest["icons"]}
+                self.assertEqual(icons, {"/workflow-192.png": "192x192", "/workflow-512.png": "512x512"})
+                icons["/apple-touch-icon.png"] = "180x180"
+                for path, size in icons.items():
+                    status, png, headers = self.request(path, include_headers=True)
+                    self.assertEqual((status, headers["Content-Type"]), (200, "image/png"))
+                    self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+                    self.assertEqual([int.from_bytes(png[i:i+4], "big") for i in (16, 20)],
+                                     list(map(int, size.split("x"))))
+                self.assertEqual(self.request("/workflow-192.png", host="other.test")[0], 421)
+                self.assertEqual(self.request("/workflow-192.png", form={})[0], 401)
+                self.assertEqual(self.request("/portal.css")[0], 401)
+
     def test_shared_visual_assets_are_embedded_in_both_views(self):
         for html in (remote.login_page(200), remote.engine.board_html()):
             self.assertEqual(html.count(remote.engine.ui_style()), 1)

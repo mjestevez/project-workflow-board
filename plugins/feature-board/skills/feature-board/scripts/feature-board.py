@@ -225,9 +225,17 @@ def brand_uri():
     return "data:image/svg+xml," + quote(svg.strip())
 
 
-def board_html():
+MOBILE_LINKS = """<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Workflow Board">
+<meta name="theme-color" content="#07070d">"""
+
+
+def board_html(hosted=False):
     # Keep both the token-protected standalone page and the hosted board self-contained.
     page = PAGE.read_text(encoding="utf-8").replace('="workflow.svg"', f'="{brand_uri()}"')
+    if hosted:
+        page = page.replace("</head>", MOBILE_LINKS + "</head>", 1)
     return page.replace('<link rel="stylesheet" href="ui.css">', f"<style>{ui_style()}</style>").replace(
         "<!-- icons -->", ui_icons())
 
@@ -5308,7 +5316,7 @@ def handler(board, token):
                 return self.reply(403, {"error": "Token no válido"})
             try:
                 if url.path == "/":
-                    return self.reply(200, board_html(), "text/html")
+                    return self.reply(200, board_html(hosted=getattr(board.args, "portal_project", False)), "text/html")
                 if url.path == "/api/state":
                     return self.reply(200, board.snapshot())
                 if url.path == "/api/events":
