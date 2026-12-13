@@ -3007,6 +3007,20 @@ class ReadGuardTest(unittest.TestCase):
         self.assertNotIn("confidential", log.read_text())
         self.assertNotIn("private/", log.read_text())
 
+    def test_TECH_setup_matches_the_declared_directory_and_command(self):
+        web = self.root / "web"
+        web.mkdir()
+        (self.root / "other").mkdir()
+        self.config.update(system=list(board_module.SYSTEM_COMMANDS), setup_root=str(self.root),
+                           setup=["cd web && npm ci", "cd web && npx playwright install chromium webkit"])
+        for command in self.config["setup"]:
+            self.assertEqual(self.guard("Bash", {"command": command})[0], 0)
+            self.assertEqual(self.guard("exec_command", {"cmd": command.split(" && ")[1], "workdir": str(web)})[0], 0)
+        for command in ("npm ci", "cd other && npm ci", "cd web && npm ci --force", "cd web && npm ci && npm i x",
+                        "cd web && npx playwright install firefox", "cd web && npm ci; git status"):
+            self.assertEqual(self.guard("Bash", {"command": command})[0], 2, command)
+        self.assertEqual(self.guard("Bash", {"command": "npm ci", "workdir": "other"})[0], 2)
+
     def test_TECH_the_board_owns_git_specs_and_system_commands(self):
         self.config.update(block_git=True, protected=["docs/specs/"], system=["brew", "sudo", "npm install -g"],
                            setup=["npm install -g pnpm@9"], permits=str(self.root / "permits"))

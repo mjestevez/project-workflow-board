@@ -3800,7 +3800,8 @@ class Board:
         self.model_view[ident] = f'{model["model"]} · {model.get("effort", "")}'.rstrip(" ·") if model else None
         self.roles[ident] = spec.get("label", "Orquestador")
         self.avatars[ident] = spec.get("avatar", ORCHESTRATOR_AVATAR)
-        guard = {**guard_config(self.flow, state, setup=self.setup_commands(state, path)), "permits": str(self.permits(state))}
+        guard = {**guard_config(self.flow, state, setup=self.setup_commands(state, path)),
+                 "setup_root": str(path.resolve()), "permits": str(self.permits(state))}
         schema = {"type": "object", "additionalProperties": False,
                   "properties": {field: {"type": "string"} for field in TURN_FIELDS}, "required": list(TURN_FIELDS)}
         log = self.store / f"{ident}.agent.jsonl"

@@ -270,9 +270,9 @@ class Guard:
         if tool in SHELL_TOOLS:
             text = tool_input.get("command") or tool_input.get("cmd")
             text = " ".join(text[2:]) if isinstance(text, list) and text[:1] in (["bash"], ["sh"], ["zsh"]) \
-                else " ".join(text) if isinstance(text, list) else text
+                else shlex.join(text) if isinstance(text, list) else text
             if isinstance(text, str):
-                reason = self.ownership(text)
+                reason = self.ownership(text, tool_input.get("workdir"))
                 if reason:
                     return reason
         if tool in SHELL_TOOLS:
@@ -292,7 +292,18 @@ class Guard:
         folder = next((item for item in self.config["protected"] if relative.startswith(item)), None)
         return (f"Only the board's close changes {folder}: do not edit it." if folder else None)
 
-    def ownership(self, text):
+    def listed_setup(self, text, workdir):
+        """Match the entire invocation before splitting it into shell operations."""
+        root = Path(self.config.get("setup_root") or self.cwd).resolve()
+        cwd = self.file_dir(workdir) if workdir else self.cwd.resolve()
+        if cwd is None or not cwd.is_relative_to(root):
+            return False
+        command = text.strip()
+        if cwd != root:
+            command = f"cd {shlex.quote(cwd.relative_to(root).as_posix())} && {command}"
+        return command in self.config.get("setup", [])
+
+    def ownership(self, text, workdir=None):
         """The reason to block a shell line that would change Git or install on the system. Stopping the backend is
         noted, not blocked."""
         if self.config.get("protect_backend") and BACKEND_STOP.search(text):
@@ -303,7 +314,7 @@ class Guard:
             tokens = list(lexer)
         except ValueError:
             return None
-        setup = {normalized(item) for item in self.config.get("setup", []) if isinstance(item, str)}
+        listed = self.listed_setup(text, workdir)
         system = [normalized(item) for item in self.config.get("system", []) if isinstance(item, str)]
         piped_from_network = False
         for words, separator in split(tokens):
@@ -331,7 +342,7 @@ class Guard:
                 piped_from_network = True
                 continue
             downloads = bool(system) and FETCHERS.fullmatch(program) and REMOTE.search(line)
-            if (piped_from_network and program in {"sh", "bash", "zsh"}) or (system and line not in setup and (downloads or any(
+            if (piped_from_network and program in {"sh", "bash", "zsh"}) or (system and not listed and (downloads or any(
                     line == item or line.startswith(item + " ") for item in system))):
                 if self.permitted(text):
                     return None
