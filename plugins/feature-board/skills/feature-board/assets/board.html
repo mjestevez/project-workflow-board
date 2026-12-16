@@ -47,6 +47,9 @@ h1 span { color: var(--cyan); text-shadow: 0 0 12px color-mix(in srgb, var(--cya
 .live i { width: 8px; height: 8px; border-radius: 50%; background: var(--red); box-shadow: 0 0 10px var(--red); }
 .live.on i { background: var(--green); box-shadow: 0 0 10px var(--green); animation: blink 2s infinite; }
 main { padding: 8px 24px 32px; position: relative; }
+#graph-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); font-size: var(--label); }
+#graph-jump { min-height: 44px; }
+#task-operator { align-self: start; margin-inline: 12px; flex: none; }
 .track-wrap { overflow-x: auto; padding: 8px 0 16px; }
 .track { display: grid; grid-template-columns: repeat(8, minmax(140px, 1fr)); gap: 0; min-width: 1120px; }
 .stack { display: flex; flex-direction: column-reverse; gap: 20px; align-self: start; }
@@ -361,6 +364,7 @@ body > .version { position: static; margin: 0 var(--gutter) 0 auto; padding-bott
 }
 @media (max-width: 640px) {
   body { --gutter: 16px; }
+  .track { --stage-width: 212px; }
   body > header { padding-block: 12px 0; gap: 10px; }
   .board-brand { gap: 8px; }
   .brand-mark { width: 30px; height: 30px; }
@@ -468,16 +472,6 @@ body > .version { position: static; margin: 0 var(--gutter) 0 auto; padding-bott
       <span class="pill">ejecutor <b id="executor">…</b></span>
       <span class="pill" id="quota" hidden title="Cuota que le queda al ejecutor en cada ventana: el tablero pausa las sesiones cuando queda poca">cuota restante <b id="quota-v">…</b></span>
     </section>
-    <section class="feed" id="feed" data-testid="tablero.controles.actividad"><h2>Actividad</h2></section>
-    <section id="model-controls" aria-labelledby="model-title" hidden>
-      <h2 id="model-title">Agentes</h2>
-      <label class="board-setting">Modelo <select id="agent-model"></select></label>
-      <label class="board-setting">Esfuerzo <select id="agent-effort"></select></label>
-      <button id="agent-mode" type="button" role="switch" aria-label="Boost" aria-checked="false" aria-describedby="model-hint">
-        <span>Ahorro</span><span>Boost</span>
-      </button>
-      <span id="model-hint"></span>
-    </section>
     <div id="queue-controls" data-testid="tablero.controles.cola" hidden>
       <h2>Cola</h2>
       <label class="board-setting">Autonomía <select id="autonomy"></select></label>
@@ -495,9 +489,23 @@ body > .version { position: static; margin: 0 var(--gutter) 0 auto; padding-bott
       <button id="quota-toggle" type="button"></button>
       <span id="queue-state" role="status"></span>
     </div>
+    <section class="feed" id="feed" data-testid="tablero.controles.actividad"><h2>Actividad</h2></section>
+    <section id="model-controls" aria-labelledby="model-title" hidden>
+      <h2 id="model-title">Agentes</h2>
+      <label class="board-setting">Modelo <select id="agent-model"></select></label>
+      <label class="board-setting">Esfuerzo <select id="agent-effort"></select></label>
+      <button id="agent-mode" type="button" role="switch" aria-label="Boost" aria-checked="false" aria-describedby="model-hint">
+        <span>Ahorro</span><span>Boost</span>
+      </button>
+      <span id="model-hint"></span>
+    </section>
     <button class="action power" id="close-board" data-testid="tablero.controles.cerrar" title="Cerrar el tablero"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-power"/></svg>Cerrar tablero</button>
   </div>
   <div id="stages" data-testid="tablero.vista.etapas" hidden></div>
+  <div id="graph-tools" hidden>
+    <button class="action" id="graph-jump"></button>
+    <span>Desplázate ↔ para ver las etapas</span>
+  </div>
   <div class="track-wrap" id="graph" data-testid="tablero.vista.grafo" hidden><div class="track" id="track"></div></div>
   <div class="board-actions">
     <a class="action primary catalog-link" id="board-catalog" href="/" hidden>
@@ -515,6 +523,7 @@ body > .version { position: static; margin: 0 var(--gutter) 0 auto; padding-bott
     <div><h2 id="p-title"></h2><div class="sub" id="p-sub"></div></div>
     <button class="close" id="p-close" aria-label="Cerrar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-close"/></svg></button>
   </header>
+  <button class="action operator" id="task-operator" hidden>Consultar al operador</button>
   <nav class="tabs" id="tabs" aria-label="Secciones de la tarea" data-testid="detalle.vista.pestanas"></nav>
   <div class="body" id="p-body" data-testid="detalle.vista.contenido"></div>
   <div class="foot" id="p-foot"></div>
@@ -589,7 +598,7 @@ window.visualViewport?.addEventListener("scroll", fitPanels);
 fitPanels();
 
 const narrow = matchMedia("(max-width: 640px)");
-let chosenView, panelOrigin;
+let chosenView, panelOrigin, graphTarget;
 const offsets = new Map();
 
 function showView() {
@@ -610,7 +619,7 @@ function showView() {
   $("stages").replaceChildren();
   renderBoard.key = null;
   renderBoard();
-  if (view === "graph") $("graph").scrollLeft = offsets.get(view)?.left || 0;
+  if (view === "graph" && offsets.has(view)) $("graph").scrollLeft = offsets.get(view).left;
   window.scrollTo(0, offsets.get(view)?.top || 0);
 }
 
@@ -635,6 +644,26 @@ function restoreCard(origin, reveal = false) {
   target?.focus({preventScroll: true});
   if (reveal && target) target.scrollIntoView({block: "nearest", inline: "nearest"});
 }
+
+function graphTools() {
+  const graph = $("graph");
+  $("graph-tools").hidden = graph.hidden || graph.scrollWidth <= graph.clientWidth;
+  const pending = graph.querySelectorAll(".chip:is(.approval,.blocked):not(.inqueue)");
+  graphTarget = pending[0] || graph.querySelector(".chip.working") || graph.querySelector(".chip");
+  // The graph can open before the first event delivers its cards.
+  if (!graph.hidden && narrow.matches && graphTarget && !offsets.has("graph")) {
+    const box = graphTarget.getBoundingClientRect();
+    graph.scrollLeft += box.left - graph.getBoundingClientRect().left + (box.width - graph.clientWidth) / 2;
+    offsets.set("graph", {top: 0, left: graph.scrollLeft});
+  }
+  $("graph-jump").hidden = !graphTarget;
+  $("graph-jump").textContent = pending.length ? "Ver pendientes (" + new Set([...pending].map(c => c.dataset.id)).size + ")" : "Ir a tarea";
+}
+$("graph-jump").onclick = () => {
+  graphTarget.focus({preventScroll: true});
+  graphTarget.scrollIntoView({block: "center", inline: "center"});
+};
+new ResizeObserver(graphTools).observe($("graph"));
 
 function renderBoard() {
   const graph = document.body.dataset.view === "graph";
@@ -667,7 +696,7 @@ function renderBoard() {
   const branches = state.nodes.filter((node) => node.branch);
   const at = Object.fromEntries(columns.flatMap((group, i) => group.map((node) => [node.id, i])));
   $("track").style.gridTemplateColumns = `repeat(${columns.length * 2}, minmax(70px, 1fr))`;
-  $("track").style.minWidth = `${columns.length * 140}px`;
+  $("track").style.minWidth = `calc(${columns.length} * var(--stage-width, 140px))`;
   const section = ({ id: node }) => {
     const items = state.features.filter((f) => f.node === node)
       .map((f, i) => [f, i]).sort(([a, i], [b, j]) => (a.status === "done") - (b.status === "done")
@@ -707,6 +736,7 @@ function renderBoard() {
       $("stages").innerHTML = html;
     }
     restoreCard(focused);
+    graphTools();
   }
   const created = state.bot?.proposal_state === "created" ? state.bot.proposal?.id : null;
   const after = new Map();
@@ -851,8 +881,12 @@ function agentEntry(text, expanded) {
 }
 
 function ago(at) {
-  const seconds = Math.max(0, Math.round(Date.now() / 1000 - at));
-  return seconds < 60 ? `hace ${seconds} s` : `hace ${Math.round(seconds / 60)} min`;
+  const seconds = Math.max(0, Math.floor(Date.now() / 1000 - at));
+  if (seconds < 60) return `hace ${seconds} s`;
+  if (seconds < 3600) return `hace ${Math.floor(seconds / 60)} min`;
+  if (seconds < 86400) return `hace ${Math.floor(seconds / 3600)} h`;
+  const days = Math.floor(seconds / 86400);
+  return days === 1 ? "hace 1 día" : `hace ${days} días`;
 }
 
 setInterval(() => document.querySelectorAll("[data-at] .ago").forEach((element) => {
@@ -1938,17 +1972,16 @@ function renderQuota() {
 
 function feature() { return state.features.find((f) => f.id === selected); }
 
-// Full-width drawers cover the board. Keep keyboard navigation out of that background.
-const covered = matchMedia("(max-width: 760px)");
+// Even a partial overlay can obscure focused controls on the board.
 function syncDrawers() {
   const chat = $("bot").classList.contains("open");
   const detail = $("panel").classList.contains("open");
-  $("panel").inert = covered.matches && chat;
-  for (const element of document.querySelectorAll("body > header, body > main")) {
-    element.inert = covered.matches && (detail || chat);
+  $("panel").inert = chat;
+  for (const element of document.querySelectorAll("body > header, body > main, #banner")) {
+    element.inert = detail || chat;
   }
 }
-covered.addEventListener("change", syncDrawers);
+
 
 function openPanel(id) {
   if (selected !== id) {
@@ -1971,7 +2004,7 @@ function renderPanel(full) {
   const visuals = visualArtifacts(f);
   for (const a of f.artifacts || []) {
     if (!visuals.includes(a)) tabs.push(["art:" + a.id, a.label]);
-    else if (a === visuals[0]) tabs.push(["visual", visuals.some(item => item.id === "captures") ? "Comparación" : "Prototipo"]);
+    else if (a === visuals[0]) tabs.push(["visual", f.pairs?.length ? "Comparación" : visuals.some(item => item.id === "captures") ? "Evidencias" : "Prototipo"]);
   }
   if (f.branch) tabs.push(["diff", "Cambios"]);
   if (f.feed && f.feed.length) tabs.push(["agent", "Actividad"]);
@@ -2055,6 +2088,11 @@ function renderVisual(f, body, notice) {
   if (artifacts.some(a => a.id === "captures")) modes.push(["captures", "Galería completa"]);
   if (artifacts.some(a => a.id === "prototype")) modes.push(["prototype", "Prototipo completo"]);
   body.innerHTML = notice;
+  if (!f.pairs?.length && artifacts.some(a => a.id === "captures")) {
+    const reason = artifacts.some(a => a.id === "prototype") ? "El prototipo y las capturas no coinciden en pantalla y estado."
+      : "Falta el prototipo para comparar estas capturas.";
+    body.insertAdjacentHTML("beforeend", `<p class="notice">${reason}</p>`);
+  }
   const show = mode => {
     // Replace the target so a slow document cannot overwrite a newer selection.
     const content = document.createElement("div");
@@ -2260,14 +2298,16 @@ async function renderBody(f) {
     const links = deps.length || blocks.length ? `<div class="links">
       ${deps.length ? `<span>Depende de</span><div>${deps.map((d) => link(d.id, d.done)).join("")}</div>` : ""}
       ${blocks.length ? `<span>Bloquea a</span><div>${blocks.map((id) => link(id, false)).join("")}</div>` : ""}</div>` : "";
-    const markup = notice + links + reviewContent(f);
+    const lastActivity = f.agent?.at || f.editing?.at;
+    const stamp = lastActivity ? `<p>Última actividad del agente · ${new Date(lastActivity * 1000).toLocaleString("es-ES")}</p>` : "";
+    const markup = notice + links + stamp + reviewContent(f);
     if (body.reviewMarkup === markup && body.querySelector(".review:not(.comparison)")) return;
     body.reviewMarkup = markup;
     body.innerHTML = markup;
     for (const el of body.querySelectorAll("details[data-review]")) el.open = opened.has(el.dataset.review);
     body.querySelectorAll("[data-go]").forEach((a) => a.onclick = () => { if (state.features.some((x) => x.id === a.dataset.go)) openPanel(a.dataset.go); });
   } else if (tab === "agent") {
-    const time = (at) => new Date(at * 1000).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const time = (at) => new Date(at * 1000).toLocaleString("es-ES");
     const expanded = expandedSteps(body);
     body.innerHTML = notice + '<ol class="steps">' + [...f.feed].reverse().map((item) =>
       `<li><time>${time(item.at)}</time><b>${esc(item.who)}</b><div class="step-entry">${agentEntry(item.what, expanded)}</div></li>`).join("") + "</ol>";
@@ -2514,7 +2554,8 @@ function renderSettings() {
   toggle.textContent = settings.paused ? "Reanudar cola" : "Pausar cola";
   const quotaPause = settings.quota_pause !== false;
   $("quota-toggle").dataset.off = !quotaPause;
-  $("quota-toggle").textContent = `Pausa por cuota: ${quotaPause ? "sí" : "no"}`;
+  $("quota-toggle").setAttribute("aria-pressed", quotaPause);
+  $("quota-toggle").textContent = `Pausa por cuota al ${state.pause_at} %: ${quotaPause ? "sí" : "no"}`;
   $("quota-toggle").title = quotaPause ? `Pausa las sesiones cuando la cuota llega al ${state.pause_at} %. Pulsa para desactivarla`
     : "No pausa por cuota. Pulsa para activarla";
   $("queue-summary").textContent = settings.queue_error || `· ${settings.active} en curso · ${settings.queue.length} en cola${settings.paused ? " · En pausa" : ""}`;
@@ -2658,6 +2699,7 @@ function renderBot() {
   const bot = state.bot;
   if (!bot) return;
   $("bot-open").disabled = false;
+  $("task-operator").hidden = false;
   $("maint").hidden = !state.maintenance;
   $("bot-open").classList.toggle("busy", bot.busy);
   const face = buddy("robot", botActivity(bot));
@@ -2721,8 +2763,9 @@ function renderBot() {
   const empty = bot.messages.length ? "" : `<p class="empty">Cuéntale al operador qué está atascado: una tarjeta que no avanza, un error de una herramienta, algo de Git o de la máquina. Investiga y lo arregla con los permisos que elijas arriba; si necesita más, te los pide para una sola vez. Solo atiende problemas del tablero.</p>`;
   const expanded = expandedSteps(body);
   const steps = bot.busy ? `<div class="steps">${(bot.steps.length ? bot.steps : ["Pensando…"]).map((step) => `<div class="step-entry">${agentEntry(step, expanded)}</div>`).join("")}</div>` : "";
-  const request = bot.request && !bot.busy ? `<div class="request" data-testid="operador.chat.permiso"><b>Necesita ${esc(LEVELS[bot.request.level])}</b> para esto:<div class="md">${DOMPurify.sanitize(marked.parse(bot.request.action))}</div>
-    <div class="actions"><button class="action" data-allow="0">No</button><button class="action primary" data-allow="1">Permitir esta vez</button></div></div>` : "";
+  const request = bot.request && !bot.busy ? `<div class="request" data-testid="operador.chat.permiso"><b>¿Permitir esta acción solo esta vez?</b><div class="md">${DOMPurify.sanitize(marked.parse(bot.request.action))}</div>
+    <p>Requiere «${esc(LEVELS[bot.request.level])}». El permiso general de la conversación se mantiene.</p>
+    <div class="actions"><button class="action" data-allow="0">No permitir</button><button class="action primary" data-allow="1">Permitir esta vez</button></div></div>` : "";
   if (proposal) {
     const last = bot.messages.map((m, i) => m.who === "bot" ? i : -1).filter((i) => i >= 0).pop();
     const lastUser = bot.messages.map((m, i) => m.who === "user" ? i : -1).filter((i) => i >= 0).pop();
@@ -2852,13 +2895,13 @@ function hideBot() {
   if (!$("bot").classList.contains("open")) return;
   $("bot").classList.remove("open");
   syncDrawers();
-  botOrigin?.focus({preventScroll: true});
+  botOrigin?.focus();
   botOrigin = null;
 }
 
 function openBot() {
   botAbout = selected;
-  botOrigin = state.bot?.mode === "proposal" ? addProposal : $("bot-open");
+  botOrigin = selected ? $("task-operator") : state.bot?.mode === "proposal" ? addProposal : $("bot-open");
   $("bot").classList.add("open");
   syncDrawers();
   $("bot").scrollTop = 0;
@@ -2869,7 +2912,7 @@ function openBot() {
   focus.scrollIntoView({block: "nearest"});
 }
 
-$("bot-open").onclick = async () => {
+$("task-operator").onclick = $("bot-open").onclick = async () => {
   if (state.bot?.mode === "proposal" && ["created", "cancelled"].includes(state.bot.proposal_state)) {
     if (!await botPost("proposal-restore", {})) return;
     botLevel = state.bot?.level || "board";

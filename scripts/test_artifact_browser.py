@@ -98,8 +98,9 @@ class ArtifactBrowser(HttpBoard, BoardCase):
 
     def test_EJE_012_incompleta(self):
         page = self.start_browser(comparison="partial")
-        self.assertEqual(page.locator('[data-tab="visual"]').inner_text(), "Comparación")
+        self.assertEqual(page.locator('[data-tab="visual"]').inner_text(), "Evidencias")
         page.locator('[data-tab="visual"]').click()
+        self.assertIn("no coinciden", page.locator("#p-body").inner_text())
         self.assertEqual(page.locator(".visual-mode select").input_value(), "captures")
         self.assertEqual(page.locator(".visual-mode option").count(), 2)
         for key in ("prototype", "captures"):

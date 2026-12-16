@@ -7,9 +7,11 @@ from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 
+from unittest.mock import patch
+
 from playwright.sync_api import sync_playwright
 
-from dump_portal_screens import serve, submit
+from dump_portal_screens import portal, serve, submit
 
 PASSWORD = "portal-test"
 LOCAL = "panel-de-estadisticas-del-equipo"
@@ -77,7 +79,7 @@ class PortalMobile(unittest.TestCase):
         for section in ("Agentes", "Tableros"):
             submit(page, PASSWORD, 303)
             self.assertEqual(page.locator(".navigation [aria-current]").inner_text(), "Tableros")
-            page.get_by_role("link", name="Agentes").click()
+            page.get_by_role("link", name="Agentes", exact=True).click()
             self.assertEqual(page.locator(".navigation [aria-current]").inner_text(), "Agentes")
             if section == "Tableros":
                 page.get_by_role("link", name=section).click()
@@ -87,6 +89,8 @@ class PortalMobile(unittest.TestCase):
     @browsers(MIXED)
     def test_OPE_005_catalog(self, page):
         submit(page, PASSWORD, 303)
+        page.get_by_role("link", name="Añadir proyecto").click()
+        self.assertTrue(page.locator("#alta").evaluate("el => el === document.activeElement"))
         active = page.locator(".project-card").first
         self.assertIn("develop · codex", active.inner_text())
         self.assertEqual(active.get_by_role("link").get_attribute("href"), "/boards/inventario/")
@@ -101,12 +105,26 @@ class PortalMobile(unittest.TestCase):
             self.assertEqual(card.locator("[title='Actualizar ramas']").count(), count)
         self.assertTrue(remote.locator(".launch").is_disabled())
         self.assertEqual(remote.locator("[name=branch] option:checked").text_content(), "Sin ramas")
+        remote.locator("[name=executor]").select_option("claude")
+        remote.locator("[name=push]").check()
+        with patch.object(portal.Catalog, "branches", return_value=["main"]):
+            remote.locator(".blockers").get_by_role("button", name="Actualizar ramas").click()
+            remote.locator(".launch:enabled").wait_for()
+        self.assertEqual(remote.locator("[name=executor]").input_value(), "claude")
+        self.assertTrue(remote.locator("[name=push]").is_checked())
+        self.assertEqual(remote.locator("[name=branch]").input_value(), "main")
 
     @browsers({"installed": []})
     def test_OPE_005_create(self, page):
         submit(page, PASSWORD, 303)
         page.get_by_test_id("portal.catalogo.vacio").wait_for()
         page.get_by_test_id("portal.alta.url").wait_for()
+        field = page.get_by_test_id("portal.alta.nombre-remoto")
+        for value, hint in [("mi proyecto", "espacios"), ("-demo", "Empieza"), ("a"*64, "63"), ("á", "tildes")]:
+            field.fill(value)
+            self.assertIn(hint, field.evaluate("e => e.validationMessage"))
+        field.fill("mi-proyecto")
+        self.assertTrue(field.evaluate("e => e.checkValidity()"))
         for name in ("local", "local", "otro"):
             if name != "otro":
                 page.get_by_role("link", name="Proyecto local", exact=True).click()
@@ -118,6 +136,7 @@ class PortalMobile(unittest.TestCase):
         page.reload()
         self.assertEqual(page.locator(".project-card .panel-title h2").all_inner_texts(), ["local", "otro"])
         self.assertEqual(page.locator(".launch:disabled").count(), 2)
+        self.assertEqual(page.locator('.blockers a[href="/agents"]').count(), 2)
 
     @browsers(MIXED)
     def test_OPE_005_dialog(self, page):
@@ -162,10 +181,12 @@ class PortalMobile(unittest.TestCase):
         codex.locator("input").fill("demo")
         self.assertIn("Cancelar", codex.inner_text())
         self.assertIn("Enviar o continuar", codex.inner_text())
-        self.assertFalse(page.locator(".claude button").count())
+        self.assertTrue(page.locator(".claude button").is_disabled())
+        self.assertTrue(page.locator(".opencode input").first.is_disabled())
+        self.assertEqual(page.locator("#agent-busy a").get_attribute("href"), "#agent-codex")
         codex.get_by_text("Actualizar estado").click()
         self.assertIn("ha fallado", codex.get_by_role("status").inner_text())
-        self.assertTrue(codex.get_by_text("Conectar").is_enabled())
+        self.assertTrue(codex.get_by_role("button", name="Conectar", exact=True).is_enabled())
 
     def measure(self, page, state):
         output = os.environ.get("PORTAL_CAPTURES")

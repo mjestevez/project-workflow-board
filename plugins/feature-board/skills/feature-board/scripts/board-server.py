@@ -268,7 +268,7 @@ def dashboard(catalog, signed_in=False, local_form=False, error="", name_value="
         local = config.get("origin") == "local"
         publish = '' if local else ('<label class="check"><input type="checkbox" name="push" '
                                     + ('checked' if config.get("push") else '') + '> Publicar tras integrar</label>')
-        refresh = '' if local else (f'<form action="/projects/{name}/refresh" method="post">'
+        refresh = '' if local else (f'<form id="refresh-{name}" action="/projects/{name}/refresh" method="post">'
                                    f'<button class="action secondary icon-only" title="Actualizar ramas" '
                                    f'aria-label="Actualizar ramas de {title}">{icon("refresh")}</button></form>')
         tools = ""
@@ -278,6 +278,11 @@ def dashboard(catalog, signed_in=False, local_form=False, error="", name_value="
                 <form action="/projects/{name}/close" method="post">
                 {button("Esperar y cerrar", "power", "warning")}</form></div>"""
         else:
+            blockers = ""
+            if not branches and not local:
+                blockers += f'<div>Faltan ramas. <button class="action secondary" type="submit" form="refresh-{name}">Actualizar ramas</button></div>'
+            if not installed:
+                blockers += '<div>Falta un agente disponible. <a class="help-link" href="/agents">Ir a Agentes</a></div>'
             controls = f"""<form class="form-stack" action="/projects/{name}/start" method="post">
                 <div class="field-grid">
                     <label>Rama <select name="branch" required {"data-testid=portal.proyecto-local.rama" if local else ""}>{options(branches, branch) or '<option value="">Sin ramas</option>'}</select></label>
@@ -290,6 +295,7 @@ def dashboard(catalog, signed_in=False, local_form=False, error="", name_value="
                     {button("Levantar tablero", "play", "launch", disabled=not installed or not branches, testid="portal.proyecto-local.levantar" if local else "")}
                     {publish}
                 </div>
+                {f'<div class="blockers">{blockers}</div>' if blockers else ''}
                 </form>"""
             tools = f"""<div class="actions project-tools">
                 {refresh}
@@ -316,26 +322,28 @@ def dashboard(catalog, signed_in=False, local_form=False, error="", name_value="
                 <div class="panel-title"><h2>{title}</h2><p class="remote" {"data-testid=portal.proyecto-local.origen" if local else ""}>{escape('Proyecto local' if local else config['remote'])}</p></div>
                 {status}{tools}
             </header>{controls}</section>"""))
-    notice = "" if installed else '<p class="feedback" data-testid="portal.catalogo.aviso">No hay agentes disponibles en el servidor.</p>'
+    notice = "" if installed else '<p class="feedback" data-testid="portal.catalogo.aviso">No hay agentes disponibles en el servidor. <a class="help-link" href="/agents">Ir a Agentes</a></p>'
     projects = "".join(card for _, card in sorted(cards))
     empty = f'<p class="card empty" data-testid="portal.catalogo.vacio">{icon("git")} Aún no hay proyectos.</p>' if not cards else ""
     active_count = sum(not stopped for stopped, _ in cards)
     summary = f"{len(cards)} {'proyecto' if len(cards) == 1 else 'proyectos'} · {active_count} {'activo' if active_count == 1 else 'activos'}"
+    name_help = '<p class="metadata" id="name-help">De 1 a 63 letras sin tildes (A–Z), números o guiones. Empieza por letra o número.</p>'
     form = (f'''<form class="form-stack" action="/projects" method="post">
                     <input type="hidden" name="origin" value="local">
                     {f'<p class="feedback" role="alert" id="local-error" data-testid="portal.alta.error-local">{escape(error)}</p>' if error else ''}
                     <label>Nombre <input name="name" data-testid="portal.alta.nombre-local" value="{escape(name_value, quote=True)}"
-                        {'autofocus aria-invalid="true" aria-describedby="local-error"' if error else ''} required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{{0,62}}" placeholder="mi-proyecto"></label>
+                        {'autofocus aria-invalid="true"' if error else ''} required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{{0,62}}" placeholder="mi-proyecto" aria-describedby="name-help{' local-error' if error else ''}"></label>
+                    {name_help}
                     <p class="metadata" data-testid="portal.alta.ayuda-local">Se creará un repositorio local sin remoto.</p>
                     {button("Crear proyecto local", "plus", "primary", testid="portal.alta.crear-local")}
                 </form>''' if local_form else '''<form class="form-stack" action="/projects" method="post">
-                    <label>Nombre <input name="name" data-testid="portal.alta.nombre-remoto" required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{0,62}"></label>
-                    <label>URL Git <input name="remote" data-testid="portal.alta.url" required placeholder="git@github.com:equipo/proyecto.git"></label>
+                    <label>Nombre <input name="name" aria-describedby="name-help" data-testid="portal.alta.nombre-remoto" required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{0,62}"></label>
+                    ''' + name_help + '''<label>URL Git <input name="remote" data-testid="portal.alta.url" required placeholder="git@github.com:equipo/proyecto.git"></label>
                     ''' + button("Añadir proyecto", "plus", "primary", testid="portal.alta.crear-remoto") + '</form>')
     return page("Tableros", f"""
         {notice}<div class="workspace">
             <div class="project-list">{projects}{empty}</div>
-            <section class="card add-project" id="alta">
+            <section class="card add-project" id="alta" tabindex="-1">
                 <header class="panel-head"><span class="panel-mark">{icon("plus")}</span><h2>Añadir proyecto</h2></header>
                 <nav class="project-types" aria-label="Tipo de proyecto" data-testid="portal.alta.tipo">
                     <a href="/#alta" {'aria-current="page"' if not local_form else ''}>Repositorio remoto</a>
@@ -345,6 +353,31 @@ def dashboard(catalog, signed_in=False, local_form=False, error="", name_value="
             </section>
         </div>
         <script>
+        const projectName = document.querySelector("#alta [name=name]");
+        projectName.addEventListener("input", () => {{
+            const value = projectName.value;
+            projectName.setCustomValidity(value.length > 63 ? "Usa como máximo 63 caracteres."
+                : value.startsWith("-") ? "Empieza por una letra o un número."
+                : /[^a-zA-Z0-9-]/.test(value) ? "Usa letras de A a Z, números o guiones, sin espacios ni tildes." : "");
+        }});
+        // Restore only the blocked project's choices after refreshing branches or visiting Agents.
+        for (const form of document.querySelectorAll('form[action$="/start"]')) {{
+            const key = "launch:" + form.action;
+            const remember = () => {{
+                try {{ sessionStorage.setItem(key, new URLSearchParams(new FormData(form)).toString()); }} catch {{}}
+            }};
+            form.closest(".project-card").querySelector('form[action$="/refresh"]')?.addEventListener("submit", remember);
+            form.querySelector(".blockers a")?.addEventListener("click", remember);
+            try {{
+                const saved = new URLSearchParams(sessionStorage.getItem(key) || "");
+                sessionStorage.removeItem(key);
+                for (const select of form.querySelectorAll("select")) {{
+                    const value = saved.get(select.name);
+                    if (value && [...select.options].some(option => option.value === value)) select.value = value;
+                }}
+                if (saved.size && form.elements.push) form.elements.push.checked = saved.has("push");
+            }} catch {{}}
+        }}
         // The on-screen keyboard can shrink the visual viewport without resizing the layout.
         const viewport = window.visualViewport;
         function fitConfirmation() {{
@@ -374,7 +407,7 @@ def agents_page(agents, signed_in=False):
         if config_loaded:
             state = "Configuración cargada"
         controls = ""
-        if agents.supported and not busy:
+        if agents.supported and not (busy and task[0] == name):
             action, label, symbol, tone = ("login", "Conectar", "link", "connect") if installed else (
                 "install", "Instalar", "download", "primary")
             fields = ""
@@ -392,6 +425,8 @@ def agents_page(agents, signed_in=False):
                     enctype="multipart/form-data">
                     <label>opencode.json <input name="config" type="file" accept=".json,application/json" required></label>
                     <div class="actions">{button(label, "send")}</div></form>'''
+            if busy:
+                controls = f'<fieldset disabled aria-describedby="agent-busy">{controls}</fieldset>'
         if task and task[0] == name:
             _, action, result, link, code, terminal = task
             if result == "running":
@@ -411,20 +446,25 @@ def agents_page(agents, signed_in=False):
             else:
                 messages = {
                     "done": "Instalación completada." if action == "install" else "Inicio de sesión completado.",
-                    "failed": "La operación ha fallado. Comprueba los requisitos de instalación o login y vuelve a intentarlo.",
+                    "failed": ("La instalación ha fallado. Revisa los permisos del servidor y pulsa Instalar de nuevo."
+                               if action == "install" else "La conexión ha fallado. Pulsa Conectar de nuevo y completa la autorización."),
                     "expired": "Ha caducado el tiempo de la operación.",
                     "cancelled": "Operación cancelada.",
                 }
                 controls = f'<p class="feedback {result}" role="status" data-testid="portal.agentes.resultado">{messages[result]}</p>' + controls
         badge = "ready" if state in {"Listo", "Configuración cargada"} else "waiting" if installed else ""
         version_label = f'<span class="version">{escape(version)}</span>' if version else ""
-        cards.append(f"""<section class="card agent-card {name}" data-testid="portal.agentes.{name}">
+        cards.append(f"""<section class="card agent-card {name}" id="agent-{name}" tabindex="-1" data-testid="portal.agentes.{name}">
             <header class="panel-head"><span class="panel-mark">{icon("agents")}</span>
                 <div class="panel-title"><h2>{title}</h2><div class="agent-state">
                     <span class="badge {badge}">{escape(state)}</span>{version_label}
                 </div></div>
             </header>{controls}</section>""")
     availability = "" if agents.supported else '<p class="feedback">La gestión de agentes requiere Linux y una cuenta sin privilegios.</p>'
+    if busy:
+        active = task[0]
+        availability += (f'<p class="feedback" id="agent-busy">Las demás acciones estarán disponibles cuando termine la operación de '
+                         f'{escape(agent_tools.LABELS[active])}. <a class="help-link" href="#agent-{active}">Ver operación en curso</a></p>')
     return page("Agentes", f'{availability}<div class="agent-grid">{"".join(cards)}</div>', current="/agents", refresh=refresh, signed_in=signed_in)
 
 
@@ -441,7 +481,8 @@ def page(title, content, current=None, summary="", refresh=False, signed_in=Fals
                 {icon("power")}Cerrar sesión</button></form>'''
     navigation = "" if access else f'<nav class="navigation" aria-label="Navegación principal" data-testid="portal.navegacion">{links}</nav>'
     subtitle = f'<p class="summary">{escape(summary)}</p>' if summary else ""
-    heading = "" if access else f'<div class="page-title"><h1>{escape(title)}</h1>{subtitle}</div>'
+    shortcut = action_link("#alta", "Añadir proyecto", "plus", "primary") if current == "/" else ""
+    heading = "" if access else f'<div class="page-title"><h1>{escape(title)}</h1>{subtitle}{shortcut}</div>'
     main_class = "shell access" if access else "shell"
     mark = engine.brand_uri()
     brand = f'<img class="brand-mark" src="{mark}" alt=""><span>Workflow <strong>Board</strong></span>'

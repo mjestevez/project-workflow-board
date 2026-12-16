@@ -133,6 +133,13 @@ class BoardMobile(HttpBoard, BoardCase):
                 with self.subTest(engine=engine, width=width), self.page(browser, width) as page:
                     page.locator("#views").get_by_text("Controles").click()
                     self.assertIn("Preparando tareas", page.locator("#feed").inner_text())
+                    if width == 390:
+                        self.assertTrue(page.evaluate("$('queue-toggle').getBoundingClientRect().bottom <= innerHeight"))
+                    quota = page.locator("#quota-toggle")
+                    self.assertIn(str(page.evaluate("state.pause_at")) + " %", quota.inner_text())
+                    for expected in ("false", "true"):
+                        quota.click()
+                        page.locator(f'#quota-toggle[aria-pressed="{expected}"]').wait_for()
                     current = int(page.locator("#task-limit").inner_text())
                     page.locator("#limit-up").click()
                     page.wait_for_function("n => document.getElementById('task-limit').value == n", arg=current + 1)
@@ -187,6 +194,33 @@ class BoardMobile(HttpBoard, BoardCase):
         page.evaluate("fields => change(fields)", fields)
         page.locator('.chip[data-id="example"]').click()
         page.locator("#panel.open").wait_for()
+
+    def test_EJE_010_drawer_focus_and_graph_position(self):
+        for browser in self.engines.values():
+            with self.controlled(browser) as page:
+                page.evaluate("fields => change(fields)", REVIEW)
+                page.evaluate("window.initial = state; update({...state, features:[]}, true)")
+                page.locator('[data-view="graph"].tab').click()
+                page.evaluate("update(initial, true)")
+                card = page.locator('.chip[data-id="example"]')
+                self.assertTrue(card.evaluate("e => e.getBoundingClientRect().right <= innerWidth && e.getBoundingClientRect().left >= 0"))
+                page.locator("#graph-jump").click()
+                self.assertTrue(card.evaluate("e => e === document.activeElement"))
+                page.evaluate("$('graph').scrollLeft = 32")
+                page.locator('.tab[data-view="cards"]').click()
+                page.locator('.tab[data-view="graph"]').click()
+                self.assertEqual(page.evaluate("$('graph').scrollLeft"), 32)
+                for width in (760, 761, 1024, 1440):
+                    page.set_viewport_size({"width": width, "height": 844})
+                    card.click()
+                    page.keyboard.press("Shift+Tab")
+                    self.assertFalse(page.evaluate("!!document.activeElement.closest('main,body > header')"))
+                    page.locator("#task-operator").click()
+                    self.assertTrue(page.evaluate("$('panel').inert && $('graph').closest('main').inert"))
+                    page.keyboard.press("Escape")
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "task-operator")
+                    page.keyboard.press("Escape")
+                    self.assertTrue(card.evaluate("e => e === document.activeElement"))
 
     def test_EJE_010_detail(self):
         for engine, browser in self.engines.items():
@@ -300,6 +334,8 @@ class BoardMobile(HttpBoard, BoardCase):
                 page.locator("#bot-open").click()
                 page.locator("#bot-level").select_option("read")
                 text = page.locator("#bot-text")
+                self.assertEqual(page.evaluate("[59,3600,172800].map(n => ago(Date.now()/1000-n))"),
+                                 ["hace 59 s", "hace 1 h", "hace 2 días"])
                 text.fill("Solo para el operador")
                 page.evaluate("update({...state, bot:{...state.bot,mode:'proposal',proposal_state:'decision'}},false)")
                 self.assertEqual(text.input_value(), "")
@@ -317,6 +353,7 @@ class BoardMobile(HttpBoard, BoardCase):
                 for choice in ("0", "1"):
                     page.evaluate("""update({...state,bot:{...state.bot,request:{level:'board',action:'Pausar cola'}}},false)""")
                     self.assertIn("Pausar cola", page.locator(".request").inner_text())
+                    self.assertIn("permiso general", page.locator(".request").inner_text())
                     page.locator(f'[data-allow="{choice}"]').click()
                     page.evaluate("reply(null,{bot:{...state.bot,request:null}})")
                     self.assertEqual(page.locator("#bot-level").input_value(), "read")
