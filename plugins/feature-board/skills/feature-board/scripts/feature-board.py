@@ -1755,10 +1755,58 @@ def role_instructions(manifest, name, state):
             f"details and options. {STRING_RULE} {report}")
 
 
+# Offline fallback from Codex model/list and Claude Code initialize (2026-12-16).
+# Picker order is not a cost ranking. Only workflow profiles define savings tiers.
+CODEX_EFFORTS = EFFORTS + ("ultra", "persistent")
+CODEX_MODELS = {
+    **{name: CODEX_EFFORTS[:-1] for name in ("gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra",
+                                            "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol")},
+    "gpt-6-luna": EFFORTS, "gpt-5.6-luna": EFFORTS,
+}
+CLAUDE_MODELS = {
+    "default": "Predeterminado de la cuenta", "opus": "Opus 5.5", "sonnet": "Sonnet 5.5",
+    "fable": "Fable 5.2", "haiku": "Haiku 5.5", "claude-fable-5-1": "Fable 5.1",
+    "claude-haiku-4-5-20251001": "Haiku 4.5", "claude-sonnet-5": "Sonnet 5", "claude-opus-5": "Opus 5",
+    "claude-fable-5": "Fable 5", "claude-opus-4-8": "Opus 4.8", "claude-opus-4-7": "Opus 4.7",
+    "claude-opus-4-6": "Opus 4.6", "claude-sonnet-4-6": "Sonnet 4.6",
+}
+
+
+@lru_cache(maxsize=8)
+def cached_codex_models(path, inode, modified, size):
+    data = read_json(path)
+    entries = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        return CODEX_MODELS
+    models = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("visibility") != "list" or entry.get("supported_in_api") is False:
+            continue
+        name = entry.get("slug")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/+-]*", name):
+            continue
+        levels = entry.get("supported_reasoning_levels")
+        if isinstance(levels, list):
+            supported = [level.get("effort") for level in levels if isinstance(level, dict)]
+            models[name] = tuple(value for value in CODEX_EFFORTS if value in supported)
+        else:
+            models[name] = CODEX_MODELS.get(name, EFFORTS)
+    return models
+
+
+def codex_models(home):
+    path = home / "models_cache.json"
+    try:
+        info = path.stat()
+    except OSError:
+        return CODEX_MODELS
+    return cached_codex_models(path, info.st_ino, info.st_mtime_ns, info.st_size)
+
+
 class ModelPolicy:
     """Resolve both dimensions independently, including variants and resumed turns."""
 
-    def __init__(self, flow, executor, saved, initial=None):
+    def __init__(self, flow, executor, saved, initial=None, catalog=None):
         self.flow, self.executor = flow, executor
         profiles = {name: choices[executor] for name, choices in flow.profiles.items()
                     if choices.get(executor, {}).get("model")}
@@ -1775,24 +1823,45 @@ class ModelPolicy:
         default = self.tiers[-1] if self.tiers else self.models[0]
         effort = max((item.get("effort", "medium") for item in profiles.values()), key=EFFORTS.index, default="medium")
         self.choice = {"model": default, "effort": effort}
-        if saved.get("model") in self.models and saved.get("effort") in EFFORTS:
+        self.labels = CLAUDE_MODELS if executor == "claude" else {}
+        self.levels = {}
+        if executor == "codex":
+            self.levels = CODEX_MODELS if catalog is None else catalog
+        elif executor == "claude":
+            self.levels = {"claude-haiku-4-5-20251001": (),
+                           **{name: ("low", "medium", "high", "max")
+                              for name in ("claude-opus-4-6", "claude-sonnet-4-6")}}
+        self.models = list(dict.fromkeys([*self.labels, *self.levels, *self.models]))
+        if saved.get("model") in self.models and saved.get("effort") in CODEX_EFFORTS:
             self.choice = {key: saved[key] for key in self.choice}
+        self.choice["effort"] = self.fit(self.choice["model"], self.choice["effort"])
+
+    def efforts(self, model):
+        return self.levels.get(model, EFFORTS)
+
+    def fit(self, model, effort):
+        levels = self.efforts(model)
+        allowed = CODEX_EFFORTS[:CODEX_EFFORTS.index(effort) + 1]
+        return next((value for value in reversed(levels) if value in allowed), levels[0] if levels else effort)
 
     def view(self):
         if self.choice:
-            return {**self.choice, "boost": self.boost, "models": self.models, "efforts": EFFORTS}
+            return {**self.choice, "boost": self.boost, "models": self.models,
+                    "model_labels": self.labels, "efforts": self.efforts(self.choice["model"])}
 
     def resolve(self, profile, *, orchestrator=False):
         role = self.flow.model(profile, self.executor)
         if not self.choice:
             return role
-        if orchestrator or self.boost or not role:
-            return self.choice
         model, effort = self.choice["model"], self.choice["effort"]
-        # For an unranked custom model only the selected model is known to respect the limit.
-        if model in self.tiers and role["model"] in self.tiers[:self.tiers.index(model)]:
-            model = role["model"]
-        return {"model": model, "effort": min(effort, role.get("effort", effort), key=EFFORTS.index)}
+        if not orchestrator and not self.boost and role:
+            # Unknown ranks keep the selected model, never infer cost from a name.
+            if model in self.tiers and role["model"] in self.tiers[:self.tiers.index(model)]:
+                model = role["model"]
+            effort = min(effort, role.get("effort", effort), key=CODEX_EFFORTS.index)
+        if not self.efforts(model):
+            return {"model": model}
+        return {"model": model, "effort": self.fit(model, effort)}
 
 
 def agent_definitions(executor, manifest, state, folder, policy=None):
@@ -3503,7 +3572,8 @@ class Board:
     def model_policy(self):
         executor = self.args.executor
         saved = self.settings.get("model_settings", {}).get(executor, {})
-        return ModelPolicy(self.flow, executor, saved, self.initial_model)
+        catalog = codex_models(self.codex_home) if executor == "codex" else None
+        return ModelPolicy(self.flow, executor, saved, self.initial_model, catalog)
 
     def update_settings(self, payload):
         with self.guard:
@@ -3516,7 +3586,10 @@ class Board:
                 effort = payload.get("effort", policy.choice["effort"])
                 boost = payload.get("boost", policy.boost)
                 require(model in policy.models, "Modelo desconocido")
-                require(effort in EFFORTS, "Esfuerzo desconocido")
+                if "effort" in payload:
+                    require(effort in policy.efforts(model), "Esfuerzo no disponible para este modelo")
+                else:
+                    effort = policy.fit(model, effort)
                 require(type(boost) is bool, "Modo de agentes inválido")
                 settings["model_settings"] = {**settings.get("model_settings", {}),
                                               self.args.executor: dict(model=model, effort=effort, boost=boost)}

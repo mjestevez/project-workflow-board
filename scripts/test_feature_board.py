@@ -2183,6 +2183,38 @@ Path("repair").touch()
             board.update_settings(dict(boost=False))
         self.assertTrue(board.model_policy().boost)
 
+    def test_model_catalog_tracks_executor_and_visible_codex_cache(self):
+        board = self.board
+        policy = board.model_policy()
+        self.assertIn("gpt-6.3-astra", policy.models)
+        self.assertEqual(len(policy.models), 9)
+        board.update_settings({"model": "gpt-6.3-astra", "effort": "ultra"})
+        self.assertEqual(board.model_policy().resolve("light", orchestrator=True)["effort"], "ultra")
+        board.update_settings({"model": "gpt-6-luna"})
+        self.assertEqual(board.model_policy().choice["effort"], "max")
+        cache = board.codex_home / "models_cache.json"
+        cache.parent.mkdir(exist_ok=True)
+        cache.write_text("{", encoding="utf-8")
+        self.assertIn("gpt-6.3-astra", board.model_policy().models)
+        board_module.write_json(cache, {"models": [
+            {"slug": "new-model", "visibility": "list", "supported_reasoning_levels": [{"effort": "medium"}]},
+            {"slug": "hidden", "visibility": "hide"}, {"slug": "not-api", "visibility": "list", "supported_in_api": False},
+            {"slug": "bad value", "visibility": "list"}, None]})
+        self.assertEqual(set(board.model_policy().models), {"new-model", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"})
+        board.update_settings({"model": "new-model"})
+        self.assertEqual(board.model_policy().choice["effort"], "medium")
+        board.args.executor = "claude"
+        self.assertEqual(len(board.model_policy().models), 14)
+        board.update_settings({"model": "fable", "effort": "xhigh"})
+        board.update_settings({"model": "claude-sonnet-4-6"})
+        self.assertEqual(board.model_policy().choice["effort"], "high")
+        with self.assertRaises(board_module.WorkflowError):
+            board.update_settings({"effort": "xhigh"})
+        board.update_settings({"model": "claude-haiku-4-5-20251001", "boost": True})
+        self.assertEqual(board.model_policy().resolve("light"), {"model": "claude-haiku-4-5-20251001"})
+        board.args.executor = "codex"
+        self.assertEqual(board.model_policy().choice["model"], "new-model")
+
     def test_skill_model_and_custom_profiles(self):
         args = SimpleNamespace(**vars(self.board.args), model="gpt-6.1-terra", effort="low")
         with patch.object(board_module.Path, "cwd", return_value=self.root):

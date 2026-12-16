@@ -2514,15 +2514,19 @@ function renderModels(settings) {
   $("model-controls").hidden = !policy;
   if (!policy) return;
   const busy = settings.busy || state.bot?.busy;
-  const labels = {low:"Bajo", medium:"Medio", high:"Alto", xhigh:"Muy alto", max:"Máximo"};
+  const labels = {low:"Bajo", medium:"Medio", high:"Alto", xhigh:"Muy alto", max:"Máximo", ultra:"Ultra", persistent:"Persistente"};
   for (const name of ["model", "effort"]) {
     const select = $("agent-" + name);
     const choices = policy[name + "s"];
-    if (!select.options.length) {
-      for (const value of choices) select.add(new Option(name === "model" ? value : labels[value], value));
+    const names = name === "model" ? policy.model_labels : labels;
+    const key = JSON.stringify([choices, names]);
+    if (select.dataset.options !== key) {
+      select.dataset.options = key;
+      select.replaceChildren(...choices.map(value => new Option(names?.[value] || value, value)));
+      if (!choices.length) select.add(new Option("No disponible", ""));
     }
-    if (!savingSettings) select.value = policy[name];
-    select.disabled = busy || savingSettings;
+    if (!savingSettings) select.value = choices.length ? policy[name] : "";
+    select.disabled = !choices.length || busy || savingSettings;
   }
   $("agent-mode").setAttribute("aria-checked", policy.boost);
   $("agent-mode").disabled = busy || savingSettings;

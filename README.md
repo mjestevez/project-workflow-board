@@ -1,6 +1,6 @@
 # Workflow Board
 
-**Feature Board 1.2.0** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
+**Feature Board 1.2.1** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
 
 [![Grafo de Workflow Board con 14 tarjetas y seis agentes trabajando en el delta, el prototipo, el plan, una reparación y las validaciones funcional y visual](docs/tablero-demo.png)](docs/tablero-demo.png)
 
@@ -22,6 +22,8 @@ En **Controles → Agentes** elige el modelo y el esfuerzo del orquestador. Al a
 
 - **Ahorro** está activo por defecto. Aplica los perfiles de cada rol y limita por separado el modelo y el esfuerzo. Si eliges Terra con esfuerzo medio, un planificador que pide Sol baja a Terra y un validador que pide esfuerzo alto baja a medio. El operador conserva Luna.
 - **Boost** usa el modelo y el esfuerzo seleccionados para todos los agentes, incluido el operador del chat.
+
+El selector incluye los perfiles del flujo y los modelos del ejecutor. Codex lee los modelos visibles de `$CODEX_HOME/models_cache.json` (por defecto, `~/.codex/models_cache.json`) y recoge las actualizaciones de la CLI sin reiniciar el tablero. Si falta la caché, usa el catálogo incluido. Claude Code ofrece sus alias y versiones concretas del catálogo incluido. Ambos catálogos se verificaron el 16 de diciembre de 2026. La disponibilidad efectiva depende de la cuenta y del proveedor. Al cambiar de modelo, el esfuerzo se adapta a los niveles compatibles.
 
 Los niveles de modelo siguen los perfiles `light`, `standard` y `strong`. Si el tablero desconoce el orden entre dos modelos, usa el seleccionado. Los controles aparecen cuando hay modelos declarados para el ejecutor o la skill aporta una selección. Para definir perfiles propios, por ejemplo para OpenCode, usa `--models` con un archivo JSON que siga la estructura de `models` del manifiesto.
 

@@ -100,6 +100,42 @@ class BoardMobile(HttpBoard, BoardCase):
                     self.assertEqual(selector.locator("[aria-pressed=true]").inner_text(), "Tarjetas")
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), page.viewport_size["width"])
 
+    def test_EJE_010_model_catalog(self):
+        for browser in self.engines.values():
+            with self.page(browser, 320) as page:
+                page.locator('.tab[data-view="controls"]').click()
+                model = page.locator("#agent-model")
+                effort = page.locator("#agent-effort")
+                model.select_option("gpt-6.3-astra")
+                page.wait_for_function("() => !savingSettings && state.settings.model_settings.model === 'gpt-6.3-astra'")
+                effort.select_option("ultra")
+                page.wait_for_function("() => !savingSettings")
+                page.reload()
+                page.locator('.tab[data-view="controls"]').click()
+                self.assertEqual(model.input_value(), "gpt-6.3-astra")
+                self.assertEqual(effort.input_value(), "ultra")
+                model.select_option("gpt-6-luna")
+                page.wait_for_function("() => !savingSettings")
+                self.assertEqual(effort.input_value(), "max")
+                self.assertEqual(effort.locator('[value="ultra"]').count(), 0)
+                cache = self.board.codex_home / "models_cache.json"
+                cache.parent.mkdir(exist_ok=True)
+                board_module.write_json(cache, {"models":[{"slug":"new-model", "visibility":"list"}]})
+                model.locator('[value="new-model"]').wait_for(state="attached")
+                cache.unlink()
+                model.locator('[value="gpt-6.3-astra"]').wait_for(state="attached")
+            self.board.args.executor = "claude"
+            with self.page(browser, 390) as page:
+                page.locator('.tab[data-view="controls"]').click()
+                model = page.locator("#agent-model")
+                self.assertEqual(model.locator("option").count(), 14)
+                model.select_option(label="Fable 5.2")
+                page.wait_for_function("() => !savingSettings && state.settings.model_settings.model === 'fable'")
+                model.select_option(label="Haiku 4.5")
+                page.wait_for_function("() => !savingSettings && $('agent-effort').disabled")
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            self.board.args.executor = "codex"
+
     def test_model_controls(self):
         for engine, browser in self.engines.items():
             for width in (320, 1440):
