@@ -133,8 +133,20 @@ main { padding: 8px 24px 32px; position: relative; }
 .comparison figcaption { margin-bottom:8px; }
 .comparison img, .comparison select { width:100%; }
 .comparison iframe { height:min(48vh, 550px); }
+.visual-mode { display:flex; align-items:center; gap:12px; margin-bottom:16px; }
+.visual-mode select { width:auto; min-width:0; max-width:100%; }
+.pair-switch { display:none; }
 @media (max-width:640px) {
-  .comparison .field-grid, .comparison .pair, .review dl { grid-template-columns:minmax(0,1fr); }
+  .visual-mode select { flex:1; }
+  .pair-switch { display:flex; gap:8px; margin-top:8px; padding-block:8px; position:sticky; top:0; z-index:1; background:var(--panel); }
+  .comparison .pair { margin-top:4px; }
+  .pair-switch button { flex:1; }
+  .comparison .pair[data-side="prototype"] figure:last-child,
+  .comparison .pair[data-side="capture"] figure:first-child,
+  .comparison figcaption { display:none; }
+  .comparison .field-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .comparison .field-grid label:first-child { grid-column:1 / -1; }
+  .comparison .pair, .review dl { grid-template-columns:minmax(0,1fr); }
 }
 .review .eyebrow { font: var(--caption) var(--mono); color: var(--cyan); text-transform: uppercase; letter-spacing: .1em; }
 .review section { padding: 15px 0; border-bottom: 1px solid var(--line); }
@@ -1936,8 +1948,11 @@ function renderPanel(full) {
   $("p-title").textContent = f.title;
   $("p-sub").textContent = `${f.id} · ${LABELS[f.node]} · ${activityLabel(f)}${f.branch ? " · " + f.branch : ""}${f.external ? " · fuera del tablero" : ""}`;
   const tabs = [["summary", "Resumen"]];
-  if (f.pairs?.length) tabs.push(["compare", "Comparar"]);
-  (f.artifacts || []).forEach((a) => tabs.push(["art:" + a.id, a.label]));
+  const visuals = visualArtifacts(f);
+  for (const a of f.artifacts || []) {
+    if (!visuals.includes(a)) tabs.push(["art:" + a.id, a.label]);
+    else if (a === visuals[0]) tabs.push(["visual", visuals.some(item => item.id === "captures") ? "Comparación" : "Prototipo"]);
+  }
   if (f.branch) tabs.push(["diff", "Cambios"]);
   if (f.feed && f.feed.length) tabs.push(["agent", "Actividad"]);
   if ((f.decisions || []).length) tabs.push(["decisions", `Decisiones (${f.decisions.length})`]);
@@ -1962,7 +1977,7 @@ function renderPanel(full) {
     button.classList.toggle("on", button.dataset.tab === tab);
     button.setAttribute("aria-pressed", button.dataset.tab === tab);
   });
-  if (full || tab === "compare" || tab === "summary" || tab === "trail" || tab === "agent" || tab === "repairs" || tab === "decisions" || (tab.startsWith("art:") && $("p-body").dataset.shots !== shotsKey(f))) renderBody(f);
+  if (full || tab === "visual" || tab === "summary" || tab === "trail" || tab === "agent" || tab === "repairs" || tab === "decisions" || (tab.startsWith("art:") && $("p-body").dataset.shots !== shotsKey(f))) renderBody(f);
   renderFoot(f);
 }
 
@@ -2006,15 +2021,56 @@ function metricSection(f) {
     <dl><dt>Consumo por rol</dt><dd>${usage || "Sin datos"}${usage ? `<small>${esc(m.source)}</small>` : ""}</dd></dl></section>`;
 }
 
+function visualArtifacts(f) {
+  return (f.artifacts || []).filter(a => a.id === "prototype" || a.id === "captures");
+}
+
+function renderVisual(f, body, notice) {
+  const artifacts = visualArtifacts(f);
+  const key = JSON.stringify([f.id, artifacts, f.pairs, notice]);
+  if (body.dataset.visual === key && body.querySelector("[data-visual-content]")) return;
+  body.dataset.visual = key;
+  const modes = [];
+  if (f.pairs?.length) modes.push(["pair", "Comparar"]);
+  if (artifacts.some(a => a.id === "captures")) modes.push(["captures", "Galería completa"]);
+  if (artifacts.some(a => a.id === "prototype")) modes.push(["prototype", "Prototipo completo"]);
+  body.innerHTML = notice;
+  const show = mode => {
+    // Replace the target so a slow document cannot overwrite a newer selection.
+    const content = document.createElement("div");
+    content.dataset.visualContent = mode;
+    body.querySelector("[data-visual-content]")?.remove();
+    body.append(content);
+    if (mode === "pair") compareDelivery(f, content);
+    else renderArtifact(f, artifacts.find(a => a.id === mode), content);
+  };
+  if (modes.length > 1) {
+    body.insertAdjacentHTML("beforeend", '<label class="visual-mode">Vista<select></select></label>');
+    const select = body.querySelector(".visual-mode select");
+    for (const [value, label] of modes) select.add(new Option(label, value));
+    select.onchange = () => show(select.value);
+  }
+  show(modes[0][0]);
+}
+
 function compareDelivery(f, body) {
-  const key = JSON.stringify([f.id, f.pairs]);
-  if (body.dataset.pair === key && body.querySelector(".comparison")) return;
-  body.dataset.pair = key;
   const fields = [["screen", "pantalla", "Pantalla"], ["state", "estado", "Estado"], ["size", "tamano", "Tamaño"]];
   body.innerHTML = `<div class="comparison review"><div class="field-grid">${fields.map(([name, id, label]) =>
     `<label><span data-testid="revision.comparar.${id}">${label}</span><select name="${name}"></select></label>`).join("")}</div>
-    <div class="pair"><figure><figcaption data-testid="revision.comparar.prototipo">Prototipo</figcaption><div></div></figure>
-    <figure><figcaption data-testid="revision.comparar.captura">Captura</figcaption><img></figure></div></div>`;
+    <div class="pair-switch" role="group" aria-label="Mostrar">
+      <button class="tab on" data-side="prototype" aria-pressed="true">Prototipo</button>
+      <button class="tab" data-side="capture" aria-pressed="false">Implementación</button>
+    </div>
+    <div class="pair" data-side="prototype"><figure><figcaption data-testid="revision.comparar.prototipo">Prototipo</figcaption><div></div></figure>
+    <figure><figcaption data-testid="revision.comparar.captura">Implementación</figcaption><img></figure></div></div>`;
+  const sides = body.querySelectorAll(".pair-switch button");
+  for (const button of sides) button.onclick = () => {
+    body.querySelector(".pair").dataset.side = button.dataset.side;
+    for (const side of sides) {
+      side.classList.toggle("on", side === button);
+      side.setAttribute("aria-pressed", side === button);
+    }
+  };
   const holder = body.querySelector("figure div"), image = body.querySelector("figure img");
   const base = `/api/features/${f.id}/artifacts`;
   const update = async () => {
@@ -2037,7 +2093,7 @@ function compareDelivery(f, body) {
       const response = await fetch(api(base + "/prototype/__open__?compare=1"));
       if (!response.ok) throw Error();
       const page = await response.text();
-      if (!frame.isConnected || tab !== "compare" || selected !== f.id) return;
+      if (!frame.isConnected || selected !== f.id) return;
       const match = JSON.stringify([screen, state]).replaceAll("<", "\\u003c");
       const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
       frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="${policy}">${page}<script>
@@ -2120,6 +2176,34 @@ async function galleryImages(base, names) {
   return sources;
 }
 
+async function renderArtifact(f, a, body) {
+  const base = `/api/features/${f.id}/artifacts/${a.id}`;
+  // A page shows its own images; a folder alone shows them as a grid.
+  const shots = a.images.length && !a.file ? '<div class="shots">' + a.images.map((name) =>
+    `<figure><a href="${esc(api(`${base}/${encodeURIComponent(name)}`))}" target="_blank" rel="noopener"><img alt="${esc(name)}" src="${esc(api(`${base}/${encodeURIComponent(name)}`))}"></a><figcaption>${esc(name)}</figcaption></figure>`).join("") + "</div>" : "";
+  const key = a.id === "prototype" ? "prototipo" : a.id === "captures" ? "capturas" : "";
+  const heading = key ? `<div class="artifact-heading" data-testid="${key}.acciones.contenedor"><h3>${esc(a.label)}</h3><span data-artifact-action></span></div>` : "";
+  body.innerHTML = heading + shots;
+  if (!a.file) return;
+  const response = await fetch(api(base));
+  const text = await response.text();
+  if (!body.isConnected) return;
+  if ((response.headers.get("Content-Type") || "").startsWith("text/html")) {
+    if (key && response.ok) body.querySelector("[data-artifact-action]").innerHTML = `<a class="action primary catalog-link" data-testid="${key}.acciones.abrir" href="${esc(api(`${base}/__open__`))}" target="_blank" rel="noopener noreferrer">Abrir ${key === "prototipo" ? "prototipo" : "capturas"} en una pestaña nueva ↗</a>`;
+    // An interactive prototype runs its own script in an opaque origin, with its relative assets served by the board.
+    const sources = HOSTED && a.id === "captures" ? await galleryImages(base, a.images) : new Map();
+    if (!body.isConnected) return;
+    const local = (path) => sources.get(path) || relative(path);
+    const relative = (path) => /^(?:[a-z][a-z0-9+.-]*:|#|\/)/i.test(path) ? path : api(`${base}/${path.split("/").map(encodeURIComponent).join("/")}`);
+    const page = text.replace(/(\s(?:src|href)=)(["'])([^"']+)\2/gi, (all, attr, quote, path) => `${attr}${quote}${esc(local(path))}${quote}`)
+      .replace(/url\((["']?)([^"')]+)\1\)/gi, (all, quote, path) => `url(${quote}${local(path)}${quote})`);
+    body.insertAdjacentHTML("beforeend", `<iframe sandbox="allow-scripts" title="${esc(a.label)}"></iframe>`);
+    body.querySelector("iframe").srcdoc = page;
+  } else {
+    body.insertAdjacentHTML("beforeend", `<div class="md">${DOMPurify.sanitize(marked.parse(text))}</div>`);
+  }
+}
+
 async function renderBody(f) {
   const body = $("p-body");
   body.dataset.shots = shotsKey(f);
@@ -2145,7 +2229,7 @@ async function renderBody(f) {
     if ((notes.manual || []).length) notice += `<div class="notice diag"><b>Pruébalo tú: escenarios manuales</b>${list(notes.manual)}</div>`;
     if ((notes.deferred || []).length) notice += `<div class="notice diag"><b>Verificaciones aplazadas</b> (irán a docs/PENDING.md)${list(notes.deferred)}</div>`;
   }
-  if (tab === "compare") return compareDelivery(f, body);
+  if (tab === "visual") return renderVisual(f, body, notice);
   if (tab === "summary") {
     const key = JSON.stringify([f.id, f.stage, f.review?.kind]);
     const opened = new Set(body.dataset.review === key
@@ -2188,31 +2272,10 @@ async function renderBody(f) {
     body.innerHTML = notice + '<ol class="trail">' + f.trail.map((item) => `<li class="${item.event === "repair" ? "repair" : item.kind}"><time>${time(item.at)}</time>
       <b>${item.event === "repair" ? "⟳ " : item.kind === "back" ? "↺ " : ""}${esc(LABELS[item.node] || state.node_labels?.[item.node] || item.node)}</b>${item.reason ? `<span class="why">${esc(item.reason)}</span>` : ""}</li>`).join("") + "</ol>";
   } else if (tab.startsWith("art:")) {
-    const a = artifactOf(f), base = `/api/features/${f.id}/artifacts/${a.id}`;
-    // A page shows its own images; a folder alone shows them as a grid.
-    const shots = a.images.length && !a.file ? '<div class="shots">' + a.images.map((name) =>
-      `<figure><a href="${esc(api(`${base}/${encodeURIComponent(name)}`))}" target="_blank" rel="noopener"><img alt="${esc(name)}" src="${esc(api(`${base}/${encodeURIComponent(name)}`))}"></a><figcaption>${esc(name)}</figcaption></figure>`).join("") + "</div>" : "";
-    const key = a.id === "prototype" ? "prototipo" : a.id === "captures" ? "capturas" : "";
-    const heading = key ? `<div class="artifact-heading" data-testid="${key}.acciones.contenedor"><h3>${esc(a.label)}</h3><span data-artifact-action></span></div>` : "";
-    body.innerHTML = notice + heading + shots;
-    if (!a.file) return;
-    const response = await fetch(api(base));
-    const text = await response.text();
-    if (tab !== "art:" + a.id || selected !== f.id) return;
-    if ((response.headers.get("Content-Type") || "").startsWith("text/html")) {
-      if (key && response.ok) body.querySelector("[data-artifact-action]").innerHTML = `<a class="action primary catalog-link" data-testid="${key}.acciones.abrir" href="${esc(api(`${base}/__open__`))}" target="_blank" rel="noopener noreferrer">Abrir ${key === "prototipo" ? "prototipo" : "capturas"} en una pestaña nueva ↗</a>`;
-      // An interactive prototype runs its own script in an opaque origin, with its relative assets served by the board.
-      const sources = HOSTED && a.id === "captures" ? await galleryImages(base, a.images) : new Map();
-      if (tab !== "art:" + a.id || selected !== f.id) return;
-      const local = (path) => sources.get(path) || relative(path);
-      const relative = (path) => /^(?:[a-z][a-z0-9+.-]*:|#|\/)/i.test(path) ? path : api(`${base}/${path.split("/").map(encodeURIComponent).join("/")}`);
-      const page = text.replace(/(\s(?:src|href)=)(["'])([^"']+)\2/gi, (all, attr, quote, path) => `${attr}${quote}${esc(local(path))}${quote}`)
-        .replace(/url\((["']?)([^"')]+)\1\)/gi, (all, quote, path) => `url(${quote}${local(path)}${quote})`);
-      body.insertAdjacentHTML("beforeend", `<iframe sandbox="allow-scripts" title="${esc(a.label)}"></iframe>`);
-      body.querySelector("iframe").srcdoc = page;
-    } else {
-      body.insertAdjacentHTML("beforeend", `<div class="md">${DOMPurify.sanitize(marked.parse(text))}</div>`);
-    }
+    body.innerHTML = notice;
+    const content = document.createElement("div");
+    body.append(content);
+    return renderArtifact(f, artifactOf(f), content);
   } else {
     body.innerHTML = notice + '<p style="color:var(--muted)">Cargando diff…</p>';
     const response = await fetch(api(`/api/features/${f.id}/diff`));

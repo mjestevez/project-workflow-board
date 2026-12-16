@@ -2958,7 +2958,7 @@ class Board:
                         and pending_repair(ledger, bool(live and live["repairing"]))):
                     avatar = role["repair_avatar"]
                     repairing = True
-            review, metrics, pairs, calls = None, None, [], []
+            review, metrics, calls = None, None, []
             spent = self.spent(state["id"], calls)
             if status == "approval" and state["stage"] == "design" and state.get("path"):
                 review = proposal_review(Path(state["path"]).resolve() / folder, state.get("summary", ""))
@@ -2977,7 +2977,9 @@ class Board:
                 if evidence:
                     review = {**(review or {"kind": "delivery", "outcome": summary}), **evidence}
                 metrics = delivery_metrics(review_file(base / "workflow-timing.json", task_timing, ({}, {})), calls)
-                pairs = self.comparisons(state)
+            artifacts = self.artifacts(state)
+            visual = {item["id"] for item in artifacts}
+            pairs = self.comparisons(state) if {"prototype", "captures"} <= visual else []
             features.append({
                 "id": state["id"], "title": titles.get(state["id"], state.get("title", state["id"])),
                 "node": node, "status": status, "detail": detail, "stage": state["stage"],
@@ -2986,7 +2988,7 @@ class Board:
                 "decisions": self.decisions(state), "review_notes": state.get("review_notes") or {},
                 "gate_problems": state.get("gate_problems") or [],
                 "unrelated": state.get("unrelated", []),
-                "artifacts": self.artifacts(state),
+                "artifacts": artifacts,
                 "updated": state.get("updated", 0), "ended_at": state.get("ended_at"),
                 "trail": self.trail(state), **self.returned(state),
                 "quiet": quiet // 60 if quiet >= QUIET_AFTER else 0, "editing": editing,

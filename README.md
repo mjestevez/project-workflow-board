@@ -30,7 +30,7 @@ Antes de aprobar una propuesta, **Resumen** muestra qué se va a hacer, el alcan
 
 Antes de cerrar, **Resumen** destaca qué se ha hecho y cómo. Las comprobaciones pendientes y los problemas detectados siguen a la vista. Despliega **Cómo probarlo** o **Informe completo** para consultar las instrucciones y las evidencias disponibles. Las tareas antiguas sin secciones reconocibles conservan el resumen original.
 
-En la revisión final, **Resumen** distingue los escenarios de las suites, los fallos previos y los límites documentados. Incluye la revisión visual y los informes disponibles. **Comparar** permite elegir pantalla, estado y tamaño cuando la galería y el prototipo identifican la misma vista. Los documentos se pueden abrir por separado.
+En la revisión final, **Resumen** distingue los escenarios de las suites, los fallos previos y los límites documentados. Incluye la revisión visual y los informes disponibles. **Prototipo** pasa a llamarse **Comparación** cuando hay capturas. Si coinciden la pantalla y el estado, elige el tamaño para ver el prototipo junto a la implementación. En móvil puedes alternar entre ambos sin perder la selección. El selector **Vista** permite consultar también el prototipo y la galería completos. Si no hay coincidencias, se abre la galería.
 
 Las métricas distinguen el trabajo (incluidas las repeticiones) de las esperas y cuentan las rondas de reparación. El consumo usa los intervalos medidos por rol o, si faltan, las sesiones del ejecutor. Los totales compartidos figuran sin atribuir. La entrada ya incluye la caché. Los datos ausentes se indican como tales. Esta vista aprovecha Project Workflow 1.1.2 con contrato 10 y sigue admitiendo manifiestos del contrato 9 sin exigir estos datos.
 

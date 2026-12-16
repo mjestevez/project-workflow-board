@@ -28,7 +28,31 @@ class ArtifactBrowser(HttpBoard, BoardCase):
         return page
 
     def tab(self, page, name):
-        page.locator(f'[data-tab="art:{name}"]').click()
+        page.locator('[data-tab="visual"]').click()
+        page.get_by_role("combobox", name="Vista").select_option(name)
+
+    def test_visual_tab_tracks_available_artifacts(self):
+        page = self.start_browser(comparison="full")
+        page.evaluate("""() => {
+            const f = feature();
+            window.savedVisuals = {artifacts:f.artifacts, pairs:f.pairs};
+            f.artifacts = f.artifacts.filter(a => a.id !== 'captures');
+            f.pairs = [];
+            renderPanel(true);
+        }""")
+        visual = page.locator('[data-tab="visual"]')
+        self.assertEqual(visual.inner_text(), "Prototipo")
+        visual.click()
+        page.frame_locator("#p-body iframe").get_by_text("En pausa").wait_for()
+        page.evaluate("Object.assign(feature(), savedVisuals); renderPanel(false)")
+        self.assertEqual(visual.inner_text(), "Comparación")
+        self.assertEqual(visual.get_attribute("aria-pressed"), "true")
+        self.assertEqual(page.locator('#tabs [data-tab="compare"], #tabs [data-tab="art:captures"], #tabs [data-tab="art:prototype"]').count(), 0)
+        page.locator(".pair iframe").wait_for()
+        self.tab(page, "captures")
+        page.frame_locator("#p-body iframe").locator("img").first.wait_for()
+        self.tab(page, "prototype")
+        page.frame_locator("#p-body iframe").get_by_text("En pausa").wait_for()
 
     def test_EJE_012_pareja(self):
         page = self.start_browser(comparison="full")
@@ -47,8 +71,8 @@ class ArtifactBrowser(HttpBoard, BoardCase):
             page.set_viewport_size({"width":width, "height":900})
             page.evaluate("document.documentElement.style.zoom = " + ("2" if width == 960 else "1"))
             reachable("#p-body h3, #p-foot [data-act]")
-            page.locator('[data-tab="compare"]').press("Enter")
-            reachable(".comparison select, .comparison figcaption, #p-foot [data-act]")
+            page.locator('[data-tab="visual"]').press("Enter")
+            reachable(".visual-mode select, .comparison select, .comparison figcaption:visible, .pair-switch button:visible, #p-foot [data-act]")
             for name in ("Pantalla", "Estado", "Tamaño"):
                 select = page.get_by_role("combobox", name=name)
                 select.press({"Pantalla": "r", "Estado": "p", "Tamaño": "s"}[name])
@@ -60,12 +84,24 @@ class ArtifactBrowser(HttpBoard, BoardCase):
             page.evaluate("renderPanel(true)")
             self.assertEqual(select.input_value(), "stress")
             self.assertTrue(select.evaluate("el => el === document.activeElement"))
+            if width <= 640:
+                self.assertFalse(page.locator(".pair img").is_visible())
+                page.locator('button[data-side="capture"]').click()
+                self.assertTrue(page.locator(".pair img").is_visible())
+                self.assertFalse(page.locator(".pair iframe").is_visible())
+                page.locator('button[data-side="prototype"]').click()
+                self.assertEqual(select.input_value(), "stress")
+            else:
+                self.assertTrue(page.locator(".pair img").is_visible())
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
             page.locator('[data-tab="summary"]').click()
 
     def test_EJE_012_incompleta(self):
         page = self.start_browser(comparison="partial")
-        self.assertEqual(page.locator('[data-tab="compare"]').count(), 0)
+        self.assertEqual(page.locator('[data-tab="visual"]').inner_text(), "Comparación")
+        page.locator('[data-tab="visual"]').click()
+        self.assertEqual(page.locator(".visual-mode select").input_value(), "captures")
+        self.assertEqual(page.locator(".visual-mode option").count(), 2)
         for key in ("prototype", "captures"):
             self.tab(page, key)
             with page.expect_popup() as popup:
@@ -74,7 +110,7 @@ class ArtifactBrowser(HttpBoard, BoardCase):
 
     def test_EJE_012_aislamiento(self):
         page = self.start_browser(comparison="full")
-        page.locator('[data-tab="compare"]').click()
+        page.locator('[data-tab="visual"]').click()
         page.frame_locator(".pair iframe").locator('body[data-isolated="yes"]').wait_for()
         self.assertNotEqual(page.title(), "intrusión")
         base = "/api/features/example/artifacts/"

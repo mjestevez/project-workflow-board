@@ -51,7 +51,7 @@ def check_review(board, gallery, images):
         assert tabs[-3:] == ["decisions", "repairs", "trail"], tabs
         page.locator(".spec summary").click()
         assert page.locator(".spec details li").evaluate("li => getComputedStyle(li).display") == "list-item"
-        page.locator('[data-tab="art:captures"]').click()
+        page.locator('[data-tab="visual"]').click()
         frame = page.frame_locator("#p-body iframe")
         frame.locator("img").first.wait_for(state="attached", timeout=8000)
         widths = frame.locator("img").evaluate_all("""imgs => Promise.all(imgs.map(async img => {

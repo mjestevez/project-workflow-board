@@ -338,6 +338,16 @@ class BoardTest(HttpBoard, BoardCase):
         self.git("commit", "-m", "docs: add harness")
         self.assertIsNone(board.setup_step())
 
+    def test_comparison_available_before_delivery_approval(self):
+        self.artifact_fixture(comparison="full")
+        state = self.board.load("example")
+        state["status"] = "paused"
+        self.board.save(state)
+        self.assertEqual(len(self.view()["pairs"]), 4)
+        folder = Path(state["path"]) / "docs/features/example/screenshots"
+        (folder / "captures.html").unlink()
+        self.assertEqual(self.view()["pairs"], [])
+
     def test_EJE_011_evidencia(self):
         self.artifact_fixture()
         state = self.board.load("example")
