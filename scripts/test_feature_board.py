@@ -1564,6 +1564,7 @@ class BoardTest(HttpBoard, BoardCase):
         with patch.object(board_module, "execute", side_effect=fake):
             state = self.act("start")
             self.assertEqual((state["blocked"], self.view()["options"]), ("¿Exportar a CSV o a Excel?", ["CSV", "Excel"]))
+            self.board.update_settings({"model": "sonnet", "effort": "low", "boost": True})
             state = self.act("answer", "CSV")
         first, second = calls
         self.assertEqual((first["resume"], second["resume"]), (None, "s-1"))
@@ -1576,7 +1577,10 @@ class BoardTest(HttpBoard, BoardCase):
         args = first["agents"][0]
         self.assertEqual(sorted(json.loads(args[args.index("--agents") + 1])), sorted(self.board.flow.roles))
         self.assertTrue(first["guard"]["block_git"])
-        self.assertEqual(first["model"], self.board.flow.model(self.board.flow.orchestrator["profile"], "claude"))
+        self.assertEqual(first["model"], {"model": "opus", "effort": "high"})
+        self.assertEqual(second["model"], {"model": "sonnet", "effort": "low"})
+        for agent in json.loads(second["agents"][0][1]).values():
+            self.assertEqual((agent["model"], agent["effort"]), ("sonnet", "low"))
         self.assertEqual((state["stage"], self.view()["status"]), ("design", "approval"))
         self.assertEqual(state["orchestrator"]["session"], "s-1")
 
@@ -1908,8 +1912,10 @@ Path("repair").touch()
             self.assertIn("operator of a feature board", calls[0]["prompt"])
             self.assertIn("User: Docker no arranca", calls[0]["prompt"])
             self.assertIn("The user is looking at example", calls[0]["prompt"])
+            self.board.update_settings({"boost": True})
             bot.answer(True)
             bot.worker.join(5)
+            self.assertEqual(calls[1]["model"], {"model": "gpt-6.2-sol", "effort": "high"})
             self.assertEqual((calls[1]["level"], calls[1]["resume"]), ("full", "s1"))
             self.assertNotIn("operator of a feature board", calls[1]["prompt"])
             self.assertIn("brew install docker", calls[1]["prompt"])
@@ -2138,6 +2144,61 @@ Path("repair").touch()
         self.assertIsNone(self.board.quota_pause("example", "codex exec: syntax error"))
         with self.assertRaises(board_module.WorkflowError):
             self.board.quota_choice("example", "stop")
+
+    def test_model_settings_limit_each_dimension_and_persist_per_executor(self):
+        board = self.board
+        policy = board.model_policy()
+        self.assertEqual(policy.choice, dict(model="gpt-6.2-sol", effort="high"))
+        self.assertFalse(policy.boost)
+        self.assertEqual(policy.resolve("light"), dict(model="gpt-6-luna", effort="medium"))
+        self.assertEqual(policy.resolve("intensive"), dict(model="gpt-6.1-terra", effort="high"))
+        board.update_settings(dict(model="gpt-6.1-terra", effort="medium"))
+        policy = board.model_policy()
+        self.assertEqual(policy.resolve("strong"), policy.choice)
+        self.assertEqual(policy.resolve("intensive"), policy.choice)
+        self.assertEqual(policy.resolve("visual-light")["effort"], "low")
+        self.assertEqual(policy.resolve("light")["model"], "gpt-6-luna")
+        self.assertEqual(policy.resolve("light", orchestrator=True), policy.choice)
+        board.update_settings(dict(model="gpt-6-luna", effort="low"))
+        state = dict(path=str(self.root), branch="topic")
+        board_module.agent_definitions("codex", board.flow, state, self.root, board.model_policy())
+        for role in board.flow.roles:
+            config = (self.root / (role + ".toml")).read_text()
+            self.assertIn('model = "gpt-6-luna"', config)
+            self.assertIn('model_reasoning_effort = "low"', config)
+        board.update_settings(dict(model="gpt-6.2-sol", effort="xhigh", boost=True))
+        board.args.executor = "claude"
+        self.assertFalse(board.model_policy().boost)
+        self.assertEqual(board.model_policy().choice, dict(model="opus", effort="high"))
+        board.args.executor = "codex"
+        board.settings = board_module.read_json(board.settings_path)
+        policy = board.model_policy()
+        self.assertTrue(policy.boost)
+        for profile in board.flow.profiles:
+            self.assertEqual(policy.resolve(profile), dict(model="gpt-6.2-sol", effort="xhigh"))
+        for bad in (dict(model="bogus"), dict(effort="huge"), dict(boost=1)):
+            with self.assertRaises(board_module.WorkflowError):
+                board.update_settings(bad)
+        with patch.object(board, "busy", return_value=True), self.assertRaises(board_module.WorkflowError):
+            board.update_settings(dict(boost=False))
+        self.assertTrue(board.model_policy().boost)
+
+    def test_skill_model_and_custom_profiles(self):
+        args = SimpleNamespace(**vars(self.board.args), model="gpt-6.1-terra", effort="low")
+        with patch.object(board_module.Path, "cwd", return_value=self.root):
+            board = board_module.Board(args)
+        self.addCleanup(board.pool.shutdown)
+        policy = board.model_policy()
+        self.assertEqual(policy.resolve("light", orchestrator=True), dict(model=args.model, effort=args.effort))
+        self.assertEqual(policy.resolve("strong"), policy.choice)
+        self.assertEqual(policy.resolve("light"), dict(model="gpt-6-luna", effort="low"))
+        self.assertIsNone(board_module.ModelPolicy(board.flow, "opencode", {}).view())
+        for profile, model in (("light", "local/small"), ("strong", "local/large")):
+            board.flow.profiles[profile]["opencode"] = dict(model=model, effort="medium")
+        policy = board_module.ModelPolicy(board.flow, "opencode", dict(model="local/small", effort="low"))
+        _, agents = board_module.agent_definitions("opencode", board.flow, dict(path=".", branch="topic"),
+                                                   self.root, policy)
+        self.assertEqual({agent["model"] for agent in agents.values()}, {"local/small#low"})
 
     def test_EJE_001_native_profiles_follow_the_role_and_review_scope(self):
         flow = self.board.flow
@@ -2618,7 +2679,7 @@ class OrchestratorTest(BoardCase):
         self.assertEqual(avatar_after(launch, own), flow.roles["validator"]["avatar"])
         self.assertEqual(self.view()["model"], "sonnet · medium")
         self.assertEqual(avatar_after(back), flow.orchestrator["avatar"])
-        self.assertEqual(self.view()["model"], "haiku · medium")
+        self.assertEqual(self.view()["model"], "opus · high")
         self.assertEqual(flow.orchestrator["avatar"], "conductor")
         self.assertNotEqual(flow.roles["validator"]["avatar"], "conductor")
 
@@ -3256,6 +3317,13 @@ class ReadGuardTest(unittest.TestCase):
         board_module.permit_file(self.root / "permits", "brew  install jq").write_text("brew install jq")
         self.assertEqual(shell("brew install jq")[0], 0)
         self.assertEqual(shell("brew install jq")[0], 2)
+
+    def test_agent_launch_cannot_override_board_models(self):
+        self.config["roles"] = {"validator": {}}
+        for tool in ("spawn_agent", "Agent", "task"):
+            self.assertEqual(self.guard(tool, {"subagent_type": "validator"})[0], 0)
+            for key in ("model", "reasoning_effort"):
+                self.assertEqual(self.guard(tool, {"subagent_type": "validator", key: "override"})[0], 2)
 
     def test_TECH_each_subagent_gets_its_roles_read_limits(self):
         self.config.update(max_lines=0, deny_read=[], roles={"validator": {"max_lines": 250, "deny_read": ["*.png"]}})

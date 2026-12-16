@@ -100,6 +100,32 @@ class BoardMobile(HttpBoard, BoardCase):
                     self.assertEqual(selector.locator("[aria-pressed=true]").inner_text(), "Tarjetas")
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), page.viewport_size["width"])
 
+    def test_model_controls(self):
+        for engine, browser in self.engines.items():
+            for width in (320, 1440):
+                with self.subTest(engine=engine, width=width), self.page(browser, width) as page:
+                    page.locator('[data-view="controls"].tab').click()
+                    model, effort = page.locator("#agent-model"), page.locator("#agent-effort")
+                    switch = page.get_by_role("switch", name="Boost")
+                    self.assertEqual(switch.get_attribute("aria-checked"), "false")
+                    self.assertEqual(model.input_value(), "gpt-6.2-sol")
+                    self.assertEqual(effort.input_value(), "high")
+                    model.select_option("gpt-6-luna")
+                    effort.select_option("low")
+                    switch.click()
+                    page.locator('#agent-mode[aria-checked="true"]').wait_for()
+                    page.reload()
+                    page.locator('[data-view="controls"].tab').click()
+                    page.locator('#agent-mode[aria-checked="true"]').wait_for()
+                    self.assertEqual(model.input_value(), "gpt-6-luna")
+                    self.assertEqual(effort.input_value(), "low")
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    switch.press("Space")
+                    page.locator('#agent-mode[aria-checked="false"]').wait_for()
+                    model.select_option("gpt-6.2-sol")
+                    effort.select_option("high")
+                    page.wait_for_function("() => !savingSettings")
+
     def test_EJE_010_queue(self):
         self.overrides["example"] = dict(status="working", detail="Preparando tareas")
         for engine, browser in self.engines.items():

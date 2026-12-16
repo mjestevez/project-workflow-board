@@ -16,6 +16,15 @@ https://github.com/user-attachments/assets/4fac29a3-4aa7-4f53-baba-5613fae11d1c
 
 La música es un fragmento de [«Loopster» de Kevin MacLeod](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1800007), con volumen ajustado y fundidos, bajo licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+## Modelo y esfuerzo
+
+En **Controles → Agentes** elige el modelo y el esfuerzo del orquestador. Al abrir un tablero nuevo desde la skill, esta pasa la selección de la sesión con `--model` y `--effort`. Desde el panel, la primera apertura usa el modelo de mayor nivel y el esfuerzo más alto de la tabla del ejecutor. Con Project Workflow son `gpt-6.2-sol` u `opus` con esfuerzo alto. Puedes cambiar los ajustes cuando no haya agentes en ejecución. El tablero recuerda los cambios por proyecto y ejecutor.
+
+- **Ahorro** está activo por defecto. Aplica los perfiles de cada rol y limita por separado el modelo y el esfuerzo. Si eliges Terra con esfuerzo medio, un planificador que pide Sol baja a Terra y un validador que pide esfuerzo alto baja a medio. El operador conserva Luna.
+- **Boost** usa el modelo y el esfuerzo seleccionados para todos los agentes, incluido el operador del chat.
+
+Los niveles de modelo siguen los perfiles `light`, `standard` y `strong`. Si el tablero desconoce el orden entre dos modelos, usa el seleccionado. Los controles aparecen cuando hay modelos declarados para el ejecutor o la skill aporta una selección. Para definir perfiles propios, por ejemplo para OpenCode, usa `--models` con un archivo JSON que siga la estructura de `models` del manifiesto.
+
 ## Autonomía y cola
 
 El selector **Autonomía** usa los modos del manifiesto. Puedes cambiarlo cuando no se ejecuta ninguna etapa. Cada tarea conserva el modo con el que arrancó. Con Project Workflow puedes mantener las aprobaciones, conservar solo la revisión final o dejar que el tablero cierre tras la validación funcional independiente.

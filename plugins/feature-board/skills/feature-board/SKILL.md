@@ -11,6 +11,8 @@ The whole flow comes from the manifest that the skill publishes (`assets/workflo
 
 ## Open the board
 
+Pass the current session's selected model ID and reasoning effort as `--model <id> --effort <level>` before `open`. Use the host's actual selection, including any session overrides. If the host does not expose a value, ask the user for that value. Do not infer it from the workflow profiles or a previous session. An already running board keeps its live settings.
+
 Follow [feature-board.md](references/feature-board.md). Run [feature-board.py](scripts/feature-board.py) from the target checkout with `--workflow <skill folder>`, the project's principal branch, the agent CLI of the current host as executor and `--push` when the project's push policy pushes after final checks. Show the URL in the host's built-in browser when available, such as the Claude desktop browser pane; otherwise pass `--browser`. Give the user the URL and end the turn: the user starts items on the board, the board dispatches each stage, and the user approves on the web.
 
 On the board the board's own orchestrator drives each feature: do not run roles or orchestrate in this session while the board drives a feature.

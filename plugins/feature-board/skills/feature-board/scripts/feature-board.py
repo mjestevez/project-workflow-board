@@ -822,8 +822,8 @@ def role_environment(env=None, autonomy=None):
 
 GUARD = Path(__file__).resolve().with_name("read_guard.py")
 OPENCODE_GUARD = Path(__file__).resolve().parents[1] / "assets/opencode-guard"
-GUARDED_TOOLS = {"claude": "Read|Bash|Edit|Write|MultiEdit|NotebookEdit",
-                 "codex": "^(Bash|shell|exec_command|view_image|apply_patch)$"}
+GUARDED_TOOLS = {"claude": "Read|Bash|Edit|Write|MultiEdit|NotebookEdit|Agent|Task",
+                 "codex": "^(Bash|shell|exec_command|view_image|apply_patch|spawn_agent)$"}
 
 
 def guard_environment(env, guard, log):
@@ -1755,14 +1755,54 @@ def role_instructions(manifest, name, state):
             f"details and options. {STRING_RULE} {report}")
 
 
-def agent_definitions(executor, manifest, state, folder):
+class ModelPolicy:
+    """Resolve both dimensions independently, including variants and resumed turns."""
+
+    def __init__(self, flow, executor, saved, initial=None):
+        self.flow, self.executor = flow, executor
+        profiles = {name: choices[executor] for name, choices in flow.profiles.items()
+                    if choices.get(executor, {}).get("model")}
+        # Never rank model names lexically. Project Workflow's three tiers define the order.
+        self.tiers = list(dict.fromkeys(profiles[name]["model"] for name in ("light", "standard", "strong")
+                                        if name in profiles))
+        self.models = list(dict.fromkeys(self.tiers + [choice["model"] for choice in profiles.values()]))
+        if initial and initial["model"] not in self.models:
+            self.models.append(initial["model"])
+        self.choice = None
+        self.boost = saved.get("boost") is True
+        if not self.models:
+            return
+        default = self.tiers[-1] if self.tiers else self.models[0]
+        effort = max((item.get("effort", "medium") for item in profiles.values()), key=EFFORTS.index, default="medium")
+        self.choice = {"model": default, "effort": effort}
+        if saved.get("model") in self.models and saved.get("effort") in EFFORTS:
+            self.choice = {key: saved[key] for key in self.choice}
+
+    def view(self):
+        if self.choice:
+            return {**self.choice, "boost": self.boost, "models": self.models, "efforts": EFFORTS}
+
+    def resolve(self, profile, *, orchestrator=False):
+        role = self.flow.model(profile, self.executor)
+        if not self.choice:
+            return role
+        if orchestrator or self.boost or not role:
+            return self.choice
+        model, effort = self.choice["model"], self.choice["effort"]
+        # For an unranked custom model only the selected model is known to respect the limit.
+        if model in self.tiers and role["model"] in self.tiers[:self.tiers.index(model)]:
+            model = role["model"]
+        return {"model": model, "effort": min(effort, role.get("effort", effort), key=EFFORTS.index)}
+
+
+def agent_definitions(executor, manifest, state, folder, policy=None):
     """Each role of the manifest as a native subagent of the orchestrator's executor: (args, opencode agents).
 
     Claude takes them as --agents; Codex as agents.<name> config entries, each with a role config file written in
     folder; OpenCode as subagents in its configuration content, which execute merges into the session's."""
     args, defined = [], {}
     for name, spec in manifest.roles.items():
-        model = manifest.model(spec.get("profile"), executor)
+        model = policy.resolve(spec.get("profile")) if policy else manifest.model(spec.get("profile"), executor)
         instructions = role_instructions(manifest, name, state)
         description = f'{spec["label"]}: run it for the {name} step of the guide, one at a time, in the foreground.'
         if executor == "claude":
@@ -2431,6 +2471,11 @@ class Board:
         self.versions = deployed_versions(("skills", args.workflow), ("board", Path(__file__).parent))
         if getattr(args, "models", None):
             self.flow.override_models(args.models)
+        self.initial_model = None
+        if getattr(args, "model", None):
+            self.initial_model = {"model": args.model, "effort": args.effort}
+            self.settings["model_settings"] = {**self.settings.get("model_settings", {}),
+                                               args.executor: self.initial_model}
         self.model_view = {}
         self.codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
         # The executor's last quota reading, shared by every item, and the user's choices about it per item.
@@ -3018,6 +3063,7 @@ class Board:
                              "workflow_name": self.flow.folder.name},
                 "node_labels": {node["id"]: node["label"] for node in self.flow.nodes},
                 "settings": {**settings, "active": holding, "busy": self.busy(),
+                             "model_settings": self.model_policy().view(),
                              "queue_ready": len(self.ready_queue()),
                              "modes": {key: mode["label"] for key, mode in modes.items()}},
                 "features": features, "closing": self.closing, "quota": self.quota_view(), "pause_at": self.pause_at,
@@ -3258,7 +3304,7 @@ class Board:
     def show_actor(self, ident, spec, state):
         parent = spec is self.flow.orchestrator
         profile = (state.get("orchestrator") or {}).get("profile") if parent else None
-        model = self.flow.model(profile or spec.get("profile"), self.args.executor)
+        model = self.model_policy().resolve(profile or spec.get("profile"), orchestrator=parent)
         self.model_view[ident] = f'{model["model"]} · {model.get("effort", "")}'.rstrip(" ·") if model else None
         self.avatars[ident] = spec.get("avatar", ORCHESTRATOR_AVATAR if parent else "robot")
 
@@ -3454,9 +3500,26 @@ class Board:
 
     # Actions
 
+    def model_policy(self):
+        executor = self.args.executor
+        saved = self.settings.get("model_settings", {}).get(executor, {})
+        return ModelPolicy(self.flow, executor, saved, self.initial_model)
+
     def update_settings(self, payload):
         with self.guard:
             settings = dict(self.settings)
+            if {"model", "effort", "boost"} & payload.keys():
+                policy = self.model_policy()
+                require(policy.choice, "El ejecutor no tiene modelos configurados")
+                require(not self.busy() and not self.bot.busy(), "Espera a que terminen los agentes en ejecución")
+                model = payload.get("model", policy.choice["model"])
+                effort = payload.get("effort", policy.choice["effort"])
+                boost = payload.get("boost", policy.boost)
+                require(model in policy.models, "Modelo desconocido")
+                require(effort in EFFORTS, "Esfuerzo desconocido")
+                require(type(boost) is bool, "Modo de agentes inválido")
+                settings["model_settings"] = {**settings.get("model_settings", {}),
+                                              self.args.executor: dict(model=model, effort=effort, boost=boost)}
             if "mode" in payload:
                 require(isinstance(payload["mode"], str) and payload["mode"] in self.flow.modes,
                         "Modo de autonomía desconocido")
@@ -4074,7 +4137,8 @@ class Board:
         text = self.turn_prompt(state, event, False, adopted) if resume else prompt
         spec = self.flow.orchestrator
         profile = (info.get("profile") if resume else None) or spec.get("profile")
-        model = self.flow.model(profile, self.args.executor)
+        policy = self.model_policy()
+        model = policy.resolve(profile, orchestrator=True)
         self.model_view[ident] = f'{model["model"]} · {model.get("effort", "")}'.rstrip(" ·") if model else None
         self.roles[ident] = spec.get("label", "Orquestador")
         self.avatars[ident] = spec.get("avatar", ORCHESTRATOR_AVATAR)
@@ -4086,7 +4150,7 @@ class Board:
         began = time.time()
         timeout = max(self.args.timeout, self.flow.budgets["turn_minutes"] * 60)
         with tempfile.TemporaryDirectory() as folder:
-            agents = agent_definitions(self.args.executor, self.flow, state, folder)
+            agents = agent_definitions(self.args.executor, self.flow, state, folder, policy)
             guard["pause_dir"] = folder
             with self.guard:
                 self.pause_dirs[ident] = Path(folder)
@@ -4123,6 +4187,7 @@ class Board:
             self.save(state)
         record_metric(log, result_at=time.time(), role="orchestrator", event=event["type"], session=session,
                       resumed=bool(resume), profile=profile, model=(model or {}).get("model"), launches=launches,
+                      effort=(model or {}).get("effort"), boost=policy.boost,
                       **self.versions)
         string_fields(result, TURN_FIELDS)
         require(all(isinstance(result.get(field), str) for field in TURN_FIELDS),
@@ -4151,6 +4216,7 @@ class Board:
                        "'### Qué se ha hecho a nivel técnico'. Summarize what was delivered and how it works "
                        "in two short paragraphs covering the whole feature, including deviations. "
                        "Put checks, decisions and instructions to try it in the remaining review sections.")
+        budget += "\nLaunch only the board's named roles. Omit model and effort overrides on every launch."
         if not fresh:
             return f"Event: {event['type']}. {text}\n\n{budget}"
         guide = (flow.folder / flow.orchestrator["guide"]).as_posix()
@@ -5434,8 +5500,7 @@ class Bot:
                 "properties": properties},
                 board.root, board.args.timeout, log, "Feature board · operador", resume=chat.get("session"),
                 fields=fields, access={"level": level, "dirs": dirs},
-                model=board.flow.model(board.flow.models["operator"], board.args.executor)
-                if board.flow.models.get("operator") else None)
+                model=board.model_policy().resolve(board.flow.models.get("operator")))
             string_fields(result, fields)
             require(all(isinstance(result.get(field), str) for field in fields), "El operador devolvió un resultado inválido")
             chat = read_json(self.path(ident))
@@ -5799,6 +5864,8 @@ def open_board(args):
                    "--workflow", str(args.workflow.resolve())]
         if args.worktrees:
             options += ["--worktrees", str(args.worktrees.resolve())]
+        if args.model:
+            options += ["--model", args.model, "--effort", args.effort]
         if args.models:
             options += ["--models", str(args.models.resolve())]
         if args.portal_project:
@@ -5954,6 +6021,8 @@ def main():
     parser.add_argument("--agents", type=int, default=4, help=argparse.SUPPRESS)
     parser.add_argument("--timeout", type=int, default=3600,
                         help="Seconds an orchestrator turn may run at least (the manifest's turn budget may be longer)")
+    parser.add_argument("--model", help="Model selected in the launching session, paired with --effort")
+    parser.add_argument("--effort", choices=EFFORTS, help="Reasoning effort selected in the launching session")
     parser.add_argument("--models", type=Path,
                         help="JSON file that replaces model profiles of the manifest, with its models shape")
     parser.add_argument("--pause-at", type=int, default=PAUSE_AT,
@@ -5988,6 +6057,9 @@ def main():
         command("git", "check-ref-format", "--branch", args.base, cwd=Path.cwd())
     require(min(args.agents, args.timeout) > 0 and args.port >= 0, "Limits must be positive")
     require(args.workflow, "Pass --workflow with the folder of the skill that publishes the board manifest")
+    require((args.model is None) == (args.effort is None), "Pass --model and --effort together")
+    if args.model is not None:
+        require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/+-]*", args.model), "Invalid model identifier")
     Manifest(args.workflow)
     if args.action == "open":
         return open_board(args)

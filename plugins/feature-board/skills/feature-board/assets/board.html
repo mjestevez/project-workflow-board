@@ -13,7 +13,15 @@
 body > header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 20px 24px 8px; position: relative; }
 .board-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 h1 span { color: var(--cyan); text-shadow: 0 0 12px color-mix(in srgb, var(--cyan) 70%, transparent); }
-#queue-controls:not([hidden]) { --queue-border: color-mix(in srgb, var(--cyan) 60%, var(--panel)); display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+#model-controls:not([hidden]), #queue-controls:not([hidden]) { --queue-border: color-mix(in srgb, var(--cyan) 60%, var(--panel)); display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+#model-controls .board-setting { min-width:0; max-width:100%; }
+#model-controls select { max-width: min(100%, 30ch); }
+#model-hint { flex-basis:100%; color:var(--muted); font:var(--caption)/1.5 var(--font); }
+#agent-mode { display:flex; padding:3px; border:1px solid var(--queue-border); border-radius:999px;
+  background:var(--panel); font:var(--caption) var(--mono); color:var(--muted); cursor:pointer; }
+#agent-mode span { padding:5px 12px; border-radius:999px; }
+#agent-mode[aria-checked=false] span:first-child { color:var(--bg); background:var(--cyan); }
+#agent-mode[aria-checked=true] span:last-child { color:var(--bg); background:var(--amber); }
 .board-setting { display: inline-flex; align-items: center; gap: 7px; padding: 3px 7px 3px 10px;
   min-height: 34px; border: 1px solid var(--queue-border); border-radius: 999px;
   background: linear-gradient(120deg, #2ef2ff12, color-mix(in srgb, var(--violet) 7%, transparent)), var(--panel);
@@ -29,9 +37,9 @@ h1 span { color: var(--cyan); text-shadow: 0 0 12px color-mix(in srgb, var(--cya
   text-shadow: 0 0 9px #2ef2ff80; font-variant-numeric: tabular-nums; }
 #queue-toggle, #quota-toggle { min-height: var(--compact); padding: 4px 10px; white-space: nowrap; font: var(--caption) var(--mono); }
 #queue-toggle[data-paused="true"], #quota-toggle[data-off="true"] { border-color: color-mix(in srgb, var(--amber) 70%, var(--panel)); color: var(--amber); }
-#queue-controls :is(button, select):hover:not(:disabled) { border-color: currentColor; box-shadow: 0 0 10px #2ef2ff45; }
-#queue-controls :is(button, select):focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
-#queue-controls :disabled { opacity: .55; cursor: default; }
+:is(#model-controls, #queue-controls) :is(button, select):hover:not(:disabled) { border-color: currentColor; box-shadow: 0 0 10px #2ef2ff45; }
+:is(#model-controls, #queue-controls) :is(button, select):focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+:is(#model-controls, #queue-controls) :disabled { opacity: .55; cursor: default; }
 .action.power { border-color: color-mix(in srgb, var(--red) 85%, var(--panel)); }
 #queue-state { color: var(--muted); font: var(--caption) var(--mono); overflow-wrap: anywhere; }
 #queue-state[data-error="true"] { color: var(--amber); }
@@ -319,10 +327,10 @@ body > header, main { padding-inline: var(--gutter); overflow-wrap: anywhere; }
 #controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 #controls > * { min-width: 0; max-width: 100%; }
 #controls .feed { flex: 1 0 100%; margin: 0; order: 4; }
-#controls :is(.project-info, #queue-controls) h2 { margin: 0; font-size: var(--heading); }
-body:not([data-view="controls"]) #controls > :is(.project-info, #queue-controls) h2 { display: none; }
+#controls :is(.project-info, #model-controls, #queue-controls) h2 { margin: 0; font-size: var(--heading); }
+body:not([data-view="controls"]) #controls > :is(.project-info, #model-controls, #queue-controls) h2 { display: none; }
 body[data-view="controls"] #controls { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; max-width: 760px; }
-body[data-view="controls"] #controls > :is(.project-info, #queue-controls, .feed) {
+body[data-view="controls"] #controls > :is(.project-info, #model-controls, #queue-controls, .feed) {
   order: 0; width: 100%; padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card);
 }
 body[data-view="controls"] #controls h2 { flex-basis: 100%; }
@@ -345,6 +353,9 @@ body > .version { position: static; margin: 0 var(--gutter) 0 auto; padding-bott
   #views .tab, #controls :is(select, button), .bot-open, .board-actions .action { min-height: 44px; }
   .board-setting { flex-wrap: wrap; width: 100%; border-radius: var(--radius-card); padding: 8px; gap: 6px; }
   .board-setting select { width: 100%; font-size: 16px; border-radius: var(--radius-control); border-color: var(--cyan); }
+  #agent-mode { width:100%; align-items:stretch; font-size:var(--label); }
+  #agent-mode span { flex:1; align-content:center; }
+  #model-controls select { max-width:100%; }
   #task-limit-label { flex: 1 1 110px; }
   #queue-toggle, #quota-toggle { white-space: normal; font-size: var(--label); }
 }
@@ -458,6 +469,15 @@ body > .version { position: static; margin: 0 var(--gutter) 0 auto; padding-bott
       <span class="pill" id="quota" hidden title="Cuota que le queda al ejecutor en cada ventana: el tablero pausa las sesiones cuando queda poca">cuota restante <b id="quota-v">…</b></span>
     </section>
     <section class="feed" id="feed" data-testid="tablero.controles.actividad"><h2>Actividad</h2></section>
+    <section id="model-controls" aria-labelledby="model-title" hidden>
+      <h2 id="model-title">Agentes</h2>
+      <label class="board-setting">Modelo <select id="agent-model"></select></label>
+      <label class="board-setting">Esfuerzo <select id="agent-effort"></select></label>
+      <button id="agent-mode" type="button" role="switch" aria-label="Boost" aria-checked="false" aria-describedby="model-hint">
+        <span>Ahorro</span><span>Boost</span>
+      </button>
+      <span id="model-hint"></span>
+    </section>
     <div id="queue-controls" data-testid="tablero.controles.cola" hidden>
       <h2>Cola</h2>
       <label class="board-setting">Autonomía <select id="autonomy"></select></label>
@@ -2449,9 +2469,36 @@ async function changeSettings(payload) {
   }
 }
 
+function renderModels(settings) {
+  const policy = settings.model_settings;
+  $("model-controls").hidden = !policy;
+  if (!policy) return;
+  const busy = settings.busy || state.bot?.busy;
+  const labels = {low:"Bajo", medium:"Medio", high:"Alto", xhigh:"Muy alto", max:"Máximo"};
+  for (const name of ["model", "effort"]) {
+    const select = $("agent-" + name);
+    const choices = policy[name + "s"];
+    if (!select.options.length) {
+      for (const value of choices) select.add(new Option(name === "model" ? value : labels[value], value));
+    }
+    if (!savingSettings) select.value = policy[name];
+    select.disabled = busy || savingSettings;
+  }
+  $("agent-mode").setAttribute("aria-checked", policy.boost);
+  $("agent-mode").disabled = busy || savingSettings;
+  $("model-hint").textContent = busy ? "Puedes cambiar estos ajustes cuando terminen los agentes en ejecución."
+    : policy.boost ? "Todos los agentes usan el modelo y el esfuerzo seleccionados."
+    : "El orquestador usa esta selección. Cada agente sigue su perfil sin superar ninguno de los dos límites.";
+}
+
+$("agent-model").onchange = e => changeSettings({model: e.target.value});
+$("agent-effort").onchange = e => changeSettings({effort: e.target.value});
+$("agent-mode").onclick = () => changeSettings({boost: !state.settings.model_settings.boost});
+
 function renderSettings() {
   const settings = state.settings;
   if (!settings) return;
+  renderModels(settings);
   $("queue-controls").hidden = false;
   const mode = $("autonomy"), limit = $("task-limit"), toggle = $("queue-toggle");
   if (!mode.options.length) {

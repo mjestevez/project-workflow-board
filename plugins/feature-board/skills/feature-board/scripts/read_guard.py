@@ -263,6 +263,9 @@ class Guard:
         tool = (tool or "").lower()
         if not isinstance(tool_input, dict):
             return None
+        if tool in {"agent", "task", "spawn_agent"} and self.config.get("roles"):
+            if any(tool_input.get(key) for key in ("model", "effort", "reasoning_effort", "model_reasoning_effort")):
+                return "The board sets each role's model and effort. Launch the named role without overrides."
         if tool in READ_TOOLS:
             return self.read_tool(tool_input)
         if tool in WRITE_TOOLS and self.config.get("protected"):
