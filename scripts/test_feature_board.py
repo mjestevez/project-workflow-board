@@ -2950,28 +2950,6 @@ class StoreAndRunTest(HttpBoard, BoardCase):
 
 
 class VerificationAttemptsTest(unittest.TestCase):
-    def test_CON_005_report_records_case_results_without_inheriting_the_outer_report(self):
-        suite = """
-import gate_report, os, unittest
-class Cases(unittest.TestCase):
-    def passed(self):
-        self.assertNotIn("PROJECT_WORKFLOW_GATE_REPORT", os.environ)
-    def skipped(self):
-        self.skipTest("not available")
-    def failed(self):
-        self.fail("expected failure")
-gate_report.main()
-"""
-        with tempfile.TemporaryDirectory() as folder:
-            report = Path(folder) / "cases.jsonl"
-            run = subprocess.run([sys.executable, "-B", "-c", suite, "Cases.passed", "Cases.skipped", "Cases.failed"],
-                                 cwd=Path(__file__).parent, capture_output=True, text=True,
-                                 env={**os.environ, "PROJECT_WORKFLOW_GATE_REPORT": str(report)})
-            self.assertEqual(run.returncode, 1, run.stderr)
-            self.assertEqual([json.loads(line) for line in report.read_text().splitlines()],
-                             [{"environment": "python", "test": name, "status": name}
-                              for name in ("passed", "skipped", "failed")])
-
     def test_TECH_old_partial_and_jsonl_attempts_get_an_explicit_outcome(self):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
@@ -3583,5 +3561,4 @@ class CliAdapterTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    import gate_report
-    gate_report.main()
+    unittest.main()

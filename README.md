@@ -8,11 +8,11 @@
 
 ## Demo de Workflow Board
 
-En 1 min 29 s, sigue la creación de [Órbita](examples/orbita), un temporizador de concentración, desde el brief hasta la prueba de la web terminada.
+En 1 min 29 s, sigue la creación de Órbita, un temporizador de concentración, desde el brief hasta la prueba de la web terminada.
 
 https://github.com/user-attachments/assets/4fac29a3-4aa7-4f53-baba-5613fae11d1c
 
-[Explorar el proyecto y ejecutar Órbita](examples/orbita#probar-la-aplicación) · [Descargar el vídeo en MP4](docs/workflow-board-demo.mp4)
+[Descargar el vídeo en MP4](docs/workflow-board-demo.mp4)
 
 La música es un fragmento de [«Loopster» de Kevin MacLeod](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1800007), con volumen ajustado y fundidos, bajo licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
@@ -292,14 +292,25 @@ El modo local sigue disponible desde la skill y desde la CLI. En modo servidor, 
 
 ## Pruebas
 
-El [harness](AGENTS.md) reúne el brief, las especificaciones vigentes y el flujo de trabajo para contribuir al Board. Ejecuta `bash init.sh` para lanzar las dos suites y consulta [ENVIRONMENT.md](ENVIRONMENT.md) para configurar la skill de referencia.
+Puedes desarrollar el Board directamente con Git y Python. Las pruebas de integración usan el manifiesto y los scripts de Project Workflow. Crean repositorios temporales, simulan las sesiones de agente y no requieren Docker ni iniciar un agente.
 
-Indica a la suite la ruta de un checkout compatible de Project Workflow. Las pruebas crean repositorios temporales y simulan las sesiones del agente.
+Desde la raíz, ajusta la ruta si tienes Project Workflow en otra carpeta.
 
 ```bash
-python -B scripts/test_feature_board.py /ruta/project-workflow-skills/plugins/project-workflow/skills/feature-flow
-python -B scripts/test_board_server.py /ruta/project-workflow-skills/plugins/project-workflow/skills/feature-flow
+export FEATURE_FLOW_DIR="$PWD/../project-workflow-skills/plugins/project-workflow/skills/feature-flow"
+python3 -B scripts/test_feature_board.py "$FEATURE_FLOW_DIR"
+python3 -B scripts/test_board_server.py "$FEATURE_FLOW_DIR"
 ```
+
+Para las pruebas móviles, instala Playwright en un entorno virtual con `python3 -m pip install playwright` y descarga los navegadores con `python3 -m playwright install chromium webkit`. Con la variable anterior definida, ejecuta las suites o genera capturas en una carpeta temporal.
+
+```bash
+python3 -B scripts/test_portal_mobile.py
+python3 -B scripts/test_board_mobile.py
+python3 -B scripts/dump_portal_screens.py scripts/fixtures/board-mobile.json --output "$(mktemp -d)"
+```
+
+Para consultar el catálogo visual sin conexión, ejecuta `python3 -B scripts/render_ui_catalog.py > /tmp/workflow-board-ui.html` y abre el HTML en el navegador.
 
 ## Galería del equipo
 

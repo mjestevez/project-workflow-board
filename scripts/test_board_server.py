@@ -640,5 +640,4 @@ class AgentCommandsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     WORKFLOW = Path(sys.argv.pop(1)).resolve()
-    import gate_report
-    gate_report.main()
+    unittest.main()

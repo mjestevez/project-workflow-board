@@ -1,7 +1,4 @@
-"""Dump the portal's screens for a feature's visual review, against a temporary HTTPS instance.
-
-The script is the same for every feature: what to capture lives in the feature's `screens.json`, which the implementer
-prepares for the visual validator:
+"""Capture portal or board views from a JSON file using a temporary server.
 
     {"sizes": ["default", "stress", "desktop"],
      "frames": [{"frame": "navegacion-portal/hover", "steps": [{"login": "ok"}, {"hover": "portal.navegacion.salir"}]}]}
@@ -171,7 +168,7 @@ def run_steps(page, origin, steps, password):
         elif "mouse" in step:
             page.mouse.move(*step["mouse"])
         else:
-            raise ValueError(f"Paso desconocido en screens.json: {step}")
+            raise ValueError(f"Paso desconocido en el plan: {step}")
 
 
 @contextmanager
@@ -281,15 +278,15 @@ def capture(browser, root, output, index, frame, size, width, fixtures, height=9
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("feature")
+    parser.add_argument("plan", type=Path, help="archivo JSON con las vistas")
+    parser.add_argument("--output", type=Path, default=Path("screenshots"))
     parser.add_argument("--frame", help="solo este marco (pantalla/estado)")
     parser.add_argument("--size", help="solo este tamaño")
     args = parser.parse_args()
-    folder = ROOT / "docs" / "features" / args.feature
     try:
-        plan = json.loads((folder / "screens.json").read_text(encoding="utf-8"))
+        plan = json.loads(args.plan.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
-        parser.exit(2, f"Falta o no se puede leer {folder / 'screens.json'}: {error}\n")
+        parser.exit(2, f"No se puede leer {args.plan}: {error}\n")
     widths = {**SIZES, **plan.get("widths", {})}
     sizes = plan.get("sizes") or ["default", "stress"]
     unknown = [size for size in sizes if size not in widths]
@@ -298,17 +295,17 @@ def main():
     frames = [(index, frame) for index, frame in enumerate(plan.get("frames", []), 1)
               if not args.frame or frame["frame"] == args.frame]
     if not frames:
-        parser.error(f"Ningún marco de screens.json coincide con {args.frame or 'nada'}.")
+        parser.error(f"Ningún marco del plan coincide con {args.frame or 'nada'}.")
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        parser.exit(2, "Instala Playwright según ENVIRONMENT.md para ejecutar el screen dump.\n")
+        parser.exit(2, "Instala Playwright según el README para ejecutar el screen dump.\n")
     with sync_playwright() as playwright, tempfile.TemporaryDirectory() as directory:
         browser = playwright.chromium.launch(executable_path=os.environ.get("PORTAL_CHROMIUM"))
         try:
             for index, frame in frames:
                 for size in ([args.size] if args.size else sizes):
-                    capture(browser, directory, folder / "screenshots", index, frame, size, widths[size],
+                    capture(browser, directory, args.output, index, frame, size, widths[size],
                             plan.get("fixtures", {}), plan.get("heights", {}).get(size, 900))
         finally:
             browser.close()

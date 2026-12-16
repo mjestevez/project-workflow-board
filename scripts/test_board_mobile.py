@@ -15,9 +15,7 @@ sys.argv.insert(1, os.environ.get("FEATURE_FLOW_DIR", "../project-workflow-skill
 from test_feature_board import BoardCase, HttpBoard, INDEX, board_module
 from dump_portal_screens import board_fixture, run_steps
 
-FEATURES = Path(__file__).resolve().parents[1] / "docs/features"
-SCREENS = next(path for path in (FEATURES / "tablero-movil/screens.json",
-                                FEATURES / "archive/tablero-movil/screens.json") if path.exists())
+SCREENS = Path(__file__).resolve().parent / "fixtures/board-mobile.json"
 PLAN = json.loads(SCREENS.read_text(encoding="utf-8"))
 REVIEW = PLAN["fixtures"]["mixed"]["features"]["example"]
 PERMISSION = PLAN["fixtures"]["permission"]["features"]["example"]

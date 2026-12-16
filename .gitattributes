@@ -1,3 +1,2 @@
 scripts/workflow-board-install text eol=lf
-init.sh text eol=lf
 examples/start-local.sh text eol=lf
