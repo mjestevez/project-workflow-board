@@ -2,6 +2,35 @@
 
 - Id: `restaurar-scroll-conversacion-propuesta`
 
+<!-- project-workflow:archive-v1 -->
+## Resumen del cierre
+
+**Cerrada** · 2026-12-12
+
+- Validación funcional — Aprobada
+- Revisión visual — Aprobada
+- Escenarios con éxito automático sobre el total — 5 de 5
+- Escenarios manuales — 0
+- Hallazgos abiertos — 0
+- Aplazados — 0
+- Decisiones — 4
+
+[Alcance](#alcance-acordado) · [Plan](plan.md) · [Decisiones](decisions.jsonl) · [Validación](validation.md) · [Revisión visual](visual-review.md) · [Escenarios](verification-plan.json) · [Resultados](verification-validator.json) · [Hallazgos](handoff-ledger.json) · [Progreso](progress.md)
+
+<!-- project-workflow:metrics-v1 -->
+### Métricas
+
+- Validación funcional aprobada con limitaciones
+- Suites complementarias — Sin datos estructurados. Consultar el informe de validación.
+- Entregas — 3 · Reparaciones funcionales — 0 · Visuales — 1 · Hallazgos recurrentes — 0
+- Verificaciones — 12 · Reintentos sobre el mismo candidato — 1
+- Tiempos de fase — Sin datos
+
+### Limitaciones
+
+- Fallos conocidos — `__main__.BoardTest.test_TECH_the_planner_launched_again_shows_on_the_plan`
+- [Consultar informe de validación](validation.md#notes)
+
 ## Resumen
 
 Corregir la regresión para que el historial de la conversación se desplace dentro de su propia área y la caja de chat y sus botones permanezcan abajo, fuera del scroll.

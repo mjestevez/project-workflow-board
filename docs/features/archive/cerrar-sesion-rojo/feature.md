@@ -2,6 +2,36 @@
 
 - Id: `cerrar-sesion-rojo`
 
+<!-- project-workflow:archive-v1 -->
+## Resumen del cierre
+
+**Cerrada** · 2026-12-12
+
+- Validación funcional — Aprobada
+- Revisión visual — Aprobada
+- Escenarios con éxito automático sobre el total — 5 de 7
+- Escenarios manuales — 2
+- Hallazgos abiertos — 0
+- Aplazados — 0
+- Decisiones — 6
+
+[Alcance](#alcance-acordado) · [Plan](plan.md) · [Decisiones](decisions.jsonl) · [Validación](validation.md) · [Revisión visual](visual-review.md) · [Escenarios](verification-plan.json) · [Resultados](verification-validator.json) · [Hallazgos](handoff-ledger.json) · [Progreso](progress.md)
+
+<!-- project-workflow:metrics-v1 -->
+### Métricas
+
+- Validación funcional aprobada con limitaciones
+- Suites complementarias — Sin datos estructurados. Consultar el informe de validación.
+- Entregas — 2 · Reparaciones funcionales — 0 · Visuales — 1 · Hallazgos recurrentes — 0
+- Verificaciones — 9 · Reintentos sobre el mismo candidato — 1
+- Tiempos de fase — Sin datos
+
+### Limitaciones
+
+- Comprobación manual — `estados-visuales`, `aspecto-real`
+- Fallos conocidos — `__main__.BoardTest.test_TECH_the_planner_launched_again_shows_on_the_plan`
+- [Consultar informe de validación](validation.md)
+
 ## Resumen
 
 Mostrar el botón Cerrar sesión de la navegación del portal en rojo, con el mismo estilo que el botón Cerrar tablero del tablero, para diferenciarlo de las pestañas.

@@ -2,6 +2,33 @@
 
 - Id: `tablero-movil`
 
+<!-- project-workflow:archive-v1 -->
+## Resumen del cierre
+
+**Cerrada** · 2026-12-13
+
+- Validación funcional — Aprobada
+- Revisión visual — Aprobada
+- Escenarios con éxito automático sobre el total — 9 de 9
+- Escenarios manuales — 0
+- Hallazgos abiertos — 0
+- Aplazados — 0
+- Decisiones — 1
+
+[Alcance](#agreed-scope) · [Plan](plan.md) · [Decisiones](decisions.jsonl) · [Validación](validation.md) · [Revisión visual](visual-review.md) · [Escenarios](verification-plan.json) · [Resultados](verification-validator.json) · [Hallazgos](handoff-ledger.json) · [Progreso](progress.md)
+
+<!-- project-workflow:metrics-v1 -->
+### Métricas
+
+- Suites complementarias — Sin datos estructurados. Consultar el informe de validación.
+- Entregas — 2 · Reparaciones funcionales — 0 · Visuales — 1 · Hallazgos recurrentes — 0
+- Verificaciones — 6 · Reintentos sobre el mismo candidato — 0
+- Tiempos de fase — Sin datos
+
+### Limitaciones
+
+- [Consultar informe de validación](validation.md#notes)
+
 ## Summary
 
 Seguir y operar tareas desde el móvil desde la webapp instalada y el navegador.

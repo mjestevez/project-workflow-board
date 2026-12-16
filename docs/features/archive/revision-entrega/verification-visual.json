@@ -1,0 +1,78 @@
+{
+  "tree": "fdce1c74db12d9fe3d27903abc206af266cc8835",
+  "environment_key": "b3e2e79c408cff4409e3cdf732e626d3d8cabb55e353f2832e9f833152127133",
+  "revision": "952ca874ca5d269fe724397ad507d526d37b7de02bd3f1b61df782e7da985f34",
+  "plan": "a29975682132187342edb16a2b59a6a1019772e8720e3b7ccafbd14f0215c813",
+  "partial": false,
+  "prototype": "ff7ddd7f23028c740b2edd596f932827f0e0cbba89438e1f3a05aead0004f92c",
+  "actor": "visual",
+  "results": {},
+  "dumps": {
+    "01-revision-resumen-desktop.json": {
+      "json": "13698a0408eedf11e52f6698a122d7137ef8a760bb7e9a4b3c4ea211270a52ca",
+      "png": "fc0d30cff9ac7c666e7d9ac353b4823f5ae51d63038d461eaffde8090c8f211c",
+      "tree": "fdce1c74db12d9fe3d27903abc206af266cc8835"
+    },
+    "01-revision-resumen-large-text.json": {
+      "json": "96d587a501b3250a2a0a9897f7d9d9165063bf0e3b87e97082df818e1a4f860b",
+      "png": "30406c1d3aeee5e0adaf29bec16f6f28f029fb962d0da158f8c3d335b99c3512",
+      "tree": "fdce1c74db12d9fe3d27903abc206af266cc8835"
+    },
+    "01-revision-resumen-stress.json": {
+      "json": "66961d03bfcdbfd6a08a09f6dbd16668f244e78967d194ab0af0c87f9330b4ba",
+      "png": "05cd2b240ec4149798646184136153ca4ec04a8e92570271bb01726c15331f78",
+      "tree": "fdce1c74db12d9fe3d27903abc206af266cc8835"
+    },
+    "01-revision-resumen.json": {
+      "json": "1dcf99ab03134ad99df3338b3095c2185f0dadb5fe63bb9312c8d681cdb4670b",
+      "png": "26a64302b71d8a6f97ee79b95ca94164dd2ea6ba66ae76aa3e7eafb205234e66",
+      "tree": "fdce1c74db12d9fe3d27903abc206af266cc8835"
+    },
+    "02-revision-comparacion-desktop.json": {
+      "json": "1f5a71cf70a457b22d9427b8d4720d98a1d2040363c44cf19a878816ff9eac36",
+      "png": "12531b11eff7c7fa1800a39763eb6cef98c5697ab0f6d9e4437eec8b765bd148",
+      "tree": "fdce1c74db12d9fe3d27903abc206af266cc8835"
+    },
+    "02-revision-comparacion-large-text.json": {
+      "json": "cec68c60f392a3af6b6dc247d9fe0b96c39082e2428dbf67259a8e6fb8778437",
+      "png": "fcf04bd6febc1584fb8c55f3c5ef4362c6d26ef0b4a3cbfb3f342b810fda220e",
+      "tree": "fdce1c74db12d9fe3d27903abc206af266cc8835"
+    },
+    "02-revision-comparacion-stress.json": {
+      "json": "abbf43fffb3fd35521c6cb143dd74865d93c5c3cb2862e46159d4d161669c10d",
+      "png": "0d8ca853de8ad17df07e1372ae6766b98d45c67e650a8e4b6207ea21d2550cd9",
+      "tree": "fdce1c74db12d9fe3d27903abc206af266cc8835"
+    },
+    "02-revision-comparacion.json": {
+      "json": "907f0853243f6c85dc234134125707c394424353ae68693d1142c99323680340",
+      "png": "e52488e5acdd5fe9b849f5c0b0f5776be99ab5f9f1f9eb264731e8d54c56a10f",
+      "tree": "fdce1c74db12d9fe3d27903abc206af266cc8835"
+    },
+    "03-revision-parcial-desktop.json": {
+      "json": "dfb5495500309cb0dd35fa97b4e175414d57be7cb378e348c18b402aff4597a0",
+      "png": "c78787b0d077b43df2761419b275f9f2c5e6338e65f563104cdb800db420eed1",
+      "tree": "fdce1c74db12d9fe3d27903abc206af266cc8835"
+    },
+    "03-revision-parcial-large-text.json": {
+      "json": "cf1580c62d8548a35d1e868112a7f576810877d3fd64eb80adf61253eda9695a",
+      "png": "79780f2114b2cafa8ce3a2b4e3700926872694b916441c631b20ef3e3ea1d048",
+      "tree": "fdce1c74db12d9fe3d27903abc206af266cc8835"
+    },
+    "03-revision-parcial-stress.json": {
+      "json": "07b1b991d34846d9c82d79925b43bc94d5876ba0fa6452ef9458a261a5fe0ea6",
+      "png": "bc813a3bd5d041c27765558377caa8135cb2857789cf776e5ef2bb4ee3c23f93",
+      "tree": "fdce1c74db12d9fe3d27903abc206af266cc8835"
+    },
+    "03-revision-parcial.json": {
+      "json": "a13eeb8d0e58d36c5ddc2624cc7520a07da35e45da454907a33208ac7a56ea26",
+      "png": "524d1e896c5004f2f0c72c3ea2f0c74b98efcf3fa655c4436252accd021544d2",
+      "tree": "fdce1c74db12d9fe3d27903abc206af266cc8835"
+    }
+  },
+  "gate": false,
+  "gates": {},
+  "passed": true,
+  "known_failures": [],
+  "at": 1797432313.9462469,
+  "findings": []
+}

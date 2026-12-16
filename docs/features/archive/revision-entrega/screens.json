@@ -1,0 +1,133 @@
+{
+  "heights": {"stress": 1800, "large-text": 3400},
+  "sizes": [
+    "default",
+    "stress",
+    "desktop",
+    "large-text"
+  ],
+  "frames": [
+    {
+      "frame": "revision/resumen",
+      "fixture": "full",
+      "steps": [
+        {
+          "click_selector": ".chip[data-id=\"example\"]"
+        },
+        {
+          "wait": "revision.metricas.titulo"
+        }
+      ]
+    },
+    {
+      "frame": "revision/comparacion",
+      "fixture": "full",
+      "steps": [
+        {
+          "click_selector": ".chip[data-id=\"example\"]"
+        },
+        {
+          "click_selector": "[data-tab=\"compare\"]"
+        },
+        {
+          "wait": "revision.comparar.captura"
+        }
+      ]
+    },
+    {
+      "frame": "revision/parcial",
+      "fixture": "partial",
+      "steps": [
+        {
+          "click_selector": ".chip[data-id=\"example\"]"
+        },
+        {
+          "wait": "revision.metricas.titulo"
+        }
+      ]
+    }
+  ],
+  "fixtures": {
+    "full": {
+      "artifacts": {
+        "comparison": "full"
+      },
+      "features": {
+        "example": {
+          "title": "Guardar el temporizador",
+          "review": {
+            "kind": "delivery",
+            "outcome": "Al volver a abrir la página, el temporizador sigue donde lo dejaste.",
+            "approach": "La pausa y el tiempo restante se guardan en el navegador.",
+            "try": "Pausa el reloj y recarga.",
+            "tests": {
+              "Escenarios": "2 de 2 superados · Pausar y reanudar tras recargar.",
+              "Suites": "Temporizador · 12 correctas. Interfaz · 1 fallo previo.",
+              "Fallos previos": "El tema claro pierde el contraste al imprimir.",
+              "Límites": "Solo se probó en Chromium."
+            },
+            "visual": {
+              "Fidelidad": "Se conservan el orden y el tamaño del reloj.",
+              "Adaptaciones": "En móvil, los botones se apilan.",
+              "Pendientes": "Revisar el contraste en impresión."
+            }
+          },
+          "summary": "El reloj conserva el tiempo restante al recargar la página.",
+          "repairs": 1,
+          "metrics": {
+            "work": 1080,
+            "wait": 420,
+            "roles": {
+              "implementer": {
+                "tokens": 12400
+              },
+              "validator": {
+                "tokens": 3800
+              }
+            },
+            "source": "Intervalos del flujo"
+          },
+          "review_notes": {
+            "problems": []
+          }
+        }
+      }
+    },
+    "partial": {
+      "artifacts": {
+        "comparison": "partial"
+      },
+      "features": {
+        "example": {
+          "title": "Guardar el temporizador",
+          "review": {
+            "kind": "delivery",
+            "outcome": "Al volver a abrir la página, el temporizador sigue donde lo dejaste.",
+            "approach": "La pausa y el tiempo restante se guardan en el navegador.",
+            "try": "Pausa el reloj y recarga."
+          },
+          "summary": "El reloj conserva el tiempo restante al recargar la página.",
+          "repairs": 0,
+          "metrics": {
+            "work": 1080,
+            "wait": null,
+            "roles": {
+              "implementer": {
+                "tokens": 12400
+              },
+              "validator": {
+                "tokens": null
+              }
+            },
+            "source": "Intervalos del flujo"
+          },
+          "review_notes": {
+            "problems": [
+              "Falta el informe visual."
+            ]
+          }
+        }
+      }
+    }
+  }
+}

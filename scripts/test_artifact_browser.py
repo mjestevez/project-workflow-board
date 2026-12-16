@@ -13,8 +13,8 @@ from dump_portal_screens import serve, submit
 
 
 class ArtifactBrowser(HttpBoard, BoardCase):
-    def start_browser(self, prototype=True, captures=True):
-        self.artifact_fixture(prototype, captures)
+    def start_browser(self, prototype=True, captures=True, comparison=None):
+        self.artifact_fixture(prototype, captures, comparison)
         self.serve()
         pw = sync_playwright().start()
         self.addCleanup(pw.stop)
@@ -29,6 +29,57 @@ class ArtifactBrowser(HttpBoard, BoardCase):
 
     def tab(self, page, name):
         page.locator(f'[data-tab="art:{name}"]').click()
+
+    def test_EJE_012_pareja(self):
+        page = self.start_browser(comparison="full")
+        for text in ("Prueba de recarga", "Orden correcto", "18 min", "12.400 tokens"):
+            self.assertIn(text, page.locator("#p-body").inner_text())
+        def reachable(selector):
+            for item in page.locator(selector).all():
+                item.scroll_into_view_if_needed()
+                self.assertTrue(item.evaluate("""el => {
+                    const {x,y,width,height} = el.getBoundingClientRect();
+                    return x >= 0 && x+width <= innerWidth+1 && y >= 0 && y+height <= innerHeight+1
+                      && el.contains(document.elementFromPoint(x+width/2,y+height/2));
+                }"""), item.inner_text())
+
+        for width in (390, 639, 641, 1440, 960):
+            page.set_viewport_size({"width":width, "height":900})
+            page.evaluate("document.documentElement.style.zoom = " + ("2" if width == 960 else "1"))
+            reachable("#p-body h3, #p-foot [data-act]")
+            page.locator('[data-tab="compare"]').press("Enter")
+            reachable(".comparison select, .comparison figcaption, #p-foot [data-act]")
+            for name in ("Pantalla", "Estado", "Tamaño"):
+                select = page.get_by_role("combobox", name=name)
+                select.press({"Pantalla": "r", "Estado": "p", "Tamaño": "s"}[name])
+                self.assertEqual(select.input_value(), {"Pantalla":"Reloj", "Estado":"Pausa", "Tamaño":"stress"}[name])
+                self.assertTrue(select.evaluate("el => el.matches(':focus-visible')"))
+            page.frame_locator(".pair iframe").get_by_text("Detenido").wait_for()
+            page.wait_for_function("document.querySelector('.pair img').naturalWidth > 0")
+            self.assertIn("view-3.png", page.locator(".pair img").get_attribute("src"))
+            page.evaluate("renderPanel(true)")
+            self.assertEqual(select.input_value(), "stress")
+            self.assertTrue(select.evaluate("el => el === document.activeElement"))
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            page.locator('[data-tab="summary"]').click()
+
+    def test_EJE_012_incompleta(self):
+        page = self.start_browser(comparison="partial")
+        self.assertEqual(page.locator('[data-tab="compare"]').count(), 0)
+        for key in ("prototype", "captures"):
+            self.tab(page, key)
+            with page.expect_popup() as popup:
+                page.locator("[data-artifact-action] a").click()
+            popup.value.close()
+
+    def test_EJE_012_aislamiento(self):
+        page = self.start_browser(comparison="full")
+        page.locator('[data-tab="compare"]').click()
+        page.frame_locator(".pair iframe").locator('body[data-isolated="yes"]').wait_for()
+        self.assertNotEqual(page.title(), "intrusión")
+        base = "/api/features/example/artifacts/"
+        self.assertEqual(self.http("GET", base + "prototype/%2e%2e/screenshots/image.png")[0], 409)
+        self.assertEqual(self.http("GET", base + "unknown/image.png")[0], 409)
 
     def test_EJE_008_prototipo(self):
         page = self.start_browser()

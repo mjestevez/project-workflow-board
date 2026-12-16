@@ -2,6 +2,35 @@
 
 - Id: `proponer-features-desde-tablero`
 
+<!-- project-workflow:archive-v1 -->
+## Resumen del cierre
+
+**Cerrada** · 2026-12-12
+
+- Validación funcional — Aprobada
+- Revisión visual — Aprobada
+- Escenarios con éxito automático sobre el total — 6 de 6
+- Escenarios manuales — 0
+- Hallazgos abiertos — 0
+- Aplazados — 0
+- Decisiones — 8
+
+[Alcance](#alcance-acordado) · [Plan](plan.md) · [Decisiones](decisions.jsonl) · [Validación](validation.md) · [Revisión visual](visual-review.md) · [Escenarios](verification-plan.json) · [Resultados](verification-validator.json) · [Hallazgos](handoff-ledger.json) · [Progreso](progress.md)
+
+<!-- project-workflow:metrics-v1 -->
+### Métricas
+
+- Validación funcional aprobada con limitaciones
+- Suites complementarias — Sin datos estructurados. Consultar el informe de validación.
+- Entregas — 6 · Reparaciones funcionales — 1 · Visuales — 4 · Hallazgos recurrentes — 1
+- Verificaciones — 27 · Reintentos sobre el mismo candidato — 1
+- Tiempos de fase — Sin datos
+
+### Limitaciones
+
+- Fallos conocidos — `__main__.BoardTest.test_TECH_the_planner_launched_again_shows_on_the_plan`
+- [Consultar informe de validación](validation.md#notes)
+
 ## Resumen
 
 Iniciar y completar una propuesta de feature desde el tablero de un proyecto mediante una conversación con el operador.

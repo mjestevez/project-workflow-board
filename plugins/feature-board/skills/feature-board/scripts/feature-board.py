@@ -3,6 +3,7 @@ import base64
 from datetime import date, datetime
 import hashlib
 import html
+from html.parser import HTMLParser
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -526,26 +527,40 @@ def stream_tokens(events):
 
     Codex reports each turn with its input already counting the cached part; Claude reports the whole run, and
     OpenCode each step, with the cache apart."""
-    total = {"input": 0, "cached": 0, "output": 0}
+    total = {}
+    partial = False
     for event in events:
-        usage, cached = None, 0
-        if event.get("type") == "turn.completed" and isinstance(event.get("usage"), dict):
-            usage = event["usage"]
-            total["input"] += usage.get("input_tokens") or 0
-            cached = usage.get("cached_input_tokens") or 0
-        elif event.get("type") == "result" and isinstance(event.get("usage"), dict):
-            usage = event["usage"]
-            cached = (usage.get("cache_read_input_tokens") or 0) + (usage.get("cache_creation_input_tokens") or 0)
-            total["input"] += (usage.get("input_tokens") or 0) + cached
-        elif event.get("type") == "step_finish" and isinstance((event.get("part") or {}).get("tokens"), dict):
-            usage = event["part"]["tokens"]
+        kind = event.get("type")
+        if kind not in ("turn.completed", "result", "step_finish"):
+            continue
+        step = kind == "step_finish"
+        usage = (event.get("part") or {}).get("tokens") if step else event.get("usage")
+        if not isinstance(usage, dict):
+            partial = True
+            continue
+        keys = ("input", "output") if step else ("input_tokens", "output_tokens")
+        for key, field in zip(("input", "output"), keys):
+            value = usage.get(field)
+            if type(value) is int and value >= 0:
+                total[key] = total.get(key, 0) + value
+            else:
+                partial = True
+        if step:
             cache = usage.get("cache") if isinstance(usage.get("cache"), dict) else {}
-            cached = (cache.get("read") or 0) + (cache.get("write") or 0)
-            total["input"] += (usage.get("input") or 0) + cached
-            total["output"] += usage.get("reasoning") or 0
-        if usage is not None:
-            total["cached"] += cached
-            total["output"] += usage.get("output_tokens") or usage.get("output") or 0
+            cached = token_count(cache, ("read", "write"))[0] or 0
+            reasoning = token_count(usage, ("reasoning",))[0]
+            if reasoning:
+                total["output"] = total.get("output", 0) + reasoning
+        elif kind == "result":
+            cached = token_count(usage, ("cache_read_input_tokens", "cache_creation_input_tokens"))[0] or 0
+        else:
+            cached = token_count(usage, ("cached_input_tokens",))[0] or 0
+        if cached and kind != "turn.completed":
+            total["input"] = total.get("input", 0) + cached
+        total["cached"] = total.get("cached", 0) + cached
+    # A missing counter in one turn remains missing even when another turn reports both.
+    if partial:
+        total["partial"] = True
     return total
 
 
@@ -1171,6 +1186,155 @@ def proposal_review(folder, summary):
             "excluded": review_field(feature, "non-goals", "fuera de alcance", "no objetivos"),
             "questions": review_field(feature, "open questions", "preguntas abiertas", "puntos abiertos"),
             "specs": specs, "delta": "" if specs else delta, "plan": approach, "steps": steps}
+
+
+def review_file(path, reader, default=None):
+    """Only regular files below the resolved checkout, without symlink traversal."""
+    try:
+        if path.resolve() == path.absolute() and path.is_file():
+            info = path.stat()
+            return reader(path, info.st_ino, info.st_mtime_ns, info.st_size)
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return default
+
+
+@lru_cache(maxsize=128)
+def report_text(path, inode, modified, size):
+    return path.read_text(encoding="utf-8")
+
+
+class ComparisonFrames(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.frames = []
+        self.shots = []
+        self.figure = None
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if values.get("data-screen") and values.get("data-state"):
+            self.frames.append((values["data-screen"], values["data-state"]))
+        if tag == "figure":
+            self.figure = values
+        if tag == "img" and self.figure:
+            frame = (self.figure.get("data-frame") or "").split("/")
+            size = self.figure.get("data-size")
+            if len(frame) == 2 and size and size.strip() and values.get("src"):
+                self.shots.append((*frame, size, values["src"]))
+
+    def handle_endtag(self, tag):
+        if tag == "figure":
+            self.figure = None
+
+
+@lru_cache(maxsize=64)
+def comparison_frames(path, inode, modified, size):
+    parser = ComparisonFrames()
+    parser.feed(path.read_text(encoding="utf-8"))
+    return parser
+
+
+@lru_cache(maxsize=512)
+def dump_frame(path, inode, modified, size):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        fields = tuple(data.get(key) for key in ("screen", "state", "size"))
+        if all(isinstance(value, str) and value.strip() for value in fields):
+            return fields
+
+
+def evidence_rows(summary, validation, visual, coverage):
+    sections = review_sections(summary, {2, 3, 4}) + review_sections(validation, {2, 3})
+    scenarios = coverage.get("scenarios") or {}
+    checks, suites, previous = [], [], []
+    if scenarios.get("passed") is not None:
+        checks.append(f"{scenarios['passed']} de {scenarios.get('total')} superados automáticamente")
+    statuses = {"passed": "Superado", "failed": "Fallido", "manual": "Manual", "unknown": "Sin datos",
+                "skipped": "Sin ejecutar", "reused": "Reutilizada", "run": "Ejecutada"}
+    for check in scenarios.get("checks") or []:
+        checks.append(f"{check['id']} · {statuses.get(check.get('status'), 'Sin datos')}")
+    for row in coverage.get("suites") or []:
+        result = statuses.get(row.get("status"), f"{row.get('passed')}/{row.get('total')}")
+        source = row.get("source")
+        parts = [row.get("suite"), result, row.get("environment"), statuses.get(source, source), row.get("evidence")]
+        for key, label in (("regressions", "Regresiones"), ("unclassified", "Sin comparación con la base")):
+            if row.get(key):
+                parts.append(label + " — " + ", ".join(row[key]))
+        suites.append(" · ".join(filter(None, parts)))
+        if row.get("previous"):
+            previous.append(row["suite"] + " · " + ", ".join(row["previous"]))
+    limits = review_field(sections, "límites", "limitaciones")
+    if coverage.get("limited"):
+        limits = limits or "Validación con limitaciones."
+    tests = {"Escenarios": "\n".join(checks) or review_field(sections, "escenarios") or
+             "\n".join(re.findall(r"(?m)^- Criterion: (.*)$", validation)),
+             "Suites": "\n".join(suites) or review_field(sections, "cobertura por suite", "suites"),
+             "Fallos previos": "\n".join(previous) or review_field(sections, "fallos previos"),
+             "Límites": limits}
+    if not any(tests.values()):
+        tests["Resultados"] = review_field(sections, "pruebas")
+    if coverage.get("reported_notes"):
+        tests["Notas"] = "\n".join(coverage["reported_notes"].values())
+    visual_sections = review_sections(visual, {2, 3, 4}) + review_sections(summary, {2, 3, 4})
+    visual_summary = review_field(visual_sections, "revisión visual")
+    fidelity = {key: review_field(visual_sections, key.casefold()) for key in ("Fidelidad", "Adaptaciones", "Pendientes")}
+    if visual_summary:
+        fidelity["Observaciones"] = visual_summary
+    elif visual and not any(fidelity.values()):
+        fidelity["Observaciones"] = review_field(visual_sections, "comprobaciones", "resultados", "fidelidad visual")
+    if validation.strip() == "- Verdict: accept":
+        validation = ""  # A bare gate marker adds no report content.
+    return {key: value for key, value in {"tests": tests, "visual": fidelity, "validationReport": validation,
+                                         "visualReport": visual}.items()
+            if (any(value.values()) if isinstance(value, dict) else value)}
+
+
+def token_count(record, keys):
+    values = [record.get(key) for key in keys]
+    measured = [value for value in values if type(value) is int and value >= 0]
+    return (sum(measured) if measured else None, len(measured) != len(keys))
+
+
+def add_consumption(roles, role, count, partial):
+    item = roles.setdefault(role, {"tokens": None, "partial": False})
+    if count is not None:
+        item["tokens"] = (item["tokens"] or 0) + count
+    item["partial"] |= partial
+
+
+@lru_cache(maxsize=128)
+def task_timing(path, inode, modified, size):
+    intervals = json.loads(path.read_text(encoding="utf-8"))
+    roles, times = {}, {}
+    if isinstance(intervals, list):
+        for row in intervals:
+            if not isinstance(row, dict):
+                continue
+            start, end, kind = row.get("start"), row.get("end"), row.get("kind")
+            if kind not in ("active", "repeat", "service", "approval", "channel", "environment", "product", "permission"):
+                continue
+            if not all(type(value) in (int, float) for value in (start, end)) or end < start:
+                times["partial"] = True
+                continue
+            key = "work" if kind in ("active", "repeat") else "wait"
+            times[key] = times.get(key, 0) + end - start
+            role = row.get("role")
+            if isinstance(role, str) and role and (key == "work" or "input_tokens" in row or "output_tokens" in row):
+                add_consumption(roles, role, *token_count(row, ("input_tokens", "output_tokens")))
+    return times, roles
+
+
+def delivery_metrics(timing, calls):
+    times, roles = timing
+    # Workflow intervals and executor sessions can cover the same activity. Never sum both sources.
+    if any(item["tokens"] is not None for item in roles.values()):
+        return {**times, "roles": roles, "source": "Intervalos del flujo"}
+    measured = {}
+    for group in calls:
+        for role, item in group.items():
+            add_consumption(measured, role, item["tokens"], item["partial"])
+    return {**times, "roles": {**roles, **measured}, "source": "Sesiones del ejecutor"}
 
 
 @lru_cache(maxsize=64)
@@ -2794,11 +2958,26 @@ class Board:
                         and pending_repair(ledger, bool(live and live["repairing"]))):
                     avatar = role["repair_avatar"]
                     repairing = True
-            review = None
+            review, metrics, pairs, calls = None, None, [], []
+            spent = self.spent(state["id"], calls)
             if status == "approval" and state["stage"] == "design" and state.get("path"):
                 review = proposal_review(Path(state["path"]).resolve() / folder, state.get("summary", ""))
             elif status == "done" or (status == "approval" and state["stage"] == "implementation"):
-                review = delivery_review(state.get("summary", ""))
+                summary = state.get("summary", "")
+                review = delivery_review(summary)
+                base = Path(state.get("path") or self.root).resolve() / folder
+                if status == "done":
+                    base = self.root.resolve() / folder
+                    if not base.is_dir():
+                        base = base.parent / "archive" / base.name
+                validation = review_file(base / "validation.md", report_text, "")
+                visual = review_file(base / "visual-review.md", report_text, "")
+                notes = state.get("review_notes") or {}
+                evidence = evidence_rows(summary, validation, visual, notes.get("coverage") or {})
+                if evidence:
+                    review = {**(review or {"kind": "delivery", "outcome": summary}), **evidence}
+                metrics = delivery_metrics(review_file(base / "workflow-timing.json", task_timing, ({}, {})), calls)
+                pairs = self.comparisons(state)
             features.append({
                 "id": state["id"], "title": titles.get(state["id"], state.get("title", state["id"])),
                 "node": node, "status": status, "detail": detail, "stage": state["stage"],
@@ -2818,7 +2997,7 @@ class Board:
                 "paused_by_user": bool((state.get("paused") or {}).get("manual")),
                 "pausing": self.pausing.get(state["id"]) if running else None,
                 "model": self.model_view.get(state["id"]) if running else None,
-                "repair_log": history, "spent": self.spent(state["id"]),
+                "repair_log": history, "spent": spent, "metrics": metrics, "pairs": pairs,
                 "quota_notice": self.notices.get(state["id"], "") if running else "",
             })
         features = self.closed_elsewhere(features, entries, states)
@@ -2866,7 +3045,7 @@ class Board:
         shown = {feature["id"] for feature in latest[:CLOSED_SHOWN]}
         return [feature for feature in features if feature["status"] != "done" or feature["id"] in shown]
 
-    def spent(self, ident):
+    def spent(self, ident, calls=None):
         """The agent time and tokens an item has used since it started, from its sessions' metrics (older boards'
         parallel branches included); since is when the session running now started."""
         total = {"seconds": 0, "input": 0, "cached": 0, "output": 0, "since": None}
@@ -2874,13 +3053,20 @@ class Board:
         paths = {log.with_suffix(".metrics.jsonl") for log in logs} | set(self.store.glob(f"{ident}--*.agent.metrics.jsonl"))
         for path in paths:
             try:
-                stamp = path.stat().st_mtime
+                info = path.stat()
+                stamp = (info.st_ino, info.st_mtime_ns, info.st_size)
             except OSError:
                 continue
             cached = self.spending.get(path)
             if not cached or cached[0] != stamp:
                 sums = {"seconds": 0, "input": 0, "cached": 0, "output": 0}
+                roles, pending = {}, None
                 for record in json_lines(path.read_text(encoding="utf-8", errors="replace")):
+                    if "result_at" in record and pending:
+                        role = record.get("role")
+                        # Orchestrator totals include its subagents.
+                        add_consumption(roles, role if role and role != "orchestrator" else "", *pending)
+                        pending = None
                     if isinstance(record.get("started"), (int, float)) and isinstance(record.get("process_exited"), (int, float)):
                         sums["seconds"] += max(0, record["process_exited"] - record["started"])
                     tokens = record.get("tokens")
@@ -2890,7 +3076,19 @@ class Board:
                                                 if isinstance(usage, dict)])
                     for key in ("input", "cached", "output"):
                         sums[key] += (tokens or {}).get(key) or 0
-                cached = self.spending[path] = (stamp, sums)
+                    if "tokens" in record or "usage" in record:
+                        if pending:
+                            add_consumption(roles, "", *pending)
+                        count, partial = token_count(tokens or {}, ("input", "output"))
+                        pending = (count, partial or (tokens or {}).get("partial") is True)
+                        if record.get("role"):
+                            add_consumption(roles, record["role"], *pending)
+                            pending = None
+                if pending:
+                    add_consumption(roles, "", *pending)
+                cached = self.spending[path] = (stamp, sums, roles)
+            if calls is not None:
+                calls.append(cached[2])
             for key, value in cached[1].items():
                 total[key] += value
         starts = [LIVE[str(log)] for log in logs if str(log) in LIVE]
@@ -3184,24 +3382,52 @@ class Board:
             return {"returned": True, "reason": history[-1]["reason"]}
         return {"returned": False, "reason": ""}
 
+    def comparisons(self, state):
+        prototype, _ = self.artifact(state, "prototype")
+        if not prototype or prototype.suffix != ".html":
+            return []
+        parsed = review_file(prototype, comparison_frames)
+        if not parsed or not parsed.frames:
+            return []
+        gallery, images = self.artifact(state, "captures")
+        captures = review_file(gallery, comparison_frames) if gallery else None
+        available = {image.name: image for image in images}
+        candidates = captures.shots if captures else []
+        if not gallery:
+            candidates = [(*fields, name) for name, image in available.items()
+                          if (fields := review_file(image.with_suffix(".json"), dump_frame))]
+        unique = {}
+        for screen, state_id, size, name in candidates:
+            if (parsed.frames.count((screen, state_id)) != 1 or name not in available
+                    or name in (".", "..") or "\\" in name):
+                continue
+            key = screen, state_id, size
+            metadata = available[name].with_suffix(".json")
+            if metadata.exists() and review_file(metadata, dump_frame) != key:
+                continue
+            unique[key] = name if key not in unique else None
+        return [dict(screen=screen, state=state_id, size=size, image=name)
+                for (screen, state_id, size), name in unique.items() if name]
+
     def artifact(self, state, ident):
         """The file and the images an artifact of the manifest shows in the item's current stage."""
         spec = next((item for item in self.flow.artifacts if item["id"] == ident), None)
         if spec is None or state["stage"] not in spec["stages"] or not state.get("path"):
             return None, []
-        root, values = Path(state["path"]), self.flow.values(state["id"])
+        root, values = Path(state["path"]).resolve(), self.flow.values(state["id"])
         file = next((root / name for name in (fill(item, **values) for item in spec.get("files", []))
-                     if (root / name).is_file()), None)
+                     if (root / name).is_file() and (root / name).resolve() == root / name), None)
         folder = root / fill(spec["folder"], **values) if "folder" in spec else None
         images = sorted(shot for shot in folder.iterdir() if shot.is_file() and not shot.is_symlink()
-                        and shot.suffix.lower() in IMAGES) if folder and folder.is_dir() else []
+                        and shot.suffix.lower() in IMAGES) if folder and folder.is_dir() and folder.resolve() == folder else []
         return file, images
 
     def asset(self, state, ident, name):
         """An image an artifact's page references by relative path (`assets/portada.png`), inside its folder."""
         spec = next((item for item in self.flow.artifacts if item["id"] == ident), None)
         require(spec and "folder" in spec and state["stage"] in spec["stages"] and state.get("path"), "No existe esa imagen")
-        folder = (Path(state["path"]) / fill(spec["folder"], **self.flow.values(state["id"]))).resolve()
+        folder = Path(state["path"]).resolve() / fill(spec["folder"], **self.flow.values(state["id"]))
+        require(folder.resolve() == folder, "No existe esa imagen")
         path = folder / name
         require(".." not in Path(name).parts and not Path(name).is_absolute() and path.is_file()
                 and not path.is_symlink() and path.resolve().is_relative_to(folder)
@@ -4142,6 +4368,9 @@ class Board:
                               "revision": records.get("validation"), "contract": self.flow.contract,
                               "code_tree": records.get("candidate_tree"), "references": records.get("evidence")}
         state["review_notes"] = {key: evidence.get(key) or [] for key in ("problems", "known_failures", "deferred", "manual")}
+        if isinstance(evidence.get("coverage"), dict):
+            state["review_notes"]["coverage"] = evidence["coverage"]
+
 
     def approve(self, state, path, gate, feedback=""):
         """The board's part of a gate approval: its commands, or updating the branch and closing the item.
@@ -5389,13 +5618,14 @@ def handler(board, token):
                             # The portal's SameSite session cookie is absent on subresource requests
                             # from the sandboxed document's opaque origin. Embed only images that the
                             # existing artifact asset policy permits, in the authenticated response.
-                            if not query_token:
+                            if not query_token or "compare" in parse_qs(url.query):
                                 try:
                                     image = board.asset(state, match[2], unquote(urlparse(html.unescape(path)).path))
                                     encoded = base64.b64encode(image.read_bytes()).decode("ascii")
                                     return f"data:{IMAGES[image.suffix.lower()]};base64,{encoded}"
                                 except (WorkflowError, OSError, ValueError):
-                                    pass
+                                    if "compare" in parse_qs(url.query):
+                                        return "about:blank"
                             return "./" + quote(html.unescape(path), safe="/") + ("?t=" + quote(query_token, safe="") if query_token else "")
                         text = file.read_text(encoding="utf-8")
                         text = re.sub(r'''(\s(?:src|href)=)(["'])([^"']+)\2''',

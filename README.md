@@ -1,6 +1,6 @@
 # Workflow Board
 
-**Feature Board 1.0.0** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
+**Feature Board 1.1.0** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
 
 [![Grafo de Workflow Board con 14 tarjetas y seis agentes trabajando en el delta, el prototipo, el plan, una reparación y las validaciones funcional y visual](docs/tablero-demo.png)](docs/tablero-demo.png)
 
@@ -29,6 +29,10 @@ Si un servicio existente pasa `--jobs` en su comando de arranque, retira ese arg
 Antes de aprobar una propuesta, **Resumen** muestra qué se va a hacer, el alcance y las exclusiones, los requisitos que se añaden, modifican o eliminan en cada especificación y el plan de implementación. **Ver delta completo** despliega el texto de la especificación propuesto en `feature.md`, incluidos los escenarios. Las fases proceden de `plan.md`.
 
 Antes de cerrar, **Resumen** destaca qué se ha hecho y cómo. Las comprobaciones pendientes y los problemas detectados siguen a la vista. Despliega **Cómo probarlo** o **Informe completo** para consultar las instrucciones y las evidencias disponibles. Las tareas antiguas sin secciones reconocibles conservan el resumen original.
+
+En la revisión final, **Resumen** distingue los escenarios de las suites, los fallos previos y los límites documentados. Incluye la revisión visual y los informes disponibles. **Comparar** permite elegir pantalla, estado y tamaño cuando la galería y el prototipo identifican la misma vista. Los documentos se pueden abrir por separado.
+
+Las métricas distinguen el trabajo (incluidas las repeticiones) de las esperas y cuentan las rondas de reparación. El consumo usa los intervalos medidos por rol o, si faltan, las sesiones del ejecutor. Los totales compartidos figuran sin atribuir. La entrada ya incluye la caché. Los datos ausentes se indican como tales. Esta vista aprovecha Project Workflow 1.1.2 con contrato 10 y sigue admitiendo manifiestos del contrato 9 sin exigir estos datos.
 
 ## Actividad de los subagentes
 

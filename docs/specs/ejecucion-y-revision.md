@@ -291,6 +291,49 @@ El tablero en el navegador y la aplicación instalada permite seguir las tareas 
   - cuando se consulta el tablero,
   - entonces se indica que no hay tareas y sigue disponible iniciar una propuesta. Con o sin tarjetas se puede conversar, revisar y confirmar o cancelar sin confundir la propuesta con una consulta al operador.
 
+### EJE-011 — Evidencia de la entrega
+
+El resumen final presenta la evidencia disponible de la tarea junto al resultado y permite consultar el informe completo sin lanzar agentes.
+
+- **Scenario: Cobertura y fidelidad**
+  - Dada una entrega con resultados funcionales y visuales,
+  - cuando se consulta el resumen,
+  - entonces se distinguen los escenarios comprobados de las suites ejecutadas, sus resultados, fallos previos y límites de la verificación. La revisión visual distingue la fidelidad observada, las adaptaciones y los puntos pendientes.
+- **Scenario: Informe parcial o anterior**
+  - Dada una tarea sin alguno de esos resultados o con un informe antiguo,
+  - cuando se abre la revisión,
+  - entonces se conserva el contenido disponible, los avisos y las acciones de la puerta sin presentar la falta de evidencia como éxito o fallo.
+
+### EJE-012 — Comparación de la entrega
+
+La revisión permite cotejar el prototipo y la captura de la misma tarea, pantalla y estado sin abandonar el tablero.
+
+- **Scenario: Selección de una pareja**
+  - Dados varios estados y tamaños de captura disponibles para una pantalla con prototipo,
+  - cuando la persona elige pantalla, estado y tamaño,
+  - entonces se ven en paralelo el prototipo correspondiente y la captura elegida con sus etiquetas. La selección es operable por teclado y en móvil, donde se pueden apilar las vistas sin perder la correspondencia.
+- **Scenario: Correspondencia no acreditada**
+  - Dados documentos sin pareja identificable o con tamaños ausentes,
+  - cuando se revisa la entrega,
+  - entonces solo se ofrecen coincidencias comprobables y sigue disponible la navegación y apertura independiente de cada documento existente.
+- **Scenario: Aislamiento durante la comparación**
+  - Dado un prototipo interactivo o una referencia a un fichero fuera del artefacto,
+  - cuando se abre la comparación,
+  - entonces el prototipo permanece aislado del tablero y solo se sirven recursos permitidos para la tarea, etapa y artefacto.
+
+### EJE-013 — Métricas de la entrega
+
+El resumen reúne las mediciones de la tarea y permite reconocer su cobertura.
+
+- **Scenario: Tiempo, consumo y reparaciones**
+  - Dada una tarea con trabajo, esperas, consumo registrado y devoluciones,
+  - cuando se consulta el resumen,
+  - entonces se distingue el tiempo de trabajo de las esperas, se identifica el consumo por rol disponible y se muestran las rondas según el historial de reparaciones.
+- **Scenario: Mediciones solapadas o incompletas**
+  - Dados totales y desgloses de una misma actividad, reenvíos o roles sin medición,
+  - cuando se actualiza la revisión,
+  - entonces se cuenta cada dato una sola vez, los reenvíos no suman rondas y se distingue la falta de medición de un cero observado sin atribuir consumo desconocido.
+
 ## Related Areas
 
 - [contrato-y-admision](./contrato-y-admision.md)
@@ -313,3 +356,4 @@ El tablero en el navegador y la aplicación instalada permite seguir las tareas 
 | 2026-12-12 | abrir-html-en-pestana-nueva | +EJE-008 |
 | 2026-12-12 | animacion-grafo-en-reposo | +EJE-009 |
 | 2026-12-13 | tablero-movil | +EJE-010 |
+| 2026-12-16 | revision-entrega | +EJE-011, +EJE-012, +EJE-013 |

@@ -1,0 +1,165 @@
+{
+  "schema": 1,
+  "findings": {
+    "functional:EJE-013-consumo": {
+      "id": "EJE-013-consumo",
+      "category": "functional",
+      "state": "closed",
+      "evidence": "EJE-013-parcial. Con el productor real stream_tokens y Board.spent, usage=[] sin eventos y un turno con input_tokens=output_tokens=0 producen el mismo resultado tokens=0, partial=False. Un turno con solo input_tokens=10 aparece también completo.",
+      "opened": {
+        "handoff": "h-2",
+        "candidate": "cee46d78cbb9b7d69b79137b531a9ac821fcdb18"
+      },
+      "closed": {
+        "handoff": "h-4",
+        "candidate": "fdce1c74db12d9fe3d27903abc206af266cc8835"
+      },
+      "closure": "stream_tokens → JSONL → Board.spent. Sin eventos queda sin dato, cero explícito queda completo, solo entrada da 10 parcial, dos turnos dan 20 parcial y el caso completo da 12 sin duplicar caché."
+    }
+  },
+  "handoffs": [
+    {
+      "id": "h-1",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "cee46d78cbb9b7d69b79137b531a9ac821fcdb18",
+      "at": 1797431783.347969,
+      "summary": "### Qué se ha hecho a nivel técnico\n\nEJE-011 muestra cobertura e informes. EJE-012 cruza los marcos del prototipo y las capturas en un visor aislado. EJE-013 muestra tiempos, consumo y rondas. Workflow Board 1.1.0 conserva los contratos 9 y 10.\n\n### Decisiones de implementación\n\nEl consumo prioriza los intervalos medidos por rol y recurre a sesiones si faltan. La altura configurable del volcado complementa las pruebas a 900 px.\n\n### Cómo probarlo\n\nAbrir una tarjeta en revisión final, consultar Resumen y elegir pantalla, estado y tamaño en Comparar. verify-handoff pasó los siete escenarios sin fallos previos.",
+      "legacy_markdown": false,
+      "evidence_record": "6827b74f78e288f1ab02cf06a1dbbccbbad00da3dd348c8fa2fb8d337ed89370",
+      "problems": [],
+      "seal": "e790ace8a6de08f9bceb2759c0c607b1bca98e5166116d008a7b4369a42ab68f"
+    },
+    {
+      "id": "h-2",
+      "role": "validator",
+      "outcome": "revise",
+      "candidate": "cee46d78cbb9b7d69b79137b531a9ac821fcdb18",
+      "at": 1797431910.816538,
+      "summary": "",
+      "legacy_markdown": false,
+      "findings": [
+        {
+          "id": "EJE-013-consumo",
+          "evidence": "EJE-013-parcial. Con el productor real stream_tokens y Board.spent, usage=[] sin eventos y un turno con input_tokens=output_tokens=0 producen el mismo resultado tokens=0, partial=False. Un turno con solo input_tokens=10 aparece también completo."
+        }
+      ],
+      "coverage": [
+        {
+          "suite": "Consumo del ejecutor",
+          "environment": "Python local",
+          "source": "run",
+          "evidence": "EJE-013-parcial. Con el productor real stream_tokens y Board.spent, usage=[] sin eventos y un turno con input_tokens=output_tokens=0 producen el mismo resultado tokens=0, partial=False. Un turno con solo input_tokens=10 aparece también completo.",
+          "status": "failed",
+          "passed": 1,
+          "total": 3,
+          "baseline": null,
+          "failures": [
+            "sin-eventos",
+            "solo-entrada"
+          ],
+          "previous": [],
+          "regressions": [],
+          "unclassified": [
+            "sin-eventos",
+            "solo-entrada"
+          ]
+        }
+      ],
+      "problems": [],
+      "seal": "197a5a7940bf98c3f5a7f917cdd1b48f5779b0922e1fe3981b4b88c30e60c72b"
+    },
+    {
+      "id": "h-3",
+      "role": "implementer",
+      "outcome": "implemented",
+      "candidate": "fdce1c74db12d9fe3d27903abc206af266cc8835",
+      "at": 1797432159.124894,
+      "summary": "EJE-013-consumo reparado en stream_tokens y Board.spent. Prueba real ampliada y verificación completa superada.",
+      "legacy_markdown": false,
+      "evidence_record": "90e7c1047739857faf276837a38f385b8fb2956302f0877e031beaa9a9cedede",
+      "problems": [],
+      "seal": "8a75ec49098677b317158e74fe2be640cdf76814554a4609bceb7bc109d30e4a"
+    },
+    {
+      "id": "h-4",
+      "role": "validator",
+      "outcome": "accept",
+      "candidate": "fdce1c74db12d9fe3d27903abc206af266cc8835",
+      "at": 1797432263.370795,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [
+        {
+          "id": "EJE-013-consumo",
+          "evidence": "stream_tokens → JSONL → Board.spent. Sin eventos queda sin dato, cero explícito queda completo, solo entrada da 10 parcial, dos turnos dan 20 parcial y el caso completo da 12 sin duplicar caché."
+        }
+      ],
+      "criteria": [
+        {
+          "id": "EJE-011-evidencia",
+          "result": "pass — Pruebas, fallos y pendientes en el informe"
+        },
+        {
+          "id": "EJE-011-legado",
+          "result": "pass — Informes anteriores accesibles"
+        },
+        {
+          "id": "EJE-012-pareja",
+          "result": "pass — Comparación por estado y tamaño"
+        },
+        {
+          "id": "EJE-012-incompleta",
+          "result": "pass — Apertura independiente cuando falta la pareja"
+        },
+        {
+          "id": "EJE-012-aislamiento",
+          "result": "pass — Contenido aislado y rutas restringidas"
+        },
+        {
+          "id": "EJE-013-medidas",
+          "result": "pass — Trabajo, esperas, consumo y devoluciones según registros"
+        },
+        {
+          "id": "EJE-013-parcial",
+          "result": "pass — stream_tokens → JSONL → Board.spent. Sin eventos queda sin dato, cero explícito queda completo, solo entrada da 10 parcial, dos turnos dan 20 parcial y el caso completo da 12 sin duplicar caché."
+        }
+      ],
+      "coverage": [
+        {
+          "suite": "Consumo del ejecutor",
+          "environment": "Python local",
+          "source": "run",
+          "evidence": "stream_tokens → JSONL → Board.spent. Sin eventos queda sin dato, cero explícito queda completo, solo entrada da 10 parcial, dos turnos dan 20 parcial y el caso completo da 12 sin duplicar caché.",
+          "status": "pass",
+          "passed": 5,
+          "total": 5,
+          "baseline": null,
+          "failures": [],
+          "previous": [],
+          "regressions": [],
+          "unclassified": []
+        }
+      ],
+      "evidence_record": "bbfb8f051b9601db9b612bf9f8c2ab352197d4e599646d12b8f077cd759a7e5a",
+      "problems": [],
+      "seal": "b792d7d9194d4b8addbb8abc6d465acf6a11ed7078819eddfa7ee3b88f53e11e"
+    },
+    {
+      "id": "h-5",
+      "role": "visual",
+      "outcome": "accept",
+      "candidate": "fdce1c74db12d9fe3d27903abc206af266cc8835",
+      "at": 1797432442.62957,
+      "summary": "",
+      "legacy_markdown": false,
+      "verified": [],
+      "evidence_record": "153c0b2ae11ac95996d049c7fe5a2b3acc70318cbb0ae468d138d4ab65ac4d7b",
+      "problems": [],
+      "seal": "4bbcc08c3b00cd7fa7261f4fd00aaed5c8179d20870d3a1b081d5167527723a5"
+    }
+  ],
+  "repair_counts": {
+    "functional": 1
+  }
+}

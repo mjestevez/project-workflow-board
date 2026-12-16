@@ -112,7 +112,7 @@ class BoardCase(unittest.TestCase):
 
     strict_handoffs = False
 
-    def artifact_fixture(self, prototype=True, captures=True):
+    def artifact_fixture(self, prototype=True, captures=True, comparison=None):
         self.act("start")
         state = self.act("approve")
         folder = Path(state["path"]) / "docs/features/example"
@@ -124,6 +124,31 @@ class BoardCase(unittest.TestCase):
             document = target / ("prototype.html" if name == "prototype" else "captures.html")
             if available:
                 document.write_text(f'<html><body><h1>{name} completo</h1><img src="image.png"></body></html>', encoding="utf-8")
+
+        if comparison:
+            prototype = folder / "prototype/prototype.html"
+            prototype.write_text("""<style>body{background:#121322;color:#fff;text-align:center;font:20px system-ui}
+                strong{display:block;color:cyan;font-size:42px}</style>
+                <section data-screen="Temporizador" data-state="Pausa">En pausa<strong>18:05</strong><button>Reanudar</button></section>
+                <section data-screen="Reloj" data-state="Activo" hidden>En marcha</section>
+                <section data-screen="Reloj" data-state="Pausa" hidden>Detenido</section>
+                <script>try { parent.document.title = "intrusión" } catch { document.body.dataset.isolated = "yes" }</script>""")
+            shots = folder / "screenshots"
+            frames = [("Temporizador/Pausa","390 × 844"), ("Reloj/Activo","desktop"),
+                      ("Reloj/Pausa","default"), ("Reloj/Pausa","stress")]
+            if comparison == "partial":
+                frames = [("Reloj/Otro", "desktop"), ("Reloj/Pausa", "")]
+            gallery = []
+            for index, (frame, size) in enumerate(frames):
+                name = f"view-{index}.png"
+                (shots / name).write_bytes(png if index else (Path(__file__).parent / "fixtures/paused.png").read_bytes())
+                gallery.append(f'<figure data-frame="{frame}" data-size="{size}"><img src="{name}"></figure>')
+            (shots / "captures.html").write_text("".join(gallery))
+            state["summary"] = "### Qué se ha hecho\nPausa persistente\n### Pruebas\nPrueba de recarga"
+            (folder / "visual-review.md").write_text("## Fidelidad\nOrden correcto")
+            (folder / "workflow-timing.json").write_text(json.dumps([
+                dict(start=0, end=1080, kind="active", role="implementer", input_tokens=12000, output_tokens=400)]))
+            self.board.save(state)
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -312,6 +337,88 @@ class BoardTest(HttpBoard, BoardCase):
         self.git("add", ".")
         self.git("commit", "-m", "docs: add harness")
         self.assertIsNone(board.setup_step())
+
+    def test_EJE_011_evidencia(self):
+        self.artifact_fixture()
+        state = self.board.load("example")
+        folder = Path(state["path"]) / "docs/features/example"
+        (folder / "visual-review.md").write_text("## Fidelidad\nOrden correcto\n## Adaptaciones\nEn columna\n## Pendientes\nContraste")
+        coverage = {"scenarios": {"passed": 1, "total": 2, "checks": [{"id": "reload", "status": "passed"}]},
+                    "suites": [{"suite": "UI", "passed": 11, "total": 12, "previous": ["print"],
+                                "environment": "Chromium", "source": "run"}], "limited": True}
+        self.board.flow.handoffs["evidence"] = "check-evidence"
+        with patch.object(self.board, "cli", return_value={"coverage": coverage}):
+            self.board.record_candidate(state, Path(state["path"]), {})
+        self.board.save(state)
+        review = self.view()["review"]
+        self.assertIn("reload · Superado", review["tests"]["Escenarios"])
+        self.assertIn("11/12 · Chromium", review["tests"]["Suites"])
+        self.assertEqual(review["tests"]["Fallos previos"], "UI · print")
+        self.assertIn("limitaciones", review["tests"]["Límites"])
+        self.assertEqual(review["visual"], {"Fidelidad": "Orden correcto", "Adaptaciones": "En columna",
+                                            "Pendientes": "Contraste"})
+
+    def test_EJE_011_legado(self):
+        self.artifact_fixture()
+        state = self.board.load("example")
+        state.update(summary="Informe antiguo", review_notes={"manual": ["probar"]})
+        self.board.save(state)
+        calls = self.calls[:]
+        view = self.view()
+        self.assertEqual((view["summary"], view["status"], view["review_notes"]["manual"]),
+                         ("Informe antiguo", "approval", ["probar"]))
+        self.assertNotIn("tests", view["review"] or {})
+        self.assertEqual(calls, self.calls)
+
+    def test_EJE_013_medidas(self):
+        self.artifact_fixture()
+        folder = Path(self.board.load("example")["path"]) / "docs/features/example"
+        rows = [dict(start=0, end=1080, kind="active", role="implementer", input_tokens=12000, output_tokens=400),
+                dict(start=1080, end=1500, kind="approval", role="flow"),
+                dict(start=1500, end=1500, kind="repeat", role="validator", input_tokens=3800, output_tokens=0)]
+        (folder / "workflow-timing.json").write_text(json.dumps(rows))
+        (folder / "handoff-ledger.json").write_text(json.dumps({"handoffs": [{"outcome": "revise"}]}))
+        view = self.view()
+        m = view["metrics"]
+        self.assertEqual((m["work"], m["wait"], view["repairs"]), (1080, 420, 1))
+        self.assertEqual({key: row["tokens"] for key, row in m["roles"].items()}, {"implementer":12400, "validator":3800})
+
+    def test_EJE_013_parcial(self):
+        self.artifact_fixture()
+        folder = Path(self.board.load("example")["path"]) / "docs/features/example"
+        (folder / "handoff-ledger.json").write_text(json.dumps({"handoffs": [
+            {"outcome": "revise"}, {"outcome": "revise", "duplicate_of": "h-1"}]}))
+        path = folder / "workflow-timing.json"
+        rows = [dict(start=0, end=10, kind="active", role="implementer", input_tokens=0),
+                dict(start=10, end=20, kind="active", role="validator")]
+        path.write_text(json.dumps(rows))
+        log = self.board.store / "example.agent.metrics.jsonl"
+        log.write_text(json.dumps({"tokens": {"input": 100, "cached": 80, "output": 20},
+                                   "usage": [{"input_tokens": 100}]}) + "\n")
+        view = self.view()
+        self.assertEqual(view["repairs"], 1)
+        self.assertEqual(view["metrics"]["roles"], {"implementer": {"tokens": 0, "partial": True},
+                                                   "validator": {"tokens": None, "partial": True}})
+        with patch.object(Path, "read_text", autospec=True, side_effect=Path.read_text) as read:
+            self.assertEqual(self.view()["metrics"], view["metrics"])
+            self.assertFalse(any(call.args[0] in (log, path) for call in read.call_args_list))
+        path.write_text("[]")
+        self.assertEqual(self.view()["metrics"]["roles"][""]["tokens"], 120)
+        log.write_text(json.dumps({"usage": [{"input_tokens": 15, "output_tokens": 4}]}) + "\n" +
+                       json.dumps({"result_at": 1, "role": "validator"}) + "\n")
+        self.assertEqual(self.view()["metrics"]["roles"]["validator"]["tokens"], 19)
+
+        zero = {"input_tokens": 0, "output_tokens": 0}
+        for turns, expected, partial in [([], None, True), ([zero], 0, False),
+                                         ([{"input_tokens": 10}], 10, True),
+                                         ([zero, {"output_tokens": 3}], 3, True)]:
+            with self.subTest(turns=turns):
+                events = [{"type": "turn.completed", "usage": usage} for usage in turns]
+                tokens = board_module.stream_tokens(events)
+                log.write_text(json.dumps({"usage": turns, "tokens": tokens}) + "\n" +
+                               json.dumps({"result_at": 1, "role": "validator"}) + "\n")
+                self.assertEqual(self.view()["metrics"]["roles"]["validator"],
+                                 {"tokens": expected, "partial": partial})
 
     def test_EJE_008_artifact_open_requires_token_and_restricts_assets(self):
         self.artifact_fixture()

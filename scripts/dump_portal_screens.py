@@ -6,7 +6,7 @@ prepares for the visual validator:
     {"sizes": ["default", "stress", "desktop"],
      "frames": [{"frame": "navegacion-portal/hover", "steps": [{"login": "ok"}, {"hover": "portal.navegacion.salir"}]}]}
 
-Sizes are names of SIZES (or `"widths": {"name": px}` for others); `large-text` doubles the text. Steps, in order,
+Optional heights by size in "heights" default to 900. Sizes are names of SIZES (or `"widths": {"name": px}` for others); `large-text` doubles the text. Steps, in order,
 from the portal's root: `{"login": "ok" | "wrong", "status": 303, "times": N | "allowed"}` submits the login form,
 `{"goto": "/path"}`, `{"click" | "hover" | "focus": "<data-testid>"}`, `{"link": "<link name>"}`,
 `{"press": "<key>"}` and `{"mouse": [x, y]}`. A frame's "portal" references a fixture with installed agent
@@ -229,7 +229,7 @@ def board_fixture(config):
         case.doCleanups()
 
 
-def capture(browser, root, output, index, frame, size, width, fixtures):
+def capture(browser, root, output, index, frame, size, width, fixtures, height=900):
     password = secrets.token_urlsafe(24)
     screen, state = frame["frame"].split("/")
     name = f"{index:02}-{screen}-{state}" + ("" if size == "default" else f"-{size}")
@@ -239,7 +239,7 @@ def capture(browser, root, output, index, frame, size, width, fixtures):
         else:
             directory = stack.enter_context(tempfile.TemporaryDirectory(dir=root))
             origin = stack.enter_context(serve(Path(directory), password, fixtures[frame["portal"]] if "portal" in frame else None))
-        context = browser.new_context(ignore_https_errors=True, viewport={"width": width, "height": 900}, reduced_motion=frame.get("reduced_motion", "reduce"))
+        context = browser.new_context(ignore_https_errors=True, viewport={"width": width, "height": height}, reduced_motion=frame.get("reduced_motion", "reduce"))
         try:
             page = context.new_page()
             if "fixture" in frame:
@@ -263,7 +263,7 @@ def capture(browser, root, output, index, frame, size, width, fixtures):
                 selector = f"{panel}[data-testid], {panel} [data-testid]"
             elements = page.locator(selector).evaluate_all(ELEMENTS)
             data = {"screen": screen, "state": state, "size": size,
-                    "viewport": {"width": width, "height": 900}, "elements": elements}
+                    "viewport": {"width": width, "height": height}, "elements": elements}
             output.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=output / f"{name}.png", full_page=True)
             (output / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -308,7 +308,8 @@ def main():
         try:
             for index, frame in frames:
                 for size in ([args.size] if args.size else sizes):
-                    capture(browser, directory, folder / "screenshots", index, frame, size, widths[size], plan.get("fixtures", {}))
+                    capture(browser, directory, folder / "screenshots", index, frame, size, widths[size],
+                            plan.get("fixtures", {}), plan.get("heights", {}).get(size, 900))
         finally:
             browser.close()
 

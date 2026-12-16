@@ -121,6 +121,21 @@ main { padding: 8px 24px 32px; position: relative; }
 .feed div b { color: var(--magenta); font-weight: 500; }
 .feed .empty { color: var(--muted); }
 .review { overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+.review dl { display:grid; grid-template-columns:9rem minmax(0,1fr); gap:6px; margin:8px 0 0; }
+.review dt, .comparison figcaption { color:var(--cyan); font:var(--data)/1.65 var(--mono); }
+.review dd { margin:0; white-space:pre-line; }
+.review small { display:block; color:var(--muted); }
+.measures { display:flex; flex-wrap:wrap; gap:8px; }
+.measures .pill { white-space:normal; flex-wrap:wrap; }
+.comparison .field-grid, .comparison .pair { display:grid; gap:12px; grid-template-columns:repeat(3,minmax(0,1fr)); }
+.comparison .pair { grid-template-columns:repeat(2,minmax(0,1fr)); margin-top:20px; }
+.comparison figure { margin:0; }
+.comparison figcaption { margin-bottom:8px; }
+.comparison img, .comparison select { width:100%; }
+.comparison iframe { height:min(48vh, 550px); }
+@media (max-width:640px) {
+  .comparison .field-grid, .comparison .pair, .review dl { grid-template-columns:minmax(0,1fr); }
+}
 .review .eyebrow { font: var(--caption) var(--mono); color: var(--cyan); text-transform: uppercase; letter-spacing: .1em; }
 .review section { padding: 15px 0; border-bottom: 1px solid var(--line); }
 .review h3 { margin: 0 0 8px; font-size: 16px; }
@@ -1921,6 +1936,7 @@ function renderPanel(full) {
   $("p-title").textContent = f.title;
   $("p-sub").textContent = `${f.id} · ${LABELS[f.node]} · ${activityLabel(f)}${f.branch ? " · " + f.branch : ""}${f.external ? " · fuera del tablero" : ""}`;
   const tabs = [["summary", "Resumen"]];
+  if (f.pairs?.length) tabs.push(["compare", "Comparar"]);
   (f.artifacts || []).forEach((a) => tabs.push(["art:" + a.id, a.label]));
   if (f.branch) tabs.push(["diff", "Cambios"]);
   if (f.feed && f.feed.length) tabs.push(["agent", "Actividad"]);
@@ -1946,7 +1962,7 @@ function renderPanel(full) {
     button.classList.toggle("on", button.dataset.tab === tab);
     button.setAttribute("aria-pressed", button.dataset.tab === tab);
   });
-  if (full || tab === "summary" || tab === "trail" || tab === "agent" || tab === "repairs" || tab === "decisions" || (tab.startsWith("art:") && $("p-body").dataset.shots !== shotsKey(f))) renderBody(f);
+  if (full || tab === "compare" || tab === "summary" || tab === "trail" || tab === "agent" || tab === "repairs" || tab === "decisions" || (tab.startsWith("art:") && $("p-body").dataset.shots !== shotsKey(f))) renderBody(f);
   renderFoot(f);
 }
 
@@ -1965,10 +1981,89 @@ function reviewMarkdown(text) {
     : `<div class="md plain">${esc(text)}</div>`;
 }
 
+function evidenceSection(title, key, rows) {
+  const values = Object.entries(rows || {}).filter(([, value]) => value);
+  if (!values.length) return "";
+  return `<section><h3 data-testid="revision.${key}.titulo">${title}</h3><dl>${values.map(([label, value]) =>
+    `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join("")}</dl></section>`;
+}
+
+function metricSection(f) {
+  const m = f.metrics;
+  if (!m) return "";
+  const time = s => s == null ? "Sin datos" : s && s % 60 === 0 ? `${s / 60} min` : `${+s.toFixed(1)} s`;
+  const roles = {implementer:"Implementación", validator:"Validación", visual:"Revisión visual",
+    flow:"Orquestación", planner:"Planificación", prototyper:"Prototipo", "":"Sin atribuir"};
+  const usage = Object.entries(m.roles).map(([role, row]) => {
+    const value = row.tokens == null ? "Sin datos" : `${row.tokens.toLocaleString("es-ES")} tokens${row.partial ? " (parcial)" : ""}`;
+    return `<div>${esc(Object.hasOwn(roles, role) ? roles[role] : role)} · ${value}</div>`;
+  }).join("");
+  return `<section><h3 data-testid="revision.metricas.titulo">Métricas</h3>
+    <div class="measures"><span class="pill">Trabajo <b>${time(m.work)}</b></span>
+    <span class="pill">Espera <b>${time(m.wait)}</b></span>
+    <span class="pill">Reparaciones <b>${f.repairs ?? "Sin datos"}</b></span></div>
+    ${m.partial ? '<p class="missing">Tiempos parciales</p>' : ""}
+    <dl><dt>Consumo por rol</dt><dd>${usage || "Sin datos"}${usage ? `<small>${esc(m.source)}</small>` : ""}</dd></dl></section>`;
+}
+
+function compareDelivery(f, body) {
+  const key = JSON.stringify([f.id, f.pairs]);
+  if (body.dataset.pair === key && body.querySelector(".comparison")) return;
+  body.dataset.pair = key;
+  const fields = [["screen", "pantalla", "Pantalla"], ["state", "estado", "Estado"], ["size", "tamano", "Tamaño"]];
+  body.innerHTML = `<div class="comparison review"><div class="field-grid">${fields.map(([name, id, label]) =>
+    `<label><span data-testid="revision.comparar.${id}">${label}</span><select name="${name}"></select></label>`).join("")}</div>
+    <div class="pair"><figure><figcaption data-testid="revision.comparar.prototipo">Prototipo</figcaption><div></div></figure>
+    <figure><figcaption data-testid="revision.comparar.captura">Captura</figcaption><img></figure></div></div>`;
+  const holder = body.querySelector("figure div"), image = body.querySelector("figure img");
+  const base = `/api/features/${f.id}/artifacts`;
+  const update = async () => {
+    let list = f.pairs;
+    for (const select of body.querySelectorAll(".comparison select")) {
+      const current = select.value;
+      const choices = new Set(list.map(item => item[select.name]));
+      select.replaceChildren(...Array.from(choices, value => new Option(value, value)));
+      if (choices.has(current)) select.value = current;
+      list = list.filter(item => item[select.name] === select.value);
+    }
+    const {screen, state, size, image: name} = list[0];
+    image.alt = `${screen} · ${state} · ${size}`;
+    image.src = api(`${base}/captures/${encodeURIComponent(name)}`);
+    const frame = document.createElement("iframe");
+    frame.title = `Prototipo · ${screen} · ${state}`;
+    frame.sandbox = "allow-scripts";
+    holder.replaceChildren(frame);
+    try {
+      const response = await fetch(api(base + "/prototype/__open__?compare=1"));
+      if (!response.ok) throw Error();
+      const page = await response.text();
+      if (!frame.isConnected || tab !== "compare" || selected !== f.id) return;
+      const match = JSON.stringify([screen, state]).replaceAll("<", "\\u003c");
+      const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
+      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="${policy}">${page}<script>
+        window.addEventListener("load", () => {
+          const [screen, state] = ${match};
+          for (const item of document.querySelectorAll("[data-screen][data-state]")) {
+            item.hidden = item.dataset.screen !== screen || item.dataset.state !== state;
+            if (item.hidden) item.style.setProperty("display", "none", "important");
+            else {
+              if (item.classList.contains("panel")) item.classList.add("open");
+              window.scrollTo(0, item.getBoundingClientRect().top + window.scrollY);
+            }
+          }
+        });<\/script>`;
+    } catch {
+      if (frame.isConnected) holder.textContent = "No se pudo abrir el prototipo.";
+    }
+  };
+  body.querySelector(".field-grid").onchange = update;
+  update();
+}
+
 function reviewContent(f) {
   const r = f.review;
   if (!r) {
-    if (f.summary) return reviewMarkdown(f.summary);
+    if (f.summary || f.metrics) return `<div class="review">${f.summary ? reviewMarkdown(f.summary) : ""}${metricSection(f)}</div>`;
     const empty = f.status === "ready" ? ui().ready || "Lista para empezar."
       : f.status === "waiting" ? f.lacking || "Podrás iniciarla cuando se integren sus dependencias." : "Todavía no hay resumen.";
     return `<p style="color:var(--muted)">${esc(empty)}</p>`;
@@ -1994,7 +2089,12 @@ function reviewContent(f) {
     html = `<div class="eyebrow">${f.status === "done" ? "Tarea cerrada" : "Revisión final"}</div>`
       + section("Qué se ha hecho", content(r.outcome, "Sin resumen funcional."))
       + section("Cómo se ha hecho", content(r.approach, "Sin resumen técnico."))
-      + more("try", "Cómo probarlo", r.try);
+      + evidenceSection("Pruebas", "pruebas", r.tests)
+      + evidenceSection("Revisión visual", "visual", r.visual)
+      + metricSection(f)
+      + more("try", "Cómo probarlo", r.try)
+      + more("validation", "Informe de validación", r.validationReport)
+      + more("visual", "Informe visual", r.visualReport);
   }
   return `<div class="review">${html}${more("report", "Informe completo", f.summary)}</div>`;
 }
@@ -2045,6 +2145,7 @@ async function renderBody(f) {
     if ((notes.manual || []).length) notice += `<div class="notice diag"><b>Pruébalo tú: escenarios manuales</b>${list(notes.manual)}</div>`;
     if ((notes.deferred || []).length) notice += `<div class="notice diag"><b>Verificaciones aplazadas</b> (irán a docs/PENDING.md)${list(notes.deferred)}</div>`;
   }
+  if (tab === "compare") return compareDelivery(f, body);
   if (tab === "summary") {
     const key = JSON.stringify([f.id, f.stage, f.review?.kind]);
     const opened = new Set(body.dataset.review === key
@@ -2055,7 +2156,10 @@ async function renderBody(f) {
     const links = deps.length || blocks.length ? `<div class="links">
       ${deps.length ? `<span>Depende de</span><div>${deps.map((d) => link(d.id, d.done)).join("")}</div>` : ""}
       ${blocks.length ? `<span>Bloquea a</span><div>${blocks.map((id) => link(id, false)).join("")}</div>` : ""}</div>` : "";
-    body.innerHTML = notice + links + reviewContent(f);
+    const markup = notice + links + reviewContent(f);
+    if (body.reviewMarkup === markup && body.querySelector(".review:not(.comparison)")) return;
+    body.reviewMarkup = markup;
+    body.innerHTML = markup;
     for (const el of body.querySelectorAll("details[data-review]")) el.open = opened.has(el.dataset.review);
     body.querySelectorAll("[data-go]").forEach((a) => a.onclick = () => { if (state.features.some((x) => x.id === a.dataset.go)) openPanel(a.dataset.go); });
   } else if (tab === "agent") {

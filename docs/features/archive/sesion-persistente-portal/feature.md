@@ -2,6 +2,35 @@
 
 - Id: `sesion-persistente-portal`
 
+<!-- project-workflow:archive-v1 -->
+## Resumen del cierre
+
+**Cerrada** · 2026-12-12
+
+- Validación funcional — Aprobada
+- Revisión visual — Aprobada
+- Escenarios con éxito automático sobre el total — 6 de 6
+- Escenarios manuales — 0
+- Hallazgos abiertos — 0
+- Aplazados — 0
+- Decisiones — Sin información registrada
+
+[Alcance](#alcance-acordado) · [Plan](plan.md) · [Validación](validation.md) · [Revisión visual](visual-review.md) · [Escenarios](verification-plan.json) · [Resultados](verification-validator.json) · [Hallazgos](handoff-ledger.json) · [Progreso](progress.md)
+
+<!-- project-workflow:metrics-v1 -->
+### Métricas
+
+- Validación funcional aprobada con limitaciones
+- Suites complementarias — Sin datos estructurados. Consultar el informe de validación.
+- Entregas — 3 · Reparaciones funcionales — 1 · Visuales — 1 · Hallazgos recurrentes — 0
+- Verificaciones — 11 · Reintentos sobre el mismo candidato — 0
+- Tiempos de fase — Sin datos
+
+### Limitaciones
+
+- Fallos conocidos — `test_GIT_003_GIT_001_CON_003_feature_goes_through_the_board_and_integrates_linearly`, `test_TECH_a_board_stage_that_runs_out_of_quota_keeps_its_session`, `test_TECH_a_group_that_refuses_killpg_still_stops_the_process`, `test_TECH_a_killed_executor_is_reconciled_by_the_watch_without_restarting`, `test_TECH_a_late_result_is_accepted`, `test_TECH_a_lost_session_restarts_in_a_new_one`, `test_TECH_a_result_off_the_schema_is_asked_again_in_the_same_session`, `test_TECH_a_slow_start_is_retried_once_before_blocking`, `test_TECH_a_valid_result_wins_over_exit_1`, `test_TECH_an_approval_request_restarts_once_without_approvals`, `test_TECH_e4_an_orphan_after_sigkill_is_released_and_recovered`, `test_TECH_network_errors_resume_the_same_session_up_to_three_times`, `test_TECH_quota_after_an_approval_warning_pauses_in_the_same_session`, `test_TECH_release_frees_a_running_item_without_lease`, `test_TECH_the_stderr_approval_warning_alone_is_noise`
+- [Consultar informe de validación](validation.md#notes)
+
 ## Resumen
 
 Iniciar sesión en el portal con una única cuenta y volver a abrir el navegador con la sesión iniciada.
