@@ -133,31 +133,17 @@ main { padding: 8px 24px 32px; position: relative; }
 .feed .empty { color: var(--muted); }
 .review { overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
 .review dl { display:grid; grid-template-columns:9rem minmax(0,1fr); gap:6px; margin:8px 0 0; }
-.review dt, .comparison figcaption { color:var(--cyan); font:var(--data)/1.65 var(--mono); }
+.review dt { color:var(--cyan); font:var(--data)/1.65 var(--mono); }
 .review dd { margin:0; white-space:pre-line; }
 .review small { display:block; color:var(--muted); }
 .measures { display:flex; flex-wrap:wrap; gap:8px; }
 .measures .pill { white-space:normal; flex-wrap:wrap; }
-.comparison .field-grid, .comparison .pair { display:grid; gap:12px; grid-template-columns:repeat(3,minmax(0,1fr)); }
-.comparison .pair { grid-template-columns:repeat(2,minmax(0,1fr)); margin-top:20px; }
-.comparison figure { margin:0; }
-.comparison figcaption { margin-bottom:8px; }
-.comparison img, .comparison select { width:100%; }
-.comparison iframe { height:min(48vh, 550px); }
-.visual-mode { display:flex; align-items:center; gap:12px; margin-bottom:16px; }
-.visual-mode select { width:auto; min-width:0; max-width:100%; }
-.pair-switch { display:none; }
+.design-note { overflow-wrap:anywhere; }
+.design-note summary { cursor:pointer; padding:8px 0; }
+.design-note img { display:block; width:min(390px,100%); margin-top:10px; }
+.preview-app { display:inline-flex; align-items:center; min-height:44px; color:var(--cyan); overflow-wrap:anywhere; }
 @media (max-width:640px) {
-  .visual-mode select { flex:1; }
-  .pair-switch { display:flex; gap:8px; margin-top:8px; padding-block:8px; position:sticky; top:0; z-index:1; background:var(--panel); }
-  .comparison .pair { margin-top:4px; }
-  .pair-switch button { flex:1; }
-  .comparison .pair[data-side="prototype"] figure:last-child,
-  .comparison .pair[data-side="capture"] figure:first-child,
-  .comparison figcaption { display:none; }
-  .comparison .field-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .comparison .field-grid label:first-child { grid-column:1 / -1; }
-  .comparison .pair, .review dl { grid-template-columns:minmax(0,1fr); }
+  .review dl { grid-template-columns:minmax(0,1fr); }
 }
 .review .eyebrow { font: var(--caption) var(--mono); color: var(--cyan); text-transform: uppercase; letter-spacing: .1em; }
 .review section { padding: 15px 0; border-bottom: 1px solid var(--line); }
@@ -2001,11 +1987,7 @@ function renderPanel(full) {
   $("p-title").textContent = f.title;
   $("p-sub").textContent = `${f.id} · ${LABELS[f.node]} · ${activityLabel(f)}${f.branch ? " · " + f.branch : ""}${f.external ? " · fuera del tablero" : ""}`;
   const tabs = [["summary", "Resumen"]];
-  const visuals = visualArtifacts(f);
-  for (const a of f.artifacts || []) {
-    if (!visuals.includes(a)) tabs.push(["art:" + a.id, a.label]);
-    else if (a === visuals[0]) tabs.push(["visual", f.pairs?.length ? "Comparación" : visuals.some(item => item.id === "captures") ? "Evidencias" : "Prototipo"]);
-  }
+  for (const artifact of f.artifacts || []) tabs.push(["art:" + artifact.id, artifact.label]);
   if (f.branch) tabs.push(["diff", "Cambios"]);
   if (f.feed && f.feed.length) tabs.push(["agent", "Actividad"]);
   if ((f.decisions || []).length) tabs.push(["decisions", `Decisiones (${f.decisions.length})`]);
@@ -2030,7 +2012,7 @@ function renderPanel(full) {
     button.classList.toggle("on", button.dataset.tab === tab);
     button.setAttribute("aria-pressed", button.dataset.tab === tab);
   });
-  if (full || tab === "visual" || tab === "summary" || tab === "trail" || tab === "agent" || tab === "repairs" || tab === "decisions" || (tab.startsWith("art:") && $("p-body").dataset.shots !== shotsKey(f))) renderBody(f);
+  if (full || tab === "summary" || tab === "trail" || tab === "agent" || tab === "repairs" || tab === "decisions" || (tab.startsWith("art:") && $("p-body").dataset.shots !== shotsKey(f))) renderBody(f);
   renderFoot(f);
 }
 
@@ -2074,104 +2056,18 @@ function metricSection(f) {
     <dl><dt>Consumo por rol</dt><dd>${usage || "Sin datos"}${usage ? `<small>${esc(m.source)}</small>` : ""}</dd></dl></section>`;
 }
 
-function visualArtifacts(f) {
-  return (f.artifacts || []).filter(a => a.id === "prototype" || a.id === "captures");
-}
-
-function renderVisual(f, body, notice) {
-  const artifacts = visualArtifacts(f);
-  const key = JSON.stringify([f.id, artifacts, f.pairs, notice]);
-  if (body.dataset.visual === key && body.querySelector("[data-visual-content]")) return;
-  body.dataset.visual = key;
-  const modes = [];
-  if (f.pairs?.length) modes.push(["pair", "Comparar"]);
-  if (artifacts.some(a => a.id === "captures")) modes.push(["captures", "Galería completa"]);
-  if (artifacts.some(a => a.id === "prototype")) modes.push(["prototype", "Prototipo completo"]);
-  body.innerHTML = notice;
-  if (!f.pairs?.length && artifacts.some(a => a.id === "captures")) {
-    const reason = artifacts.some(a => a.id === "prototype") ? "El prototipo y las capturas no coinciden en pantalla y estado."
-      : "Falta el prototipo para comparar estas capturas.";
-    body.insertAdjacentHTML("beforeend", `<p class="notice">${reason}</p>`);
-  }
-  const show = mode => {
-    // Replace the target so a slow document cannot overwrite a newer selection.
-    const content = document.createElement("div");
-    content.dataset.visualContent = mode;
-    body.querySelector("[data-visual-content]")?.remove();
-    body.append(content);
-    if (mode === "pair") compareDelivery(f, content);
-    else renderArtifact(f, artifacts.find(a => a.id === mode), content);
+function designNotice(f) {
+  const d = f.design;
+  if (!d) return "";
+  const modes = {
+    project: "Diseño del proyecto · Se aprueban el recorrido, los componentes y el estilo de las pantallas de referencia.",
+    visual: "Prototipo visual · Se aprueban el recorrido y la apariencia del prototipo.",
+    wireframe: "Esquema · Se aprueban la estructura y el recorrido. La apariencia queda fuera de esta aprobación."
   };
-  if (modes.length > 1) {
-    body.insertAdjacentHTML("beforeend", '<label class="visual-mode">Vista<select></select></label>');
-    const select = body.querySelector(".visual-mode select");
-    for (const [value, label] of modes) select.add(new Option(label, value));
-    select.onchange = () => show(select.value);
-  }
-  show(modes[0][0]);
-}
-
-function compareDelivery(f, body) {
-  const fields = [["screen", "pantalla", "Pantalla"], ["state", "estado", "Estado"], ["size", "tamano", "Tamaño"]];
-  body.innerHTML = `<div class="comparison review"><div class="field-grid">${fields.map(([name, id, label]) =>
-    `<label><span data-testid="revision.comparar.${id}">${label}</span><select name="${name}"></select></label>`).join("")}</div>
-    <div class="pair-switch" role="group" aria-label="Mostrar">
-      <button class="tab on" data-side="prototype" aria-pressed="true">Prototipo</button>
-      <button class="tab" data-side="capture" aria-pressed="false">Implementación</button>
-    </div>
-    <div class="pair" data-side="prototype"><figure><figcaption data-testid="revision.comparar.prototipo">Prototipo</figcaption><div></div></figure>
-    <figure><figcaption data-testid="revision.comparar.captura">Implementación</figcaption><img></figure></div></div>`;
-  const sides = body.querySelectorAll(".pair-switch button");
-  for (const button of sides) button.onclick = () => {
-    body.querySelector(".pair").dataset.side = button.dataset.side;
-    for (const side of sides) {
-      side.classList.toggle("on", side === button);
-      side.setAttribute("aria-pressed", side === button);
-    }
-  };
-  const holder = body.querySelector("figure div"), image = body.querySelector("figure img");
-  const base = `/api/features/${f.id}/artifacts`;
-  const update = async () => {
-    let list = f.pairs;
-    for (const select of body.querySelectorAll(".comparison select")) {
-      const current = select.value;
-      const choices = new Set(list.map(item => item[select.name]));
-      select.replaceChildren(...Array.from(choices, value => new Option(value, value)));
-      if (choices.has(current)) select.value = current;
-      list = list.filter(item => item[select.name] === select.value);
-    }
-    const {screen, state, size, image: name} = list[0];
-    image.alt = `${screen} · ${state} · ${size}`;
-    image.src = api(`${base}/captures/${encodeURIComponent(name)}`);
-    const frame = document.createElement("iframe");
-    frame.title = `Prototipo · ${screen} · ${state}`;
-    frame.sandbox = "allow-scripts";
-    holder.replaceChildren(frame);
-    try {
-      const response = await fetch(api(base + "/prototype/__open__?compare=1"));
-      if (!response.ok) throw Error();
-      const page = await response.text();
-      if (!frame.isConnected || selected !== f.id) return;
-      const match = JSON.stringify([screen, state]).replaceAll("<", "\\u003c");
-      const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
-      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="${policy}">${page}<script>
-        window.addEventListener("load", () => {
-          const [screen, state] = ${match};
-          for (const item of document.querySelectorAll("[data-screen][data-state]")) {
-            item.hidden = item.dataset.screen !== screen || item.dataset.state !== state;
-            if (item.hidden) item.style.setProperty("display", "none", "important");
-            else {
-              if (item.classList.contains("panel")) item.classList.add("open");
-              window.scrollTo(0, item.getBoundingClientRect().top + window.scrollY);
-            }
-          }
-        });<\/script>`;
-    } catch {
-      if (frame.isConnected) holder.textContent = "No se pudo abrir el prototipo.";
-    }
-  };
-  body.querySelector(".field-grid").onchange = update;
-  update();
+  return `<div class="notice design-note"><strong>${esc(modes[d.mode])}</strong>
+    ${d.missing ? "<p>Falta una referencia del proyecto.</p>" : ""}
+    ${d.references.map(r => `<details><summary>Referencia · ${esc(r.source)}</summary>${esc(r.criteria)}
+      <img loading="lazy" alt="${esc(r.source)}" src="${esc(api('/api/features/' + f.id + '/artifacts/prototype/' + r.image))}"></details>`).join("")}</div>`;
 }
 
 function reviewContent(f) {
@@ -2287,8 +2183,9 @@ async function renderBody(f) {
     if ((notes.manual || []).length) notice += `<div class="notice diag"><b>Pruébalo tú: escenarios manuales</b>${list(notes.manual)}</div>`;
     if ((notes.deferred || []).length) notice += `<div class="notice diag"><b>Verificaciones aplazadas</b> (irán a docs/PENDING.md)${list(notes.deferred)}</div>`;
   }
-  if (tab === "visual") return renderVisual(f, body, notice);
   if (tab === "summary") {
+    notice += designNotice(f);
+    if (f.preview) notice += `<a class="preview-app" target="_blank" rel="noopener noreferrer" href="${esc(f.preview)}">Probar la aplicación ↗ · ${esc(f.preview)}</a>`;
     const key = JSON.stringify([f.id, f.stage, f.review?.kind]);
     const opened = new Set(body.dataset.review === key
       ? Array.from(body.querySelectorAll("details[data-review][open]"), el => el.dataset.review) : []);
@@ -2301,7 +2198,7 @@ async function renderBody(f) {
     const lastActivity = f.agent?.at || f.editing?.at;
     const stamp = lastActivity ? `<p>Última actividad del agente · ${new Date(lastActivity * 1000).toLocaleString("es-ES")}</p>` : "";
     const markup = notice + links + stamp + reviewContent(f);
-    if (body.reviewMarkup === markup && body.querySelector(".review:not(.comparison)")) return;
+    if (body.reviewMarkup === markup && body.querySelector(".review")) return;
     body.reviewMarkup = markup;
     body.innerHTML = markup;
     for (const el of body.querySelectorAll("details[data-review]")) el.open = opened.has(el.dataset.review);

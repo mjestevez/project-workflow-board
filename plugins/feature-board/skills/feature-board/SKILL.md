@@ -9,6 +9,10 @@ The board is an optional interface for workflow skills, starting with `feature-f
 
 The whole flow comes from the manifest that the skill publishes (`assets/workflow.json` in its folder): the item registry, the skill's CLI, nodes, the orchestrator's guide, roles, budgets, gates, checks, closing and Git policy. New roles appear on the board without changing it. The board needs the folder of that skill; the skill that hands over gives it. For `feature-flow`, if it did not hand over, resolve it from the installed Project Workflow plugin; if Project Workflow is not installed, stop and say the board needs it.
 
+## Review an implementation
+
+The approval summary identifies the design mode and project references when supplied. Open Prototipo and Capturas in their own tabs. For an existing review deployment, run `feature-board.py preview <id> --url <url>` in the matching implementation worktree. Only register a URL verified for that commit and reachable from the user's browser. Use synthetic data, omit credentials and session tokens, and keep remote deployments behind their own access control. Use `preview <id> --clear` when retiring the environment. This action only registers a link. It never starts a service or publishes the application.
+
 ## Open the board
 
 Pass the current session's selected model ID and reasoning effort as `--model <id> --effort <level>` before `open`. Use the host's actual selection, including any session overrides. If the host does not expose a value, ask the user for that value. Do not infer it from the workflow profiles or a previous session. An already running board keeps its live settings.

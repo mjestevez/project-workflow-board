@@ -4,7 +4,6 @@ import errno
 from datetime import date, datetime
 import hashlib
 import html
-from html.parser import HTMLParser
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -1228,44 +1227,62 @@ def report_text(path, inode, modified, size):
     return path.read_text(encoding="utf-8")
 
 
-class ComparisonFrames(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.frames = []
-        self.shots = []
-        self.figure = None
-
-    def handle_starttag(self, tag, attrs):
-        values = dict(attrs)
-        if values.get("data-screen") and values.get("data-state"):
-            self.frames.append((values["data-screen"], values["data-state"]))
-        if tag == "figure":
-            self.figure = values
-        if tag == "img" and self.figure:
-            frame = (self.figure.get("data-frame") or "").split("/")
-            size = self.figure.get("data-size")
-            if len(frame) == 2 and size and size.strip() and values.get("src"):
-                self.shots.append((*frame, size, values["src"]))
-
-    def handle_endtag(self, tag):
-        if tag == "figure":
-            self.figure = None
-
-
 @lru_cache(maxsize=64)
-def comparison_frames(path, inode, modified, size):
-    parser = ComparisonFrames()
-    parser.feed(path.read_text(encoding="utf-8"))
-    return parser
-
-
-@lru_cache(maxsize=512)
-def dump_frame(path, inode, modified, size):
+def design_notes(path, inode, modified, size):
     data = json.loads(path.read_text(encoding="utf-8"))
-    if isinstance(data, dict):
-        fields = tuple(data.get(key) for key in ("screen", "state", "size"))
-        if all(isinstance(value, str) and value.strip() for value in fields):
-            return fields
+    if not isinstance(data, dict) or data.get("mode") not in ("project", "visual", "wireframe"):
+        return None
+    references = data.get("references", [])
+    if not isinstance(references, list) or len(references) > 2:
+        return None
+    refs = []
+    for item in references:
+        if (not isinstance(item, dict) or not all(isinstance(item.get(k), str) and item[k].strip()
+                for k in ("image", "source", "criteria")) or not re.fullmatch(r"assets/[a-zA-Z0-9_-]+\.png", item["image"])
+                or not isinstance(item.get("frames"), list) or not all(isinstance(k, str) for k in item["frames"])):
+            return None
+        refs.append({k: item[k] for k in ("image", "source", "criteria", "frames")})
+    return {"mode": data["mode"], "references": refs}
+
+
+def preview_url(url):
+    try:
+        if not isinstance(url, str) or re.search(r"[\\\s\x00-\x1f?#]", url):
+            return None
+        target = urlparse(url)
+        if not target.hostname or target.username is not None or target.port == 0:
+            return None
+        if target.scheme == "https" or (target.scheme == "http" and target.hostname in ("localhost", "127.0.0.1", "::1")):
+            return url
+    except ValueError:
+        pass
+    return None
+
+
+def preview_link(store, state):
+    """Only operator-provided review deployments for this exact worktree commit."""
+    path = store / "previews" / (state["id"] + ".json")
+    config = review_file(path, lambda path, *_: read_json(path))
+    if isinstance(config, dict) and state.get("head") and config.get("head") == state["head"]:
+        return preview_url(config.get("url"))
+    return None
+
+
+def set_preview(feature, url, cwd):
+    require(ID.fullmatch(feature), "Invalid feature ID")
+    store = git_store(cwd)
+    path = store / "previews" / (feature + ".json")
+    require(path.parent.resolve() == path.parent, "Invalid previews directory")
+    if url is None:
+        path.unlink(missing_ok=True)
+        return
+    require(preview_url(url), "Use HTTPS or loopback HTTP without credentials, query or fragment")
+    state = read_json(store / (feature + ".json"))
+    head = command("git", "rev-parse", "HEAD", cwd=cwd)
+    require(state and state.get("head") == head and state.get("stage") == "implementation"
+            and Path(state["path"]).resolve() == cwd.resolve(), "Run preview in the implementation worktree at the reviewed commit")
+    path.parent.mkdir(exist_ok=True)
+    write_json(path, {"head": head, "url": url})
 
 
 def evidence_rows(summary, validation, visual, coverage):
@@ -3119,7 +3136,8 @@ class Board:
                 metrics = delivery_metrics(review_file(base / "workflow-timing.json", task_timing, ({}, {})), calls)
             artifacts = self.artifacts(state)
             visual = {item["id"] for item in artifacts}
-            pairs = self.comparisons(state) if {"prototype", "captures"} <= visual else []
+            design = self.design(state) if "prototype" in visual else None
+            preview = preview_link(self.store, state) if status == "approval" and state["stage"] == "implementation" else None
             features.append({
                 "id": state["id"], "title": titles.get(state["id"], state.get("title", state["id"])),
                 "node": node, "status": status, "detail": detail, "stage": state["stage"],
@@ -3128,7 +3146,7 @@ class Board:
                 "decisions": self.decisions(state), "review_notes": state.get("review_notes") or {},
                 "gate_problems": state.get("gate_problems") or [],
                 "unrelated": state.get("unrelated", []),
-                "artifacts": artifacts,
+                "artifacts": artifacts, "design": design, "preview": preview,
                 "updated": state.get("updated", 0), "ended_at": state.get("ended_at"),
                 "trail": self.trail(state), **self.returned(state),
                 "quiet": quiet // 60 if quiet >= QUIET_AFTER else 0, "editing": editing,
@@ -3139,7 +3157,7 @@ class Board:
                 "paused_by_user": bool((state.get("paused") or {}).get("manual")),
                 "pausing": self.pausing.get(state["id"]) if running else None,
                 "model": self.model_view.get(state["id"]) if running else None,
-                "repair_log": history, "spent": spent, "metrics": metrics, "pairs": pairs,
+                "repair_log": history, "spent": spent, "metrics": metrics,
                 "quota_notice": self.notices.get(state["id"], "") if running else "",
             })
         features = self.closed_elsewhere(features, entries, states)
@@ -3525,32 +3543,19 @@ class Board:
             return {"returned": True, "reason": history[-1]["reason"]}
         return {"returned": False, "reason": ""}
 
-    def comparisons(self, state):
-        prototype, _ = self.artifact(state, "prototype")
-        if not prototype or prototype.suffix != ".html":
-            return []
-        parsed = review_file(prototype, comparison_frames)
-        if not parsed or not parsed.frames:
-            return []
-        gallery, images = self.artifact(state, "captures")
-        captures = review_file(gallery, comparison_frames) if gallery else None
-        available = {image.name: image for image in images}
-        candidates = captures.shots if captures else []
-        if not gallery:
-            candidates = [(*fields, name) for name, image in available.items()
-                          if (fields := review_file(image.with_suffix(".json"), dump_frame))]
-        unique = {}
-        for screen, state_id, size, name in candidates:
-            if (parsed.frames.count((screen, state_id)) != 1 or name not in available
-                    or name in (".", "..") or "\\" in name):
-                continue
-            key = screen, state_id, size
-            metadata = available[name].with_suffix(".json")
-            if metadata.exists() and review_file(metadata, dump_frame) != key:
-                continue
-            unique[key] = name if key not in unique else None
-        return [dict(screen=screen, state=state_id, size=size, image=name)
-                for (screen, state_id, size), name in unique.items() if name]
+    def design(self, state):
+        page, _ = self.artifact(state, "prototype")
+        if not page:
+            return None
+        design = review_file(page.with_name("visual.json"), design_notes)
+        if not design:
+            return None
+        try:
+            for ref in design["references"]:
+                self.asset(state, "prototype", ref["image"])
+        except (WorkflowError, OSError, ValueError):
+            return {"mode": design["mode"], "references": [], "missing": True}
+        return design
 
     def artifact(self, state, ident):
         """The file and the images an artifact of the manifest shows in the item's current stage."""
@@ -5789,14 +5794,13 @@ def handler(board, token):
                             # The portal's SameSite session cookie is absent on subresource requests
                             # from the sandboxed document's opaque origin. Embed only images that the
                             # existing artifact asset policy permits, in the authenticated response.
-                            if not query_token or "compare" in parse_qs(url.query):
+                            if not query_token:
                                 try:
                                     image = board.asset(state, match[2], unquote(urlparse(html.unescape(path)).path))
                                     encoded = base64.b64encode(image.read_bytes()).decode("ascii")
                                     return f"data:{IMAGES[image.suffix.lower()]};base64,{encoded}"
                                 except (WorkflowError, OSError, ValueError):
-                                    if "compare" in parse_qs(url.query):
-                                        return "about:blank"
+                                    pass
                             return "./" + quote(html.unescape(path), safe="/") + ("?t=" + quote(query_token, safe="") if query_token else "")
                         text = file.read_text(encoding="utf-8")
                         text = re.sub(r'''(\s(?:src|href)=)(["'])([^"']+)\2''',
@@ -6137,6 +6141,11 @@ def main():
     actions.add_parser("open")
     actions.add_parser("serve")
     actions.add_parser("stop")
+    preview = actions.add_parser("preview", help="Link an existing test environment to this worktree commit")
+    preview.add_argument("feature")
+    options = preview.add_mutually_exclusive_group(required=True)
+    options.add_argument("--url")
+    options.add_argument("--clear", action="store_true")
     activity = actions.add_parser("activity")
     activity.add_argument("feature")
     activity.add_argument("node")
@@ -6147,6 +6156,8 @@ def main():
     metrics.add_argument("--since", type=date.fromisoformat, help="Only calls from this date (YYYY-MM-DD)")
     metrics.add_argument("--store", type=Path, help="Board store folder (default: this checkout's)")
     args = parser.parse_args()
+    if args.action == "preview":
+        return set_preview(args.feature, args.url, Path.cwd())
     if args.action == "metrics":
         since = time.mktime(args.since.timetuple()) if args.since else 0.0
         return print(json.dumps(board_metrics(args.store or git_store(Path.cwd()), since), indent=2))

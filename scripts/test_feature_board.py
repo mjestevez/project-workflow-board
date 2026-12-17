@@ -112,7 +112,7 @@ class BoardCase(unittest.TestCase):
 
     strict_handoffs = False
 
-    def artifact_fixture(self, prototype=True, captures=True, comparison=None):
+    def artifact_fixture(self, prototype=True, captures=True, project=False):
         self.act("start")
         state = self.act("approve")
         folder = Path(state["path"]) / "docs/features/example"
@@ -125,7 +125,7 @@ class BoardCase(unittest.TestCase):
             if available:
                 document.write_text(f'<html><body><h1>{name} completo</h1><img src="image.png"></body></html>', encoding="utf-8")
 
-        if comparison:
+        if project:
             prototype = folder / "prototype/prototype.html"
             prototype.write_text("""<style>body{background:#121322;color:#fff;text-align:center;font:20px system-ui}
                 strong{display:block;color:cyan;font-size:42px}</style>
@@ -133,11 +133,16 @@ class BoardCase(unittest.TestCase):
                 <section data-screen="Reloj" data-state="Activo" hidden>En marcha</section>
                 <section data-screen="Reloj" data-state="Pausa" hidden>Detenido</section>
                 <script>try { parent.document.title = "intrusión" } catch { document.body.dataset.isolated = "yes" }</script>""")
+            assets = prototype.parent / "assets"
+            assets.mkdir()
+            (assets / "clock.png").write_bytes(png)
+            ref = dict(source="Reloj original", criteria="Contraste del tiempo", image="assets/clock.png",
+                       frames=["Temporizador/Pausa", "Reloj/Activo", "Reloj/Pausa"])
+            (prototype.parent / "visual.json").write_text(json.dumps(dict(mode="project", references=[ref])))
+            board_module.set_preview("example", "https://demo.test/clock", Path(state["path"]))
             shots = folder / "screenshots"
             frames = [("Temporizador/Pausa","390 × 844"), ("Reloj/Activo","desktop"),
                       ("Reloj/Pausa","default"), ("Reloj/Pausa","stress")]
-            if comparison == "partial":
-                frames = [("Reloj/Otro", "desktop"), ("Reloj/Pausa", "")]
             gallery = []
             for index, (frame, size) in enumerate(frames):
                 name = f"view-{index}.png"
@@ -338,15 +343,37 @@ class BoardTest(HttpBoard, BoardCase):
         self.git("commit", "-m", "docs: add harness")
         self.assertIsNone(board.setup_step())
 
-    def test_comparison_available_before_delivery_approval(self):
-        self.artifact_fixture(comparison="full")
+    def test_review_links_and_references_are_scoped_to_the_candidate(self):
+        self.artifact_fixture(project=True)
+        state = self.board.load("example")
+        self.assertEqual(self.view()["design"]["references"][0]["source"], "Reloj original")
+        self.assertEqual(self.view()["preview"], "https://demo.test/clock")
+        with self.assertRaises(board_module.WorkflowError):
+            board_module.set_preview("example", "https://demo.test/clock", self.root)
+        subprocess.run([sys.executable, str(SCRIPT), "preview", "example", "--clear"], cwd=state["path"], check=True)
+        self.assertIsNone(self.view()["preview"])
+        config = self.board.store / "previews/example.json"
+        for url in ("javascript:alert(1)", "https://user:pass@demo.test/", "http://public.test",
+                    "https://demo.test/?token=secret"):
+            config.write_text(json.dumps(dict(head=state["head"], url=url)))
+            self.assertIsNone(self.view()["preview"])
+        config.write_text(json.dumps(dict(head="stale", url="https://demo.test/")))
+        self.assertIsNone(self.view()["preview"])
+        assets = Path(state["path"]) / "docs/features/example/prototype/assets"
+        (assets / "clock.png").unlink()
+        self.assertTrue(self.view()["design"]["missing"])
+
+    def test_artifacts_available_independently_before_delivery_approval(self):
+        self.artifact_fixture(project=True)
         state = self.board.load("example")
         state["status"] = "paused"
         self.board.save(state)
-        self.assertEqual(len(self.view()["pairs"]), 4)
+        view = self.view()
+        self.assertNotIn("pairs", view)
+        self.assertEqual([a["label"] for a in view["artifacts"]], ["Prototipo", "Capturas"])
         folder = Path(state["path"]) / "docs/features/example/screenshots"
         (folder / "captures.html").unlink()
-        self.assertEqual(self.view()["pairs"], [])
+        self.assertFalse(self.view()["artifacts"][1]["file"])
 
     def test_EJE_011_evidencia(self):
         self.artifact_fixture()

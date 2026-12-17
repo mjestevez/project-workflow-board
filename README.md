@@ -1,6 +1,6 @@
 # Workflow Board
 
-**Feature Board 1.2.2** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
+**Feature Board 1.3.0** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
 
 [![Grafo de Workflow Board con 14 tarjetas y seis agentes trabajando en el delta, el prototipo, el plan, una reparación y las validaciones funcional y visual](docs/tablero-demo.png)](docs/tablero-demo.png)
 
@@ -41,9 +41,22 @@ Antes de aprobar una propuesta, **Resumen** muestra qué se va a hacer, el alcan
 
 Antes de cerrar, **Resumen** destaca qué se ha hecho y cómo. Las comprobaciones pendientes y los problemas detectados siguen a la vista. Despliega **Cómo probarlo** o **Informe completo** para consultar las instrucciones y las evidencias disponibles. Las tareas antiguas sin secciones reconocibles conservan el resumen original.
 
-En la revisión final, **Resumen** distingue los escenarios de las suites, los fallos previos y los límites documentados. Incluye la revisión visual y los informes disponibles. La pestaña muestra **Prototipo** cuando solo hay diseño, **Evidencias** si hay capturas sin pareja y **Comparación** cuando hay al menos una pareja disponible. Si coinciden la pantalla y el estado, elige el tamaño para ver el prototipo junto a la implementación. En móvil puedes alternar entre ambos sin perder la selección. El selector **Vista** permite consultar también el prototipo y la galería completos. Si no hay coincidencias, se abre la galería.
+En la revisión final, **Resumen** distingue los escenarios de las suites, los fallos previos y los límites documentados. Incluye la revisión visual y los informes disponibles. **Prototipo** y **Capturas** tienen pestañas independientes. Cada una aparece cuando dispone de contenido. Puedes abrir el prototipo interactivo o la galería completa en otra pestaña del navegador.
 
 Las métricas distinguen el trabajo (incluidas las repeticiones) de las esperas y cuentan las rondas de reparación. El consumo usa los intervalos medidos por rol o, si faltan, las sesiones del ejecutor. Los totales compartidos figuran sin atribuir. La entrada ya incluye la caché. Los datos ausentes se indican como tales. Esta vista aprovecha Project Workflow 1.1.2 con contrato 10 y sigue admitiendo manifiestos del contrato 9 sin exigir estos datos.
+
+### Revisión visual y aplicación de prueba
+
+Con Project Workflow 1.2.0, el resumen explica qué se aprueba en un esquema, un prototipo visual o un diseño basado en el proyecto. Abre las referencias para consultar los criterios. La pestaña **Prototipo** conserva la navegación entre estados y **Capturas** muestra la galería de la implementación.
+
+Para ofrecer **Probar la aplicación**, abre el worktree de implementación del commit que sirve tu entorno de prueba y registra su dirección. Sustituye la ruta al script, el identificador y la URL por los del proyecto.
+
+```sh
+python3 /ruta/feature-board.py preview registrar-unificado --url https://demo.example.org/registrar
+python3 /ruta/feature-board.py preview registrar-unificado --clear
+```
+
+El segundo comando retira el enlace. El tablero lo muestra durante la aprobación de la implementación mientras coincida el commit. El servicio debe estar en marcha, ser accesible desde el navegador del revisor y usar datos sintéticos. Se admite HTTPS o HTTP local sin credenciales, parámetros ni fragmentos. En modo servidor, localhost apunta al dispositivo del revisor. El tablero no inicia la aplicación ni comparte su sesión.
 
 ### Pruebas en paralelo
 

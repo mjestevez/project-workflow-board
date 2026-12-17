@@ -13,8 +13,8 @@ from dump_portal_screens import serve, submit
 
 
 class ArtifactBrowser(HttpBoard, BoardCase):
-    def start_browser(self, prototype=True, captures=True, comparison=None):
-        self.artifact_fixture(prototype, captures, comparison)
+    def start_browser(self, prototype=True, captures=True, project=False):
+        self.artifact_fixture(prototype, captures, project)
         self.serve()
         pw = sync_playwright().start()
         self.addCleanup(pw.stop)
@@ -28,91 +28,56 @@ class ArtifactBrowser(HttpBoard, BoardCase):
         return page
 
     def tab(self, page, name):
-        page.locator('[data-tab="visual"]').click()
-        page.get_by_role("combobox", name="Vista").select_option(name)
+        page.locator(f'[data-tab="art:{name}"]').click()
 
-    def test_visual_tab_tracks_available_artifacts(self):
-        page = self.start_browser(comparison="full")
+    def test_tabs_track_available_artifacts(self):
+        page = self.start_browser()
         page.evaluate("""() => {
             const f = feature();
-            window.savedVisuals = {artifacts:f.artifacts, pairs:f.pairs};
-            f.artifacts = f.artifacts.filter(a => a.id !== 'captures');
-            f.pairs = [];
+            window.savedArtifacts = f.artifacts;
+            f.artifacts = f.artifacts.filter(a => a.id === "prototype");
             renderPanel(true);
         }""")
-        visual = page.locator('[data-tab="visual"]')
-        self.assertEqual(visual.inner_text(), "Prototipo")
-        visual.click()
-        page.frame_locator("#p-body iframe").get_by_text("En pausa").wait_for()
-        page.evaluate("Object.assign(feature(), savedVisuals); renderPanel(false)")
-        self.assertEqual(visual.inner_text(), "Comparación")
-        self.assertEqual(visual.get_attribute("aria-pressed"), "true")
-        self.assertEqual(page.locator('#tabs [data-tab="compare"], #tabs [data-tab="art:captures"], #tabs [data-tab="art:prototype"]').count(), 0)
-        page.locator(".pair iframe").wait_for()
-        self.tab(page, "captures")
-        page.frame_locator("#p-body iframe").locator("img").first.wait_for()
         self.tab(page, "prototype")
-        page.frame_locator("#p-body iframe").get_by_text("En pausa").wait_for()
+        self.assertEqual(page.locator('[data-tab="art:captures"]').count(), 0)
+        page.evaluate("feature().artifacts = savedArtifacts; renderPanel(true)")
+        self.assertEqual(page.locator('[data-tab="art:prototype"]').get_attribute("aria-pressed"), "true")
+        self.tab(page, "captures")
+        page.evaluate('feature().artifacts = []; renderPanel(true)')
+        self.assertEqual(page.locator('[data-tab="summary"]').get_attribute("aria-pressed"), "true")
 
-    def test_EJE_012_pareja(self):
-        page = self.start_browser(comparison="full")
-        for text in ("Prueba de recarga", "Orden correcto", "18 min", "12.400 tokens"):
+    def test_project_review_has_separate_tabs_on_mobile_and_desktop(self):
+        page = self.start_browser(project=True)
+        for text in ("Diseño del proyecto", "Prueba de recarga", "Orden correcto", "18 min", "12.400 tokens"):
             self.assertIn(text, page.locator("#p-body").inner_text())
-        def reachable(selector):
-            for item in page.locator(selector).all():
-                item.scroll_into_view_if_needed()
-                self.assertTrue(item.evaluate("""el => {
-                    const {x,y,width,height} = el.getBoundingClientRect();
-                    return x >= 0 && x+width <= innerWidth+1 && y >= 0 && y+height <= innerHeight+1
-                      && el.contains(document.elementFromPoint(x+width/2,y+height/2));
-                }"""), item.inner_text())
-
-        for width in (390, 639, 641, 1440, 960):
-            page.set_viewport_size({"width":width, "height":900})
+        self.assertEqual(page.locator(".preview-app").get_attribute("href"), "https://demo.test/clock")
+        page.locator(".design-note summary").click()
+        page.wait_for_function("document.querySelector('.design-note img').naturalWidth > 0")
+        for width in (320, 390, 641, 1440, 960):
+            page.set_viewport_size(dict(width=width, height=900))
             page.evaluate("document.documentElement.style.zoom = " + ("2" if width == 960 else "1"))
-            reachable("#p-body h3, #p-foot [data-act]")
-            page.locator('[data-tab="visual"]').press("Enter")
-            reachable(".visual-mode select, .comparison select, .comparison figcaption:visible, .pair-switch button:visible, #p-foot [data-act]")
-            for name in ("Pantalla", "Estado", "Tamaño"):
-                select = page.get_by_role("combobox", name=name)
-                select.press({"Pantalla": "r", "Estado": "p", "Tamaño": "s"}[name])
-                self.assertEqual(select.input_value(), {"Pantalla":"Reloj", "Estado":"Pausa", "Tamaño":"stress"}[name])
-                self.assertTrue(select.evaluate("el => el.matches(':focus-visible')"))
-            page.frame_locator(".pair iframe").get_by_text("Detenido").wait_for()
-            page.wait_for_function("document.querySelector('.pair img').naturalWidth > 0")
-            self.assertIn("view-3.png", page.locator(".pair img").get_attribute("src"))
-            page.evaluate("renderPanel(true)")
-            self.assertEqual(select.input_value(), "stress")
-            self.assertTrue(select.evaluate("el => el === document.activeElement"))
-            if width <= 640:
-                self.assertFalse(page.locator(".pair img").is_visible())
-                page.locator('button[data-side="capture"]').click()
-                self.assertTrue(page.locator(".pair img").is_visible())
-                self.assertFalse(page.locator(".pair iframe").is_visible())
-                page.locator('button[data-side="prototype"]').click()
-                self.assertEqual(select.input_value(), "stress")
-            else:
-                self.assertTrue(page.locator(".pair img").is_visible())
-            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
-            page.locator('[data-tab="summary"]').click()
+            self.assertEqual(page.locator('[data-tab="visual"]').count(), 0)
+            for name, label in (("prototype", "Prototipo"), ("captures", "Capturas")):
+                button = page.locator(f'[data-tab="art:{name}"]')
+                self.assertEqual(button.inner_text(), label)
+                button.press("Enter")
+                self.assertEqual(button.get_attribute("aria-pressed"), "true")
+                self.assertEqual(page.locator(".visual-mode,.comparison").count(), 0)
+                frame = page.frame_locator("#p-body iframe")
+                if name == "prototype":
+                    frame.get_by_text("18:05").wait_for()
+                else:
+                    frame.locator("figure img").first.wait_for()
+                    self.assertEqual(frame.locator("figure img").count(), 4)
+                self.assertEqual(page.locator("#p-body iframe").count(), 1)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                page.evaluate("renderPanel(false)")
+                self.assertTrue(button.evaluate("el => el === document.activeElement"))
 
-    def test_EJE_012_incompleta(self):
-        page = self.start_browser(comparison="partial")
-        self.assertEqual(page.locator('[data-tab="visual"]').inner_text(), "Evidencias")
-        page.locator('[data-tab="visual"]').click()
-        self.assertIn("no coinciden", page.locator("#p-body").inner_text())
-        self.assertEqual(page.locator(".visual-mode select").input_value(), "captures")
-        self.assertEqual(page.locator(".visual-mode option").count(), 2)
-        for key in ("prototype", "captures"):
-            self.tab(page, key)
-            with page.expect_popup() as popup:
-                page.locator("[data-artifact-action] a").click()
-            popup.value.close()
-
-    def test_EJE_012_aislamiento(self):
-        page = self.start_browser(comparison="full")
-        page.locator('[data-tab="visual"]').click()
-        page.frame_locator(".pair iframe").locator('body[data-isolated="yes"]').wait_for()
+    def test_prototype_isolation(self):
+        page = self.start_browser(project=True)
+        self.tab(page, "prototype")
+        page.frame_locator("#p-body iframe").locator('body[data-isolated="yes"]').wait_for()
         self.assertNotEqual(page.title(), "intrusión")
         base = "/api/features/example/artifacts/"
         self.assertEqual(self.http("GET", base + "prototype/%2e%2e/screenshots/image.png")[0], 409)
