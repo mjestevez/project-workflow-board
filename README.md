@@ -1,6 +1,6 @@
 # Workflow Board
 
-**Feature Board 1.2.1** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
+**Feature Board 1.2.2** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
 
 [![Grafo de Workflow Board con 14 tarjetas y seis agentes trabajando en el delta, el prototipo, el plan, una reparación y las validaciones funcional y visual](docs/tablero-demo.png)](docs/tablero-demo.png)
 
@@ -44,6 +44,12 @@ Antes de cerrar, **Resumen** destaca qué se ha hecho y cómo. Las comprobacione
 En la revisión final, **Resumen** distingue los escenarios de las suites, los fallos previos y los límites documentados. Incluye la revisión visual y los informes disponibles. La pestaña muestra **Prototipo** cuando solo hay diseño, **Evidencias** si hay capturas sin pareja y **Comparación** cuando hay al menos una pareja disponible. Si coinciden la pantalla y el estado, elige el tamaño para ver el prototipo junto a la implementación. En móvil puedes alternar entre ambos sin perder la selección. El selector **Vista** permite consultar también el prototipo y la galería completos. Si no hay coincidencias, se abre la galería.
 
 Las métricas distinguen el trabajo (incluidas las repeticiones) de las esperas y cuentan las rondas de reparación. El consumo usa los intervalos medidos por rol o, si faltan, las sesiones del ejecutor. Los totales compartidos figuran sin atribuir. La entrada ya incluye la caché. Los datos ausentes se indican como tales. Esta vista aprovecha Project Workflow 1.1.2 con contrato 10 y sigue admitiendo manifiestos del contrato 9 sin exigir estos datos.
+
+### Pruebas en paralelo
+
+Cada turno del orquestador y sus subagentes comparte un puerto de pruebas propio (`PLAYWRIGHT_PORT` y `WORKFLOW_TEST_PORT`) y un directorio temporal (`WORKFLOW_RUN_DIR`, `TMPDIR`, `TEMP` y `TMP`). El tablero comprueba la disponibilidad TCP local al asignarlo y reserva el número entre turnos mediante UDP. Otro proceso externo aún puede ocupar el puerto TCP antes de que arranque el servidor.
+
+Usa el puerto heredado o `PLAYWRIGHT_PORT=${PLAYWRIGHT_PORT:-5173}` para permitir la ejecución fuera del tablero. Project Workflow 1.1.3 adapta también las asignaciones numéricas simples al inicio de los comandos de escenario antiguos. Los scripts que fijan internamente otro puerto necesitan adoptar la variable. Guarda las evidencias en el worktree. El tablero libera la reserva y elimina los temporales al salir del turno, incluso si se cancela. El entorno de integración mantiene su propio puerto y ciclo de vida.
 
 ## Actividad de los subagentes
 

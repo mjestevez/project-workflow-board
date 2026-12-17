@@ -1,5 +1,6 @@
 import argparse
 import base64
+import errno
 from datetime import date, datetime
 import hashlib
 import html
@@ -17,6 +18,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -811,6 +813,28 @@ def codex_environment():
                          directory.strip('"'), re.IGNORECASE)
     )
     return env
+
+
+@contextmanager
+def turn_resources():
+    """Lease a port across board processes, leaving TCP available for the test server."""
+    with tempfile.TemporaryDirectory(prefix="wb-") as scratch, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as lease:
+        for _ in range(32):
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                address = probe.getsockname()
+                try:
+                    lease.bind(address)
+                except OSError as error:
+                    if error.errno != errno.EADDRINUSE:
+                        raise
+                    continue
+                break
+        else:
+            raise WorkflowError("No free loopback port for this turn")
+        port = str(address[1])
+        yield {"WORKFLOW_TEST_PORT": port, "PLAYWRIGHT_PORT": port, "WORKFLOW_RUN_DIR": scratch,
+               "TMPDIR": scratch, "TMP": scratch, "TEMP": scratch}
 
 
 def role_environment(env=None, autonomy=None):
@@ -2245,6 +2269,8 @@ def verification_attempts(folder):
         if item.get("event") == "finished":
             row["outcome"] = item.get("outcome") if item.get("outcome") in ATTEMPT_OUTCOMES else "interrupted"
             row["error"] = item.get("error")
+            if item.get("failure_kind") in ("environment", "check"):
+                row["failure_kind"] = item["failure_kind"]
     return [{"attempt": ident, **row} for ident, row in rows.items()]
 
 
@@ -4222,7 +4248,12 @@ class Board:
         log = self.store / f"{ident}.agent.jsonl"
         began = time.time()
         timeout = max(self.args.timeout, self.flow.budgets["turn_minutes"] * 60)
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as folder, turn_resources() as resources:
+            guidance = ("\nUse the inherited PLAYWRIGHT_PORT for test servers, including in child roles. "
+                        "Keep commands portable with ${PLAYWRIGHT_PORT:-5173}, never a fixed port. "
+                        "Use WORKFLOW_RUN_DIR only for scratch files. Keep evidence in the worktree.")
+            prompt += guidance
+            text += guidance
             agents = agent_definitions(self.args.executor, self.flow, state, folder, policy)
             guard["pause_dir"] = folder
             with self.guard:
@@ -4231,7 +4262,7 @@ class Board:
                 result, session = self.agent_session(state, log, lambda: execute(
                     self.args.executor, SessionPrompt(text, prompt) if resume else prompt, schema, path, timeout,
                     log, f"Feature board · {ident}", resume=resume, fields=TURN_FIELDS, protect=self.root,
-                    model=model, autonomy={**self.autonomy_environment(state), **self.integration_variables(path)},
+                    model=model, autonomy={**self.autonomy_environment(state), **self.integration_variables(path), **resources},
                     agents=agents, guard_settings=guard))
             except RolePaused:
                 # A stopped parent may still be waiting for its child. Resume from the saved handoff

@@ -1554,6 +1554,8 @@ class BoardTest(HttpBoard, BoardCase):
 
         def fake(executor, prompt, schema, path, timeout, log, title="", resume=None, fields=(), protect=None,
                  model=None, autonomy=None, agents=None, guard_settings=None, **kwargs):
+            self.assertEqual(autonomy["WORKFLOW_TEST_PORT"], autonomy["PLAYWRIGHT_PORT"])
+            self.assertTrue(Path(autonomy["WORKFLOW_RUN_DIR"]).is_dir())
             calls.append(dict(prompt=prompt, resume=resume, model=model, agents=agents, guard=guard_settings,
                               fields=fields))
             if len(calls) == 1:
@@ -3052,6 +3054,26 @@ class StoreAndRunTest(HttpBoard, BoardCase):
         self.assertEqual(state["rev"], events[-1]["rev"])
 
 
+class TurnResourcesTest(unittest.TestCase):
+    def test_concurrent_turns_lease_distinct_ports_and_clean_up_after_errors(self):
+        with board_module.turn_resources() as first:
+            scratch = Path(first["TMPDIR"])
+            address = ("127.0.0.1", int(first["PLAYWRIGHT_PORT"]))
+            with board_module.socket.socket() as server:
+                server.bind(address)
+                server.listen()
+            with self.assertRaises(RuntimeError), board_module.turn_resources() as second:
+                self.assertNotEqual(first["PLAYWRIGHT_PORT"], second["PLAYWRIGHT_PORT"])
+                self.assertNotEqual(first["TMPDIR"], second["TMPDIR"])
+                Path(second["TMPDIR"], "output").touch()
+                raise RuntimeError("cancelled")
+            self.assertFalse(Path(second["TMPDIR"]).exists())
+            self.assertTrue(scratch.is_dir())
+        self.assertFalse(scratch.exists())
+        with board_module.socket.socket(type=board_module.socket.SOCK_DGRAM) as released:
+            released.bind(address)
+
+
 class VerificationAttemptsTest(unittest.TestCase):
     def test_TECH_old_partial_and_jsonl_attempts_get_an_explicit_outcome(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -3064,9 +3086,13 @@ class VerificationAttemptsTest(unittest.TestCase):
                 json.dumps({"schema": 2, "attempt": "a", "actor": "validator", "event": "started", "started": 4}),
                 json.dumps({"schema": 2, "attempt": "a", "event": "finished", "outcome": "cancelled"}),
                 json.dumps({"schema": 2, "attempt": "b", "actor": "validator", "event": "started", "started": 5}),
+                json.dumps({"schema": 2, "attempt": "c", "event": "finished", "outcome": "failed",
+                            "failure_kind": "environment"}),
                 '{"torn']))
-            outcomes = [row["outcome"] for row in board_module.verification_attempts(folder)]
-            self.assertEqual(outcomes, ["passed", "failed", "interrupted", "cancelled", "interrupted"])
+            rows = board_module.verification_attempts(folder)
+            self.assertEqual(rows[-1]["failure_kind"], "environment")
+            outcomes = [row["outcome"] for row in rows]
+            self.assertEqual(outcomes, ["passed", "failed", "interrupted", "cancelled", "interrupted", "failed"])
 
 
 class KillTreeTest(unittest.TestCase):
