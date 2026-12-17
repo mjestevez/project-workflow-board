@@ -3055,12 +3055,16 @@ class Board:
         entries = [self.item(entry) for entry in raw]
         lacking = {entry["id"]: self.lacking(source) for entry, source in zip(entries, raw)}
         done = {entry["id"] for entry in entries if entry["status"] in self.flow.items["done"]}
+        active_ids = {state["id"] for state in active}
+        busy = [e for e in entries if e["id"] in active_ids]
         features = []
         for entry in entries:
             if entry["id"] in states or entry["status"] not in self.flow.items["ready"]:
                 continue
             missing = [dep for dep in entry["depends_on"] if dep not in done]
-            detail = (lacking[entry["id"]] or ("Depende de " + ", ".join(missing) if missing else ""))
+            conflicts = self.conflicts(entry, busy)
+            detail = (lacking[entry["id"]] or ("Depende de " + ", ".join(missing) if missing else "")
+                      or (self.waiting_for(conflicts) if conflicts else ""))
             features.append({"id": entry["id"], "title": entry["title"],
                              "node": self.flow.rest["new"], "status": "waiting" if detail else "ready",
                              "detail": detail, "lacking": lacking[entry["id"]],
@@ -3163,6 +3167,15 @@ class Board:
         features = self.closed_elsewhere(features, entries, states)
         by_id = {entry["id"]: entry for entry in entries}
         for feature in features:
+            source = by_id.get(feature["id"], {})
+            if source.get("writes"):
+                feature["writes"] = source["writes"]
+                feature["overlaps"] = self.conflicts(source, (e for e in entries if e["id"] not in done))
+            if key := source.get("initiative"):
+                group = [e for e in entries if e.get("initiative") == key]
+                final = next((e for e in group if "initiative_plan" in e), {})
+                feature["initiative"] = {"id": key, "final": final.get("id"), "plan": final.get("initiative_plan"),
+                                         "members": [{"id": e["id"], "done": e["id"] in done} for e in group]}
             feature["depends_on"] = [
                 {"id": dep, "title": by_id.get(dep, {}).get("title", dep), "done": dep in done}
                 for dep in by_id.get(feature["id"], {}).get("depends_on", [])]
@@ -3267,7 +3280,10 @@ class Board:
         """An index entry with the board's field names."""
         fields = self.flow.fields
         ident = entry.get(fields["id"])
-        return {"id": ident, "title": entry.get(fields["title"]) or ident, "status": entry.get(fields["status"]),
+        coordination = {}
+        if self.flow.items.get("coordination"):
+            coordination = {k: entry[k] for k in ("initiative", "initiative_plan", "writes") if k in entry}
+        return {**coordination, "id": ident, "title": entry.get(fields["title"]) or ident, "status": entry.get(fields["status"]),
                 "depends_on": entry.get(fields["depends_on"]) or [],
                 "closed": closed_at(entry.get(fields.get("closed", "closed")))}
 
@@ -3646,6 +3662,20 @@ class Board:
         write_json(self.settings_path, settings)
         self.settings = settings
 
+    def queue_initiative(self, feature):
+        with self.guard:
+            entries = {item["id"]: item for item in map(self.item, self.index())}
+            group = entries.get(feature, {}).get("initiative")
+            require(group, "La tarea no pertenece a una iniciativa")
+            queue = list(self.settings["queue"])
+            for ident, entry in entries.items():
+                if (entry.get("initiative") == group and entry["status"] in self.flow.items["ready"]
+                        and ident not in queue and not self.ledger.exists(ident)):
+                    self.startable(ident, deps=False)
+                    queue.append(ident)
+            self.save_settings({**self.settings, "queue": queue, "queue_error": ""})
+        self.dispatch()
+
     def queue_item(self, feature, enqueue):
         with self.guard:
             queue = list(self.settings["queue"])
@@ -3964,16 +3994,38 @@ class Board:
         pending = result.get("resume_close")
         require(not pending or state.get("stage") == "integration", f"Hay un cierre pendiente: {pending}")
 
-    def deps_done(self, feature):
-        """Whether every dependency of the item is closed."""
-        index = {entry["id"]: entry for entry in map(self.item, self.index())}
-        return all(index.get(dep, {}).get("status") in self.flow.items["done"]
-                   for dep in index.get(feature, {}).get("depends_on", []))
+    @staticmethod
+    def conflicts(entry, others):
+        paths = {path.casefold(): path for path in entry.get("writes", [])}
+        if not paths:
+            return {}
+        result = {}
+        for other in others:
+            common = paths.keys() & {path.casefold() for path in other.get("writes", [])}
+            if common and other["id"] != entry["id"]:
+                result[other["id"]] = sorted(paths[path] for path in common)
+        return result
+
+    @staticmethod
+    def waiting_for(conflicts):
+        return "Archivos en uso por " + ", ".join(f"{i} ({', '.join(paths)})" for i, paths in conflicts.items())
+
+    def reserved(self, index):
+        # Waiting for approval frees a worker slot, but the branch still owns its changes.
+        return [index[state["id"]] for state in self.states()
+                if state["stage"] != "done" and state["id"] in index]
 
     def ready_queue(self):
-        """The queued items whose dependencies are closed, or that wait to resume, in queue order."""
+        """Recheck after each start. A blocked item does not stall unrelated work."""
+        if not self.settings["queue"]:
+            return []
+        index = {entry["id"]: entry for entry in map(self.item, self.index())}
+        busy = self.reserved(index)
         return [feature for feature in self.settings["queue"]
-                if feature in self.settings["resumes"] or self.deps_done(feature)]
+                if feature in self.settings["resumes"] or (
+                    all(index.get(dep, {}).get("status") in self.flow.items["done"]
+                        for dep in index.get(feature, {}).get("depends_on", []))
+                    and not self.conflicts(index.get(feature, {}), busy))]
 
     def startable(self, feature, deps=True):
         require(ID.fullmatch(feature), "Invalid item ID")
@@ -3987,6 +4039,9 @@ class Board:
         require(not deps or all(index.get(dep, {}).get("status") in items["done"]
                                 for dep in index[feature]["depends_on"]),
                 f"{feature} tiene dependencias sin terminar")
+        if deps and index[feature].get("writes"):
+            conflicts = self.conflicts(index[feature], self.reserved(index))
+            require(not conflicts, self.waiting_for(conflicts))
         lacking = self.lacking(raw[feature])
         require(not lacking, lacking)
         self.admission({"id": feature}, self.root)
@@ -5494,16 +5549,28 @@ class Bot:
             self.save(previous)
 
     def proposal_prompt(self, chat, text):
+        group = ("For related drafts return {id,title,summary,scope,members}, with the initiative slug in id "
+                 "and complete proposals in members, each with writes. One final member has initiative_plan "
+                 "and depends_on every other member. Follow feature-propose for shared decisions and checks. "
+                 if self.board.flow.items.get("coordination") else "")
         return (f"Use feature-propose from {self.board.flow.folder.parent / 'feature-propose' / 'SKILL.md'} "
                 f"for the project {self.board.root}. Work read-only: never write or register a draft. "
                 "Interview one decision at a time; when agreed present the complete scope for confirmation. "
                 "Return strings: reply in Spanish; state decision or confirm; options as one per line; "
                 "proposal empty for decision, otherwise a JSON object with id, title, summary, motivation, scope "
                 "(Markdown bullets), impact, areas (array), depends_on (array), visual (boolean). "
-                "The board alone registers after confirmation. User: " + text)
+                + group + "The board alone registers after confirmation. User: " + text)
 
     def validate_proposal(self, proposal):
         require(isinstance(proposal, dict), "Propuesta inválida")
+        if "members" in proposal:
+            require(self.board.flow.items.get("coordination") and isinstance(proposal["members"], list)
+                    and len(proposal["members"]) >= 2 and all(isinstance(proposal.get(k), str) and proposal[k].strip()
+                    for k in ("id", "title", "summary", "scope")) and ID.fullmatch(proposal["id"]), "Iniciativa inválida")
+            for member in proposal["members"]:
+                require(isinstance(member, dict) and "members" not in member, "Miembro inválido")
+                self.validate_proposal(member)
+            return
         for name in ("id", "title", "summary", "motivation", "scope", "impact"):
             require(isinstance(proposal.get(name), str) and proposal[name].strip(), f"Falta {name} en la propuesta")
         require(ID.fullmatch(proposal["id"]), "Identificador de propuesta inválido")
@@ -5511,6 +5578,31 @@ class Bot:
         for name in ("areas", "depends_on"):
             require(isinstance(proposal.get(name), list) and all(isinstance(v, str) and ID.fullmatch(v) for v in proposal[name]), f"{name} inválido")
         require(proposal["areas"], "La propuesta necesita un área")
+
+    def proposal_entries(self, proposal, entries):
+        drafts = proposal.get("members", [proposal])
+        ids = {draft["id"] for draft in drafts}
+        existing = {item["id"] for item in entries}
+        if "members" in proposal:
+            require(not any(item.get("initiative") == proposal["id"] for item in entries),
+                    "Ya existe una iniciativa con ese identificador")
+        require(len(ids) == len(drafts) and ids.isdisjoint(existing), "Ya existe una propuesta con ese identificador")
+        for draft in drafts:
+            require(set(draft["depends_on"]) <= (existing | ids) - {draft["id"]}, "Dependencia desconocida")
+            entry = {key: draft[key] for key in ("id", "title", "areas", "depends_on", "visual")}
+            if "members" in proposal:
+                entry["initiative"] = proposal["id"]
+                entry.update({k: draft[k] for k in ("writes", "initiative_plan") if k in draft})
+            entry.update(status="draft", path=f'docs/features/{draft["id"]}', created=date.today().isoformat(), closed=None)
+            entries.append(entry)
+        if "members" in proposal:
+            with tempfile.TemporaryDirectory() as temp:
+                candidate = Path(temp) / "index.json"
+                write_json(candidate, entries)
+                report = json.loads(self.board.workflow(self.board.root, "check-index", "--candidate", str(candidate)))
+            return {"overlaps": {path: owners for path, owners in report["overlaps"].items() if ids.intersection(owners)},
+                    "batches": [[i for i in batch if i in ids] for batch in report["batches"] if ids.intersection(batch)]}
+        return {}
 
     def proposal_cancel(self):
         with self.lock:
@@ -5529,8 +5621,7 @@ class Bot:
             self.validate_proposal(proposal)
             root = self.board.root
             index = root / self.board.flow.items["index"]
-            folder = index.parent / proposal["id"]
-            created = False
+            created = []
             original = None
             written = None
             try:
@@ -5540,22 +5631,21 @@ class Bot:
                 original = index.read_bytes()
                 entries = json.loads(original)
                 require(isinstance(entries, list), "Índice inválido")
-                require(not any(item.get("id") == proposal["id"] for item in entries), "Ya existe una propuesta con ese identificador")
-                require(not (index.parent / "archive" / proposal["id"]).exists(), "El identificador ya está archivado")
-                require(all(dep in {item.get("id") for item in entries} for dep in proposal["depends_on"]), "Dependencia desconocida")
-                folder.mkdir()
-                created = True
-                feature = folder / "feature.md"
-                progress = folder / "progress.md"
-                feature.write_text(f'# {proposal["title"]}\n\n- Id: `{proposal["id"]}`\n\n## Resumen\n\n{proposal["summary"]}\n\n## Motivación\n\n{proposal["motivation"]}\n\n## Alcance acordado\n\n{proposal["scope"]}\n\n## Impacto\n\n{proposal["impact"]}\n', encoding="utf-8")
-                progress.write_text(f'# Progreso — {proposal["title"]}\n', encoding="utf-8")
-                entry = {key: proposal[key] for key in ("id", "title", "areas", "depends_on", "visual")}
-                entry.update(status="draft", path=f'docs/features/{proposal["id"]}', created=date.today().isoformat(), closed=None)
-                entries.append(entry)
+                self.proposal_entries(proposal, entries)
+                paths = [index_rel]
+                for draft in proposal.get("members", [proposal]):
+                    folder = index.parent / draft["id"]
+                    require(not (index.parent / "archive" / draft["id"]).exists(), "El identificador ya está archivado")
+                    folder.mkdir()
+                    created.append(folder)
+                    feature = folder / "feature.md"
+                    progress = folder / "progress.md"
+                    feature.write_text(f'# {draft["title"]}\n\n- Id: `{draft["id"]}`\n\n## Resumen\n\n{draft["summary"]}\n\n## Motivación\n\n{draft["motivation"]}\n\n## Alcance acordado\n\n{draft["scope"]}\n\n## Impacto\n\n{draft["impact"]}\n', encoding="utf-8")
+                    progress.write_text(f'# Progreso — {draft["title"]}\n', encoding="utf-8")
+                    paths.extend([str(feature.relative_to(root)), str(progress.relative_to(root))])
                 require(index.read_bytes() == original, "El índice cambió durante el registro; vuelve a intentarlo")
                 write_json(index, entries)
                 written = index.read_bytes()
-                paths = [index_rel, str(feature.relative_to(root)), str(progress.relative_to(root))]
                 try:
                     self.board.git("add", "--intent-to-add", "--", *paths[1:])
                     require(index.read_bytes() == written, "El índice cambió durante el registro; vuelve a intentarlo")
@@ -5563,14 +5653,16 @@ class Bot:
                 except Exception:
                     self.board.git("reset", "-q", "--", *paths[1:])
                     raise
-                created = False
-                require(any(item.get("id") == proposal["id"] and item.get("status") == "draft" for item in self.board.index()), "No se pudo verificar el registro")
+                created.clear()
+                registered = {item["id"] for item in self.board.index() if item.get("status") == "draft"}
+                require(all(d["id"] in registered for d in proposal.get("members", [proposal])), "No se pudo verificar el registro")
                 chat.update(proposal_state="created", options=[])
             except (WorkflowError, OSError, ValueError) as error:
                 if created:
                     if written is not None and index.exists() and index.read_bytes() == written:
                         index.write_bytes(original)
-                    shutil.rmtree(folder)
+                    for folder in created:
+                        shutil.rmtree(folder)
                 chat.update(proposal_state="error", options=[])
                 chat["messages"].append({"who": "error", "text": f"No se pudo registrar la propuesta: {error}", "at": time.time()})
             self.save(chat)
@@ -5634,12 +5726,25 @@ class Bot:
                 proposal = json.loads(result["proposal"]) if state == "confirm" else None
                 if state == "confirm":
                     self.validate_proposal(proposal)
-                    chat["messages"][-1]["text"] += (f"\n\n**{proposal['title']}** (`{proposal['id']}`)\n\n"
-                        f"{proposal['summary']}\n\n{proposal['scope']}\n\n"
-                        f"Áreas: {', '.join(proposal['areas'])}; dependencias: "
-                        f"{', '.join(proposal['depends_on']) or 'ninguna'}; "
-                        f"visual: {'sí' if proposal['visual'] else 'no'}.\n\n"
-                        f"Impacto: {proposal['impact']}")
+                    if "members" in proposal:
+                        schedule = self.proposal_entries(proposal, self.board.index())
+                        waves = " → ".join(", ".join(batch) for batch in schedule["batches"])
+                        chat["messages"][-1]["text"] += f"\n\nTandas previstas para la iniciativa · {waves}"
+                        for path, owners in schedule["overlaps"].items():
+                            chat["messages"][-1]["text"] += f"\n\nArchivo compartido · {path} · {', '.join(owners)}"
+                    for draft in proposal.get("members", [proposal]):
+                        chat["messages"][-1]["text"] += (f"\n\n**{draft['title']}** (`{draft['id']}`)\n\n"
+                            f"{draft['summary']}\n\n{draft['scope']}\n\n"
+                            f"Áreas · {', '.join(draft['areas'])}\n\nDependencias · "
+                            f"{', '.join(draft['depends_on']) or 'ninguna'}\n\n"
+                            f"Visual · {'sí' if draft['visual'] else 'no'}\n\n"
+                            f"Impacto · {draft['impact']}")
+                        if "members" in proposal:
+                            chat["messages"][-1]["text"] += "\n\nArchivos · " + ", ".join(draft["writes"])
+                            if plan := draft.get("initiative_plan"):
+                                chat["messages"][-1]["text"] += "\n\nValidación conjunta · " + plan["goal"] + "\n" + "\n".join(
+                                    ["- " + item for item in plan["shared"]] +
+                                    [f"- {name} · {expected}" for name, expected in plan["checks"].items()])
                 chat.update(proposal_state=state, options=options, proposal=proposal)
                 return
             wanted = result["level"].strip().casefold()
@@ -5829,7 +5934,7 @@ def handler(board, token):
             url = urlparse(self.path)
             if not self.authorized(url, header=True):
                 return self.reply(403, {"error": "Token no válido"})
-            match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|allow|retry|archive|resume|pause|quota|enqueue|dequeue|recover|release|rollback)", url.path)
+            match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|allow|retry|archive|resume|pause|quota|enqueue|enqueue-group|dequeue|recover|release|rollback)", url.path)
             bot = re.fullmatch(r"/api/bot/(prepare|setup-confirm|send|answer|new|stop|proposal-new|proposal-confirm|proposal-cancel|proposal-restore)", url.path)
             operator = self.headers.get("X-Board-Operator") == "1"
             if url.path not in {"/api/close", "/api/settings", "/api/migrate"} and not bot and (not match or not ID.fullmatch(match[1])):
@@ -5864,6 +5969,8 @@ def handler(board, token):
                     operation = {"recover": board.recover_item, "release": board.release_orphan,
                                  "rollback": board.rollback}[match[2]]
                     return self.reply(200, operation(match[1], payload))
+                elif match[2] == "enqueue-group":
+                    board.queue_initiative(match[1])
                 elif match[2] in {"enqueue", "dequeue"}:
                     board.queue_item(match[1], match[2] == "enqueue")
                 elif match[2] == "archive":

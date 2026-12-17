@@ -1,6 +1,8 @@
 # Workflow Board
 
-**Feature Board 1.3.0** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
+**Feature Board 1.4.0** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
+
+Con Project Workflow 1.3.0 puedes pedir al operador una **iniciativa** de varias funcionalidades. Revisa el objetivo, los elementos comunes, las dependencias, los archivos previstos y las pruebas conjuntas antes de confirmar todos los borradores. Desde el detalle, **Añadir iniciativa a la cola** incorpora los miembros pendientes y conserva el orden de las tareas ya en cola. El tablero espera a que se integren las dependencias y se liberen los archivos declarados que coincidan, incluso entre iniciativas. Las demás tareas pueden avanzar. Las coincidencias se calculan por ruta exacta sin distinguir mayúsculas. Los cambios imprevistos siguen sujetos a las comprobaciones de integración habituales.
 
 [![Grafo de Workflow Board con 14 tarjetas y seis agentes trabajando en el delta, el prototipo, el plan, una reparación y las validaciones funcional y visual](docs/tablero-demo.png)](docs/tablero-demo.png)
 

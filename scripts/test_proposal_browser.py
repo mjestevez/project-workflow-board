@@ -15,6 +15,35 @@ from test_feature_board import BoardCase, HttpBoard, board_module, INDEX
 class ProposalBrowser(HttpBoard, BoardCase):
     LONG = "Contenido de la propuesta con suficiente detalle para recorrer el historial. " * 35
 
+    def test_confirm_and_queue_initiative_on_mobile(self):
+        members = [dict(id=i, title=i.title(), summary="Registrar", motivation="Salud", scope="- Alta",
+                        impact="Formulario", areas=["registro"], depends_on=[], visual=True, writes=["DESIGN.md"])
+                   for i in ("salud", "comida")]
+        members[-1].update(depends_on=["salud"], initiative_plan=dict(
+            goal="Unificar", shared=["Selector común"], checks={"REG-ALL": "Dos opciones"}))
+        proposal = dict(id="registrar", title="Registrar", summary="Resumen", scope="Dos altas", members=members)
+        result = dict(reply="Registrar", state="confirm", options="", proposal=json.dumps(proposal))
+        self.board.settings["paused"] = True
+        self.serve()
+        with patch.object(board_module, "execute", return_value=(result, "s1")), sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 390, "height": 800})
+            page.set_default_timeout(6000)
+            page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(status=200,
+                       content_type="application/javascript", body="window.marked={parse:s=>s};window.DOMPurify={sanitize:s=>s};"))
+            page.goto(self.base + "/?t=t")
+            page.get_by_test_id("propuestas.lista.agregar").click()
+            page.get_by_text("¿Quieres registrar los 2 borradores juntos?").wait_for()
+            self.assertIn("salud → comida", page.locator(".proposal-history").inner_text())
+            self.assertIn("Archivo compartido", page.locator(".proposal-history").inner_text())
+            page.get_by_test_id("conversacion.confirmacion.confirmar").click()
+            page.get_by_test_id("propuestas.lista.borrador").click()
+            page.get_by_text("Validación conjunta en comida").wait_for()
+            page.get_by_role("button", name="Añadir iniciativa a la cola").click()
+            page.locator('.chip[data-id="salud"].inqueue').first.wait_for()
+            self.assertEqual(self.board.settings["queue"], ["salud", "comida"])
+            browser.close()
+
     def test_migration_setup(self):
         pending = {"recorded": "1.0", "installed": "2.0", "pending": ["2.0"]}
         self.board.flow.cli.setdefault("commands", {})["migrate"] = ["migrate"]

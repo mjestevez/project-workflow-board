@@ -724,7 +724,7 @@ function renderBoard() {
     restoreCard(focused);
     graphTools();
   }
-  const created = state.bot?.proposal_state === "created" ? state.bot.proposal?.id : null;
+  const created = state.bot?.proposal_state === "created" ? (state.bot.proposal?.members?.[0]?.id || state.bot.proposal?.id) : null;
   const after = new Map();
   document.querySelectorAll("main .chip").forEach((element) => {
     if (element.dataset.id === created) element.dataset.testid = "propuestas.lista.borrador";
@@ -1915,6 +1915,7 @@ function chip(f) {
   const pal = cardBuddy(f);
   return `<button class="chip ${f.status}${f.queue_position ? " inqueue" : ""}${pal ? " buddied" : ""}${selected === f.id ? " sel" : ""}" data-id="${esc(f.id)}">${pal}
     <div class="t">${icon}${esc(f.title)}</div><div class="id">${esc(f.id)}</div>
+    ${f.initiative ? `<div class="d">${esc(f.initiative.id)} · ${f.initiative.members.filter(m => m.done).length}/${f.initiative.members.length} integradas</div>` : ""}
     ${detail ? `<div class="d">${esc(detail)}</div>` : ""}${spent(f.spent)}${f.model ? `<div class="model" title="Modelo y esfuerzo de la etapa">${esc(f.model)}</div>` : ""}${f.agent ? agentLine(f.agent, "agent") : editing(f, "edit")}${f.quiet ? `<div class="quiet">Sin actividad del agente hace ${f.quiet} min</div>` : ""}${f.quota_notice ? `<div class="quiet">⚠ ${esc(f.quota_notice)}: decide qué hacer con esta sesión</div>` : ""}${deps}<span class="badge">${activityLabel(f)}</span>${f.returned ? `<span class="back" title="${esc(f.reason)}">↺ cambios</span>` : ""}${f.repairs ? `<span class="back repair" title="El validador pidió cambios ${f.repairs} ${f.repairs === 1 ? "vez" : "veces"}">⟳ reparación ${f.repairs}</span>` : ""}</button>`;
 }
 
@@ -2075,7 +2076,7 @@ function reviewContent(f) {
   if (!r) {
     if (f.summary || f.metrics) return `<div class="review">${f.summary ? reviewMarkdown(f.summary) : ""}${metricSection(f)}</div>`;
     const empty = f.status === "ready" ? ui().ready || "Lista para empezar."
-      : f.status === "waiting" ? f.lacking || "Podrás iniciarla cuando se integren sus dependencias." : "Todavía no hay resumen.";
+      : f.status === "waiting" ? f.lacking || f.detail || "Podrás iniciarla cuando se integren sus dependencias." : "Todavía no hay resumen.";
     return `<p style="color:var(--muted)">${esc(empty)}</p>`;
   }
   const section = (title, html) => `<section><h3>${title}</h3>${html}</section>`;
@@ -2197,7 +2198,15 @@ async function renderBody(f) {
       ${blocks.length ? `<span>Bloquea a</span><div>${blocks.map((id) => link(id, false)).join("")}</div>` : ""}</div>` : "";
     const lastActivity = f.agent?.at || f.editing?.at;
     const stamp = lastActivity ? `<p>Última actividad del agente · ${new Date(lastActivity * 1000).toLocaleString("es-ES")}</p>` : "";
-    const markup = notice + links + stamp + reviewContent(f);
+    const group = f.initiative, plan = group?.plan;
+    const shared = plan ? `<div class="links"><span>Iniciativa · ${esc(group.id)}</span>
+      <div>${group.members.map(m => link(m.id, m.done)).join("")}</div></div>
+      <div class="md"><p>${esc(plan.goal)}</p><ul>${plan.shared.map(item => `<li>${esc(item)}</li>`).join("")}</ul>
+      <b>Validación conjunta en ${esc(group.final)}</b>
+      <ul>${Object.entries(plan.checks).map(([id, outcome]) => `<li>${esc(id)} · ${esc(outcome)}</li>`).join("")}</ul></div>` : "";
+    const overlaps = Object.entries(f.overlaps || {}).map(([id, paths]) =>
+      `<p>Archivos compartidos con ${esc(id)} · ${esc(paths.join(", "))}</p>`).join("");
+    const markup = notice + links + shared + overlaps + stamp + reviewContent(f);
     if (body.reviewMarkup === markup && body.querySelector(".review")) return;
     body.reviewMarkup = markup;
     body.innerHTML = markup;
@@ -2267,7 +2276,8 @@ function renderFoot(f) {
   else if (f.status === "ready" || (f.status === "waiting" && f.queueable)) {
     const settings = state.settings;
     const canStart = f.status === "ready" && (!settings || (settings.active < settings.limit && (!settings.queue_ready || settings.paused)));
-    if (settings) buttons = `<button class="action" data-act="enqueue"${f.status === "waiting" ? ' title="Empezará cuando se cierren sus dependencias"' : ""}>Añadir a la cola</button>`;
+    if (settings) buttons = `<button class="action" data-act="enqueue"${f.status === "waiting" ? ' title="Esperará a que se integren las dependencias y se liberen los archivos compartidos"' : ""}>Añadir a la cola</button>`;
+    if (settings && f.initiative) buttons += `<button class="action" data-act="enqueue-group">Añadir iniciativa a la cola</button>`;
     if (canStart) buttons += `<button class="action primary" data-act="start">Iniciar</button>`;
   }
   if (f.status === "approval" && !f.queue_position) {
@@ -2690,7 +2700,7 @@ function renderBot() {
           <button class="action" data-cancel>Cancelar preparación</button>
           <button class="action launch" data-confirm>Confirmar ${subject}</button>
         </div>
-      </div>` : `<div class="proposal-review" data-testid="conversacion.confirmacion.alcance"><b>Revisa el alcance</b><div class="md"><h3>${esc(bot.proposal?.title || "")}</h3><p>${esc(bot.proposal?.summary || "")}</p>${DOMPurify.sanitize(marked.parse(bot.proposal?.scope || ""))}</div><details class="proposal-history"><summary>Detalles de registro</summary><div class="md">${DOMPurify.sanitize(marked.parse(bot.messages[last]?.text || ""))}</div></details><p>¿Quieres registrar esta propuesta como borrador?</p><div class="actions"><button class="action" data-testid="conversacion.confirmacion.cancelar" data-cancel>Cancelar propuesta</button><button class="action launch" data-testid="conversacion.confirmacion.confirmar" data-confirm>Confirmar propuesta</button></div></div>`;
+      </div>` : `<div class="proposal-review" data-testid="conversacion.confirmacion.alcance"><b>Revisa el alcance</b><div class="md"><h3>${esc(bot.proposal?.title || "")}</h3><p>${esc(bot.proposal?.summary || "")}</p>${DOMPurify.sanitize(marked.parse(bot.proposal?.scope || ""))}</div><details class="proposal-history" ${bot.proposal?.members ? "open" : ""}><summary>Detalles de registro</summary><div class="md">${DOMPurify.sanitize(marked.parse(bot.messages[last]?.text || ""))}</div></details><p>${bot.proposal?.members ? `¿Quieres registrar los ${bot.proposal.members.length} borradores juntos?` : "¿Quieres registrar esta propuesta como borrador?"}</p><div class="actions"><button class="action" data-testid="conversacion.confirmacion.cancelar" data-cancel>Cancelar propuesta</button><button class="action launch" data-testid="conversacion.confirmacion.confirmar" data-confirm>Confirmar propuesta</button></div></div>`;
     body.innerHTML = conversation + steps + options + review;
     body.querySelectorAll("[data-option]").forEach((button) => button.onclick = () => botPost("send", {text: button.dataset.option, level: "read"}, button));
     body.querySelectorAll("[data-cancel]").forEach((button) => button.onclick = () => cancelInterview(button));

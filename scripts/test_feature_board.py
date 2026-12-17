@@ -321,6 +321,46 @@ class BaseSyncTest(BoardCase):
 
 
 class BoardTest(HttpBoard, BoardCase):
+    def test_initiative_registers_together_and_serializes_only_overlapping_writes(self):
+        bot = self.board.bot
+        members = [dict(id=i, title=i, summary="Resumen", motivation="Motivo", scope="- Alcance", impact="UI",
+                        areas=["registrar"], visual=False, depends_on=[], writes=[i + ".ts"])
+                   for i in ("salud", "comida", "actividad", "crecimiento", "medicacion")]
+        members[0]["writes"].append("DESIGN.md")
+        members[1]["writes"].append("design.md")
+        members[-1].update(depends_on=[m["id"] for m in members[:-1]], initiative_plan=dict(
+            goal="Registrar", shared=["Selector común"], checks={"REG-ALL": "Cinco opciones"}))
+        proposal = dict(id="registrar", title="Registrar", summary="Resumen", scope="Cinco", members=members)
+        before = (self.root / INDEX).read_bytes()
+        members[-1]["depends_on"] = []
+        bot.save(dict(id="invalid-group", session=None, level="read", request=None, messages=[],
+                      mode="proposal", proposal_state="confirm", proposal=proposal))
+        bot.proposal_confirm()
+        self.assertEqual(bot.view()["proposal_state"], "error")
+        self.assertEqual((self.root / INDEX).read_bytes(), before)
+        self.assertFalse((self.root / "docs/features/salud").exists())
+        members[-1]["depends_on"] = [m["id"] for m in members[:-1]]
+        bot.save(dict(id="proposal-group", session=None, level="read", request=None, messages=[],
+                      mode="proposal", proposal_state="confirm", proposal=proposal))
+        bot.proposal_confirm()
+        self.assertEqual(bot.view()["proposal_state"], "created", bot.view())
+        self.assertEqual(self.view("comida")["initiative"]["final"], "medicacion")
+        self.assertEqual(self.view("comida")["overlaps"], {"salud": ["design.md"]})
+        with patch.object(self.board, "dispatch"):
+            self.board.queue_initiative("salud")
+            self.board.queue_initiative("comida")
+        self.assertEqual(self.board.settings["queue"], [m["id"] for m in members])
+        self.board.register("salud")
+        self.board.settings["queue"] = ["comida", "medicacion", "actividad"]
+        self.assertEqual(self.board.ready_queue(), ["actividad"])
+        self.assertIn("salud", self.view("comida")["detail"])
+        with self.assertRaisesRegex(board_module.WorkflowError, "salud"):
+            self.board.startable("comida")
+        state = self.board.load("salud")
+        state["stage"] = "done"
+        self.board.save(state)
+        self.assertEqual(self.board.ready_queue(), ["comida", "actividad"])
+
     def test_portal_project_setup(self):
         board = self.board
         self.assertIsNone(board.setup_step())
