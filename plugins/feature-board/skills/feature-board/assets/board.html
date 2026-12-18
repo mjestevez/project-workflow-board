@@ -2646,7 +2646,7 @@ function renderBot() {
   $("bot-about").textContent = botAbout ? `sobre ${botAbout}` : "";
   const setup = bot.mode === "setup";
   const proposal = setup || bot.mode === "proposal", stage = bot.proposal_state;
-  const next = proposal ? bot.mode + ":" + bot.id : "operator";
+  const next = proposal ? bot.mode + ":" + bot.id : botAbout ? "task:" + botAbout : "operator";
   if (conversation !== next) {
     if (conversation) botDrafts.set(conversation, $("bot-text").value);
     conversation = next;
@@ -2826,9 +2826,22 @@ $("prepare").onclick = async () => {
   openBot();
 };
 
-let botOrigin;
+function operatorSuggestion(f) {
+  const name = f.title && f.title !== f.id ? `«${f.title}» (${f.id})` : f.id;
+  const check = f.status === "approval" && (f.gate_problems?.[0] || f.review_notes?.problems?.[0]);
+  const problem = (["error", "blocked", "paused", "waiting"].includes(f.status) && f.detail)
+    || f.quota_notice || (f.returned && f.reason) || (typeof check === "string" ? check : check?.reason)
+    || (f.quiet && `Lleva ${f.quiet} min sin actividad.`);
+  return problem ? `¿Puedes revisar la tarea ${name} y decirme cómo resolver este problema?\n${problem}`
+    : `¿Puedes revisar el estado de la tarea ${name} y decirme si necesita alguna intervención?`;
+}
+
+let botOrigin, suggestedText;
 function hideBot() {
   if (!$("bot").classList.contains("open")) return;
+  // Regenerate untouched suggestions from the latest task state on the next visit.
+  if (suggestedText && $("bot-text").value === suggestedText) $("bot-text").value = "";
+  suggestedText = null;
   $("bot").classList.remove("open");
   syncDrawers();
   botOrigin?.focus();
@@ -2843,6 +2856,11 @@ function openBot() {
   $("bot").scrollTop = 0;
   botKey = "";
   renderBot();
+  const task = feature();
+  if (task && conversation === "task:" + task.id && !$("bot-text").value) {
+    suggestedText = operatorSuggestion(task);
+    $("bot-text").value = suggestedText;
+  }
   const focus = $("bot-text").hidden ? $("bot-close") : $("bot-text");
   focus.focus({preventScroll: true});
   focus.scrollIntoView({block: "nearest"});
@@ -2861,7 +2879,7 @@ $("bot-close").onclick = async () => {
   } else hideBot();
 };
 $("bot-level").onchange = () => { botLevel = $("bot-level").value; renderBot(); };
-$("bot-text").oninput = () => { $("bot-msg").textContent = ""; };
+$("bot-text").oninput = () => { suggestedText = null; $("bot-msg").textContent = ""; };
 $("bot-text").onkeydown = (event) => {
   if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
   event.preventDefault();

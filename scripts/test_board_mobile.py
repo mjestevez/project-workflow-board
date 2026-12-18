@@ -377,6 +377,37 @@ class BoardMobile(HttpBoard, BoardCase):
                                  [["answer", "Otra"], ["answer", "No la ejecutes"], ["allow", ""]])
                 page.evaluate("reply()")
 
+    def test_EJE_010_operator_task(self):
+        for engine, browser in self.engines.items():
+            with self.subTest(engine=engine), self.controlled(browser) as page:
+                text = page.locator("#bot-text")
+                page.locator("#bot-open").click()
+                text.fill("Revisar la cola")
+                page.locator("#bot-close").click()
+                self.open_task(page, dict(title="Exportar pedidos", status="blocked", detail="Falta el CSV"))
+                consult = page.locator("#task-operator")
+                consult.click()
+                for part in ("Exportar pedidos", "example", "Falta el CSV"):
+                    self.assertIn(part, text.input_value())
+                page.locator("#bot-close").click()
+                page.evaluate("change({status:'error', detail:'Formato incorrecto'})")
+                consult.click()
+                self.assertIn("Formato incorrecto", text.input_value())
+                text.fill("¿Qué formato acepta?")
+                page.locator("#bot-close").click()
+                page.locator("#p-close").click()
+                page.locator("#bot-open").click()
+                self.assertEqual(text.input_value(), "Revisar la cola")
+                page.locator("#bot-close").click()
+                page.locator('.chip[data-id="example"]').click()
+                consult.click()
+                self.assertEqual(text.input_value(), "¿Qué formato acepta?")
+                self.assertEqual(page.evaluate("posts.length"), 0)
+                page.locator("#bot-send").click()
+                self.assertEqual(page.evaluate("posts.map(([,d]) => [d.feature,d.text])"),
+                                 [["example", "¿Qué formato acepta?"]])
+                page.evaluate("reply()")
+
     def test_EJE_010_operator(self):
         for engine, browser in self.engines.items():
             with self.subTest(engine=engine), self.controlled(browser) as page:
