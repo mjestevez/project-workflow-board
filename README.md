@@ -1,6 +1,6 @@
 # Workflow Board
 
-**Feature Board 1.5.0** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
+**Feature Board 1.5.1** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
 
 En **Tarjetas**, pulsa el título de una sección para plegarla o desplegarla. El contador sigue visible y la sección conserva su estado al cambiar de vista hasta que recargues la página. **Cerrar tablero** está a la izquierda de **Operador**.
 
@@ -252,7 +252,7 @@ Abre [https://localhost:8765](https://localhost:8765). El primer arranque genera
 
 ### Avisos de tarjetas en iPhone y escritorio
 
-En el portal HTTPS, inicia sesión y pulsa **Activar avisos** en **Tableros** o en **Controles** de un tablero. Acepta el permiso y pulsa **Probar aviso**. Repite el proceso en cada dispositivo. En el iPhone necesitas iOS 16.4 o posterior y abrir la webapp desde el icono de la pantalla de inicio. En el ordenador usa un navegador compatible con Web Push y permite sus notificaciones en el sistema operativo.
+En el portal HTTPS, inicia sesión y abre un tablero. En **Controles**, despliega **Notificaciones** y pulsa **Activar avisos**. Acepta el permiso y pulsa **Probar aviso**. Repite el proceso en cada dispositivo. En el iPhone necesitas iOS 16.4 o posterior y abrir la webapp desde el icono de la pantalla de inicio. En el ordenador usa un navegador compatible con Web Push y permite sus notificaciones en el sistema operativo.
 
 Los avisos cubren todos los proyectos activos del portal, incluso con la página cerrada. Se envían al detectar aprobaciones, preguntas, solicitudes de permiso, errores y pausas que requieren intervención. Las esperas en cola y las pausas manuales o con reanudación prevista quedan fuera. Al activar los avisos por primera vez puedes recibir los que ya estén pendientes.
 

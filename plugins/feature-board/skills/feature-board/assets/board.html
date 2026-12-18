@@ -321,9 +321,15 @@ body > header, main { padding-inline: var(--gutter); overflow-wrap: anywhere; }
 #controls :is(.project-info, #model-controls, #queue-controls) h2 { margin: 0; font-size: var(--heading); }
 body:not([data-view="controls"]) #controls > :is(.project-info, #model-controls, #queue-controls) h2 { display: none; }
 body[data-view="controls"] #controls { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; max-width: 760px; }
-body[data-view="controls"] #controls > :is(.project-info, #model-controls, #queue-controls, .feed) {
+body[data-view="controls"] #controls > :is(.project-info, #model-controls, #queue-controls, #notification-menu, .feed) {
   order: 0; width: 100%; padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card);
 }
+body:not([data-view="controls"]) #notification-menu,
+#notification-menu:not(:has(#notifications:not([hidden]))) { display: none; }
+#notification-menu summary { cursor: pointer; font-size: var(--heading); font-weight: 600; line-height: 44px; margin-block: -10px; }
+#notification-menu summary::marker { color: var(--cyan); }
+#notifications { justify-content: flex-start; margin-top: 16px; }
+#notifications [role="status"]:not(:empty) { flex-basis: 100%; color: var(--muted); font-size: var(--label); }
 body[data-view="controls"] #controls h2 { flex-basis: 100%; }
 body[data-view="controls"] .feed { max-height: none; }
 body[data-view="controls"] #queue-state { flex-basis: 100%; order: -1; }
@@ -465,7 +471,6 @@ body > .version { position: static; margin: 0 var(--gutter) 0 auto; padding-bott
   <div id="controls">
     <section class="project-info" data-testid="tablero.controles.proyecto">
       <h2 id="project-name"></h2>
-      <!-- notifications -->
       <span class="pill">rama <b id="base">…</b></span>
       <span class="pill">ejecutor <b id="executor">…</b></span>
       <span class="pill" id="quota" hidden title="Cuota que le queda al ejecutor en cada ventana: el tablero pausa las sesiones cuando queda poca">cuota restante <b id="quota-v">…</b></span>
@@ -487,6 +492,10 @@ body > .version { position: static; margin: 0 var(--gutter) 0 auto; padding-bott
       <button id="quota-toggle" type="button"></button>
       <span id="queue-state" role="status"></span>
     </div>
+    <details id="notification-menu">
+      <summary>Notificaciones</summary>
+      <!-- notifications -->
+    </details>
     <section class="feed" id="feed" data-testid="tablero.controles.actividad"><h2>Actividad</h2></section>
     <section id="model-controls" aria-labelledby="model-title" hidden>
       <h2 id="model-title">Agentes</h2>

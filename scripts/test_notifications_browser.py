@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 from render_ui_catalog import portal
-from dump_portal_screens import openssl
+from dump_portal_screens import board_fixture, openssl
 
 
 class PushBrowser(unittest.TestCase):
@@ -43,6 +43,32 @@ class PushBrowser(unittest.TestCase):
                     page.get_by_label("Usuario", exact=True).fill("board")
                     page.get_by_label("Contraseña", exact=True).fill("test-password")
                     page.get_by_test_id("acceso.formulario.entrar").click()
+                    page.get_by_test_id("portal.navegacion").wait_for()
+                    self.assertEqual(page.locator("#notifications").count(), 0)
+                    board = origin + "/boards/demo/"
+                    with board_fixture({}) as url:
+                        snapshot = page.request.get(url.replace("/?t=t", "/api/state?t=t")).json()
+                    page.route(board, lambda route: route.fulfill(content_type="text/html",
+                               body=portal.engine.board_html(hosted=True)))
+                    page.route(board + "api/state", lambda route: route.fulfill(json=snapshot))
+                    page.route("https://cdn.jsdelivr.net/**", lambda route: route.abort())
+                    page.add_init_script("window.EventSource = class {};")
+                    page.goto(board)
+                    menu = page.locator("#controls > #notification-menu")
+                    activate = menu.get_by_text("Activar avisos", exact=True)
+                    for width in (1440, 320):
+                        page.set_viewport_size({"width": width, "height": 780})
+                        for view in ("graph", "cards"):
+                            page.locator(f'#views [data-view="{view}"]').click()
+                            self.assertTrue(menu.is_hidden())
+                        page.locator('#views [data-view="controls"]').click()
+                        summary = menu.locator("summary")
+                        summary.wait_for()
+                        self.assertTrue(activate.is_hidden())
+                        summary.click()
+                        activate.wait_for()
+                        if width == 1440:
+                            summary.press("Enter")
                     cdp = page.context.new_cdp_session(page)
                     registrations = []
                     cdp.on("ServiceWorker.workerRegistrationUpdated", lambda event: registrations.extend(event["registrations"]))

@@ -1,5 +1,5 @@
 (async () => {
-  const box = document.querySelector("#notifications");
+  const box = document.querySelector("#notification-menu #notifications");
   if (!box) return;
   const toggle = box.querySelector("button");
   const test = box.querySelector("[data-test-push]");

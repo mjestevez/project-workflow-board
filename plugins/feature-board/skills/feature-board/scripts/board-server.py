@@ -496,7 +496,7 @@ def page(title, content, current=None, summary="", refresh=False, signed_in=Fals
     {engine.MOBILE_LINKS}
     <style>{PORTAL_STYLE}</style></head>
     <body>{engine.ui_icons()}<header class="topbar"><div class="shell">{brand}{logout}{navigation}</div></header>
-    <main class="{main_class}">{heading}{engine.NOTIFICATIONS if signed_in and current == "/" else ""}{content}</main>
+    <main class="{main_class}">{heading}{content}</main>
     <footer class="version">Workflow Board {escape(engine.BOARD_VERSION)}</footer></body></html>'''
 
 

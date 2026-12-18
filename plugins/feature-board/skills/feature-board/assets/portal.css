@@ -185,5 +185,3 @@ main.access {
   .topbar .action .icon { display: none; }
   .project-card .field-grid { grid-template-columns: minmax(0, 1fr); }
 }
-
-#notifications { margin-bottom: 16px; }
