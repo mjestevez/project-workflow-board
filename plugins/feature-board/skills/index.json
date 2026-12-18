@@ -2,7 +2,7 @@
   "skills": [
     {
       "name": "feature-board",
-      "version": "658eefb2717cf912a401a97402913ff3695890591c02566cfdf8fcef20666ca0",
+      "version": "5f31d6ad5e471cac988855bbde33c152f466e4f305e77a4eef262ae155fc8d6e",
       "files": [
         "SKILL.md",
         "agents/openai.yaml",
@@ -10,6 +10,8 @@
         "assets/board.html",
         "assets/icons.svg",
         "assets/manifest.webmanifest",
+        "assets/notifications-sw.js",
+        "assets/notifications.js",
         "assets/opencode-guard/index.js",
         "assets/opencode-guard/package.json",
         "assets/portal.css",
@@ -19,9 +21,11 @@
         "assets/workflow.svg",
         "references/feature-board.md",
         "scripts/board-agents.py",
+        "scripts/board-push.py",
         "scripts/board-server.py",
         "scripts/feature-board.py",
-        "scripts/read_guard.py"
+        "scripts/read_guard.py",
+        "scripts/web-push.mjs"
       ]
     }
   ]

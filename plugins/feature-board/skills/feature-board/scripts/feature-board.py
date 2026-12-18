@@ -233,11 +233,17 @@ MOBILE_LINKS = """<link rel="apple-touch-icon" sizes="180x180" href="/apple-touc
 <meta name="theme-color" content="#07070d">"""
 
 
+NOTIFICATIONS = """<div id="notifications" class="actions" hidden>
+<button type="button" class="action secondary">Activar avisos</button>
+<button type="button" class="action secondary" data-test-push hidden>Probar aviso</button>
+<span role="status"></span></div><script defer src="/notifications.js"></script>"""
+
+
 def board_html(hosted=False):
     # Keep both the token-protected standalone page and the hosted board self-contained.
     page = PAGE.read_text(encoding="utf-8").replace('="workflow.svg"', f'="{brand_uri()}"')
     if hosted:
-        page = page.replace("</head>", MOBILE_LINKS + "</head>", 1)
+        page = page.replace("</head>", MOBILE_LINKS + "</head>", 1).replace("<!-- notifications -->", NOTIFICATIONS)
     return page.replace('<link rel="stylesheet" href="ui.css">', f"<style>{ui_style()}</style>").replace(
         "<!-- icons -->", ui_icons())
 
@@ -3156,6 +3162,7 @@ class Board:
                 "quiet": quiet // 60 if quiet >= QUIET_AFTER else 0, "editing": editing,
                 "repairs": repairs, "repairing": repairing, "avatar": avatar,
                 **self.agent_view(state),
+                "transition_at": (state.get("history") or [{}])[-1].get("at"),
                 "options": options, "paused_until": (state.get("paused") or {}).get("until"),
                 "queue_position": queue.get(state["id"]),
                 "paused_by_user": bool((state.get("paused") or {}).get("manual")),

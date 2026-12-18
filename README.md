@@ -1,6 +1,6 @@
 # Workflow Board
 
-**Feature Board 1.4.2** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
+**Feature Board 1.5.0** permite abrir un tablero web en local o en un servidor privado para seguir el trabajo de los agentes y aprobar propuestas e implementaciones desde el navegador. Puedes conectarlo a cualquier conjunto de skills que publique un manifiesto compatible. El flujo decide qué trabajo aparece, qué roles lo ejecutan y en qué pasos interviene la persona.
 
 En **Tarjetas**, pulsa el título de una sección para plegarla o desplegarla. El contador sigue visible y la sección conserva su estado al cambiar de vista hasta que recargues la página. **Cerrar tablero** está a la izquierda de **Operador**.
 
@@ -250,6 +250,16 @@ Abre [https://localhost:8765](https://localhost:8765). El primer arranque genera
 2. [Añade un proyecto](#añadir-y-abrir-un-proyecto). Para probar `doc-flow` en el portal, usa un repositorio remoto con el contenido de `examples/project` en su raíz. Confirma `docs/queue.json` y la carpeta `docs/guide` en la rama que elijas. El portal no copia esos archivos automáticamente.
 3. Selecciona la rama, el agente y el flujo. Pulsa **Levantar tablero** y después **Abrir tablero**.
 
+### Avisos de tarjetas en iPhone y escritorio
+
+En el portal HTTPS, inicia sesión y pulsa **Activar avisos** en **Tableros** o en **Controles** de un tablero. Acepta el permiso y pulsa **Probar aviso**. Repite el proceso en cada dispositivo. En el iPhone necesitas iOS 16.4 o posterior y abrir la webapp desde el icono de la pantalla de inicio. En el ordenador usa un navegador compatible con Web Push y permite sus notificaciones en el sistema operativo.
+
+Los avisos cubren todos los proyectos activos del portal, incluso con la página cerrada. Se envían al detectar aprobaciones, preguntas, solicitudes de permiso, errores y pausas que requieren intervención. Las esperas en cola y las pausas manuales o con reanudación prevista quedan fuera. Al activar los avisos por primera vez puedes recibir los que ya estén pendientes.
+
+El aviso incluye el proyecto, el título de la tarjeta y el tipo de atención. Puede aparecer en la pantalla bloqueada. Al pulsarlo se abre la tarjeta si el tablero sigue activo. **Desactivar avisos** afecta solo al dispositivo actual. Si cierras sesión o esta caduca, vuelve a activarlos al iniciar sesión.
+
+El portal necesita autenticación, HTTPS con un certificado de confianza, Node.js 22 o posterior y salida HTTPS al servicio Web Push del navegador. La imagen de Docker ya incluye Node.js. El portal guarda la clave VAPID y las suscripciones en su base de datos privada. Usa el primer origen como contacto VAPID. Si solo tienes un origen local, configura `WORKFLOW_BOARD_PUSH_CONTACT` con una URL HTTPS pública o un correo con el prefijo `mailto:` para que Apple acepte el contacto.
+
 ### Otras configuraciones HTTPS
 
 Para usar un certificado propio o registrar varios flujos, llama al servidor directamente. Adapta las rutas y repite `--workflow` por cada skill de entrada.
@@ -336,11 +346,14 @@ Desde la raíz, ajusta la ruta si tienes Project Workflow en otra carpeta.
 export FEATURE_FLOW_DIR="$PWD/../project-workflow-skills/plugins/project-workflow/skills/feature-flow"
 python3 -B scripts/test_feature_board.py "$FEATURE_FLOW_DIR"
 python3 -B scripts/test_board_server.py "$FEATURE_FLOW_DIR"
+python3 -B scripts/test_notifications.py
+node scripts/test_web_push.mjs
 ```
 
 Para las pruebas móviles, instala Playwright en un entorno virtual con `python3 -m pip install playwright` y descarga los navegadores con `python3 -m playwright install chromium webkit`. Con la variable anterior definida, ejecuta las suites o genera capturas en una carpeta temporal.
 
 ```bash
+python3 -B scripts/test_notifications_browser.py
 python3 -B scripts/test_portal_mobile.py
 python3 -B scripts/test_board_mobile.py
 python3 -B scripts/dump_portal_screens.py scripts/fixtures/board-mobile.json --output "$(mktemp -d)"

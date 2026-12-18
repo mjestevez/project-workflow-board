@@ -465,6 +465,7 @@ body > .version { position: static; margin: 0 var(--gutter) 0 auto; padding-bott
   <div id="controls">
     <section class="project-info" data-testid="tablero.controles.proyecto">
       <h2 id="project-name"></h2>
+      <!-- notifications -->
       <span class="pill">rama <b id="base">…</b></span>
       <span class="pill">ejecutor <b id="executor">…</b></span>
       <span class="pill" id="quota" hidden title="Cuota que le queda al ejecutor en cada ventana: el tablero pausa las sesiones cuando queda poca">cuota restante <b id="quota-v">…</b></span>
@@ -2505,6 +2506,17 @@ $("limit-up").onclick = () => changeSettings({ limit: state.settings.limit + 1 }
 $("queue-toggle").onclick = () => changeSettings({ paused: !state.settings.paused });
 $("quota-toggle").onclick = () => changeSettings({ quota_pause: state.settings.quota_pause === false });
 
+let linkedTask = HOSTED && new URLSearchParams(location.search).get("task");
+function showLinkedTask(id) {
+  if (!state.features?.some(card => card.id === id)) return;
+  if ($("bot").classList.contains("open")) hideBot();
+  openPanel(id);
+  $("p-close").focus({preventScroll: true});
+}
+if (HOSTED) navigator.serviceWorker?.addEventListener("message", event => {
+  if (event.data?.task) showLinkedTask(event.data.task);
+});
+
 function update(data, full) {
   const previous = feature();
   state = data;
@@ -2517,6 +2529,11 @@ function update(data, full) {
   renderClosing();
   renderBot();
   renderSetup();
+  if (linkedTask) {
+    showLinkedTask(linkedTask);
+    linkedTask = null;
+    history.replaceState(null, "", location.pathname);
+  }
   if (!selected) return;
   const current = feature();
   const changed = !previous || !current || previous.status !== current.status || previous.summary !== current.summary || previous.updated !== current.updated

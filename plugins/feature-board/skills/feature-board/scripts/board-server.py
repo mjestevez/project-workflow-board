@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, urlsplit
 
 
 engine = importlib.import_module("feature-board")
+push = importlib.import_module("board-push")
 agent_tools = importlib.import_module("board-agents")
 EXECUTORS = tuple(agent_tools.PACKAGES)
 PROJECT = r"[a-z0-9][a-z0-9-]{0,62}"
@@ -44,6 +45,8 @@ PUBLIC_ASSETS = {
     "/apple-touch-icon.png": "image/png",
     "/workflow-192.png": "image/png",
     "/workflow-512.png": "image/png",
+    "/notifications-sw.js": "application/javascript",
+    "/notifications.js": "application/javascript",
     "/manifest.webmanifest": "application/manifest+json",
 }
 PORTAL_STYLE = engine.ui_style() + engine.PAGE.with_name("portal.css").read_text(encoding="utf-8")
@@ -493,7 +496,7 @@ def page(title, content, current=None, summary="", refresh=False, signed_in=Fals
     {engine.MOBILE_LINKS}
     <style>{PORTAL_STYLE}</style></head>
     <body>{engine.ui_icons()}<header class="topbar"><div class="shell">{brand}{logout}{navigation}</div></header>
-    <main class="{main_class}">{heading}{content}</main>
+    <main class="{main_class}">{heading}{engine.NOTIFICATIONS if signed_in and current == "/" else ""}{content}</main>
     <footer class="version">Workflow Board {escape(engine.BOARD_VERSION)}</footer></body></html>'''
 
 
@@ -610,7 +613,12 @@ def handler(catalog, origins, password, lan=None, proxies=(), throttle=None, *, 
     expected = hashlib.sha256(credentials).digest()
     origins_by_host = {urlsplit(origin).netloc.lower(): origin for origin in origins}
 
+    subject = os.environ.get("WORKFLOW_BOARD_PUSH_CONTACT") or next(iter(origins))
+    notifications = push.Notifications(sessions, subject) if sessions else None
+
     class Handler(BaseHTTPRequestHandler):
+        notifier = notifications
+
         def log_message(self, *args):
             pass
 
@@ -707,6 +715,22 @@ def handler(catalog, origins, password, lan=None, proxies=(), throttle=None, *, 
                     if self.command == "POST" and path == "/logout":
                         sessions.revoke(token)
                         return self.reply(303, Location="/login", Set_Cookie=session_cookie(max_age=0))
+                if path.startswith("/push/"):
+                    if not notifications:
+                        return self.reply(200, "{}", kind="application/json") if self.command == "GET" else self.reply(404)
+                    try:
+                        if self.command == "GET" and path == "/push/key":
+                            result = {"publicKey": notifications.identity()["publicKey"]}
+                        elif self.command == "POST":
+                            fields = parse_qs(self.body().decode("utf-8"))
+                            result = notifications.configure(token, path[6:], json.loads(fields["subscription"][0]))
+                        else:
+                            return self.reply(404)
+                    except (ValueError, KeyError, RecursionError):
+                        return self.reply(400)
+                    except (OSError, subprocess.SubprocessError):
+                        return self.reply(503)
+                    return self.reply(200, json.dumps(result), kind="application/json")
                 if match:
                     return self.proxy(match[1], match[2])
                 if self.command == "GET" and path == "/":
@@ -871,6 +895,8 @@ def main():
             context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_cert_chain(args.cert, args.key)
             server.socket = context.wrap_socket(server.socket, server_side=True)
+        if server.RequestHandlerClass.notifier:
+            server.RequestHandlerClass.notifier.start(catalog)
         print(f"Workflow Board: {', '.join(origins)}", flush=True)
         try:
             server.serve_forever()
