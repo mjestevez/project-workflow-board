@@ -40,6 +40,8 @@ h1 span { color: var(--cyan); text-shadow: 0 0 12px color-mix(in srgb, var(--cya
 :is(#model-controls, #queue-controls) :is(button, select):hover:not(:disabled) { border-color: currentColor; box-shadow: 0 0 10px #2ef2ff45; }
 :is(#model-controls, #queue-controls) :is(button, select):focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 :is(#model-controls, #queue-controls) :disabled { opacity: .55; cursor: default; }
+.header-actions { display: flex; gap: 8px; max-width: 100%; margin-left: auto; }
+.header-actions .action { min-width: 0; min-height: 44px; padding-inline: 8px; white-space: normal; }
 .action.power { border-color: color-mix(in srgb, var(--red) 85%, var(--panel)); }
 #queue-state { color: var(--muted); font: var(--caption) var(--mono); overflow-wrap: anywhere; }
 #queue-state[data-error="true"] { color: var(--amber); }
@@ -327,7 +329,13 @@ body[data-view="controls"] .feed { max-height: none; }
 body[data-view="controls"] #queue-state { flex-basis: 100%; order: -1; }
 body[data-view="controls"] #queue-controls h2 { order: -2; }
 #stages { max-width: 860px; margin: auto; }
-#stages h2 { display: flex; align-items: center; gap: 10px; font-size: var(--heading); margin: 18px 0 8px; }
+#stages h2 { font-size: var(--heading); margin: 12px 0 4px; }
+.stage-toggle { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px;
+  padding: 0 4px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.stage-toggle:hover, .stage-toggle:focus-visible { color: var(--cyan); }
+.stage-toggle::after { content: ""; width: 8px; height: 8px; border: solid currentColor; border-width: 0 2px 2px 0;
+  transform: rotate(45deg); margin: 0 4px 4px 0; }
+.stage-toggle[aria-expanded="false"]::after { transform: rotate(-45deg); margin-bottom: 0; }
 #stages h2 .icon { color: var(--violet); }
 #stages h2 .count { margin-left: auto; }
 .stage-cards { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
@@ -438,7 +446,10 @@ body > .version { position: static; margin: 0 var(--gutter) 0 auto; padding-bott
 <!-- icons -->
 <header>
   <div class="board-brand"><img class="brand-mark" src="workflow.svg" alt=""><h1 id="title">Tablero</h1></div>
-  <button class="action operator bot-open" id="bot-open" disabled data-testid="tablero.cabecera.operador" title="Pide ayuda al operador con un problema del tablero"><span id="bot-face"></span>Operador</button>
+  <div class="header-actions">
+    <button class="action power" id="close-board" data-testid="tablero.controles.cerrar" title="Cerrar el tablero"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-power"/></svg>Cerrar tablero</button>
+    <button class="action operator bot-open" id="bot-open" disabled data-testid="tablero.cabecera.operador" title="Pide ayuda al operador con un problema del tablero"><span id="bot-face"></span>Operador</button>
+  </div>
   <div class="board-summary">
     <span class="pill maint" id="maint" hidden title="El operador está cambiando cosas: el tablero no inicia nada hasta que termine">mantenimiento</span>
     <div class="live" id="live"><i></i><span>conectando</span></div>
@@ -485,7 +496,6 @@ body > .version { position: static; margin: 0 var(--gutter) 0 auto; padding-bott
       </button>
       <span id="model-hint"></span>
     </section>
-    <button class="action power" id="close-board" data-testid="tablero.controles.cerrar" title="Cerrar el tablero"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-power"/></svg>Cerrar tablero</button>
   </div>
   <div id="stages" data-testid="tablero.vista.etapas" hidden></div>
   <div id="graph-tools" hidden>
@@ -651,6 +661,21 @@ $("graph-jump").onclick = () => {
 };
 new ResizeObserver(graphTools).observe($("graph"));
 
+const collapsedStages = new Set();
+function updateStage(button) {
+  const folded = collapsedStages.has(button.closest("section").dataset.node);
+  button.setAttribute("aria-expanded", String(!folded));
+  $(button.getAttribute("aria-controls")).hidden = folded;
+}
+$("stages").onclick = event => {
+  const button = event.target.closest(".stage-toggle");
+  if (!button) return;
+  const node = button.closest("section").dataset.node;
+  if (collapsedStages.has(node)) collapsedStages.delete(node);
+  else collapsedStages.add(node);
+  updateStage(button);
+};
+
 function renderBoard() {
   const graph = document.body.dataset.view === "graph";
   const cards = document.body.dataset.view === "cards";
@@ -692,9 +717,9 @@ function renderBoard() {
     const count = items.length;
     if (cards) {
       if (!count) return "";
-      return `<section data-node="${esc(node)}"><h2><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[node]}</svg>
-        ${esc(LABELS[node])}<span class="count">${count}</span></h2>
-        <div class="stage-cards">${items.map(chip).join("")}</div></section>`;
+      return `<section data-node="${esc(node)}"><h2><button class="stage-toggle" aria-controls="cards-${esc(node)}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[node]}</svg>
+        ${esc(LABELS[node])}<span class="count">${count}</span></button></h2>
+        <div class="stage-cards" id="cards-${esc(node)}">${items.map(chip).join("")}</div></section>`;
     }
     return `<section class="node${GATES.has(node) ? " gate" : ""}${hot ? " hot" : ""}${wait ? " wait" : ""}" data-node="${node}">
       <div class="node-head"><div class="orb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[node]}</svg></div>
@@ -719,7 +744,12 @@ function renderBoard() {
       $("track").insertAdjacentHTML("beforeend", html);
       drawWires();
     } else if (cards) {
+      const activeStage = document.activeElement.closest(".stage-toggle")?.getAttribute("aria-controls");
       $("stages").innerHTML = html;
+      for (const button of $("stages").querySelectorAll(".stage-toggle")) {
+        updateStage(button);
+        if (button.getAttribute("aria-controls") === activeStage) button.focus({preventScroll: true});
+      }
     }
     restoreCard(focused);
     graphTools();
@@ -2057,27 +2087,22 @@ function metricSection(f) {
     <dl><dt>Consumo por rol</dt><dd>${usage || "Sin datos"}${usage ? `<small>${esc(m.source)}</small>` : ""}</dd></dl></section>`;
 }
 
-function designNotice(f) {
+function designReferences(f) {
   const d = f.design;
-  if (!d) return "";
-  const modes = {
-    project: "Diseño del proyecto · Se aprueban el recorrido, los componentes y el estilo de las pantallas de referencia.",
-    visual: "Prototipo visual · Se aprueban el recorrido y la apariencia del prototipo.",
-    wireframe: "Esquema · Se aprueban la estructura y el recorrido. La apariencia queda fuera de esta aprobación."
-  };
-  return `<div class="notice design-note"><strong>${esc(modes[d.mode])}</strong>
+  if (!d || (!d.missing && !d.references.length)) return "";
+  return `<section class="design-note"><h3>Diseño del proyecto</h3>
     ${d.missing ? "<p>Falta una referencia del proyecto.</p>" : ""}
     ${d.references.map(r => `<details><summary>Referencia · ${esc(r.source)}</summary>${esc(r.criteria)}
-      <img loading="lazy" alt="${esc(r.source)}" src="${esc(api('/api/features/' + f.id + '/artifacts/prototype/' + r.image))}"></details>`).join("")}</div>`;
+      <img loading="lazy" alt="${esc(r.source)}" src="${esc(api('/api/features/' + f.id + '/artifacts/prototype/' + r.image))}"></details>`).join("")}</section>`;
 }
 
-function reviewContent(f) {
+function reviewContent(f, notice) {
   const r = f.review;
   if (!r) {
-    if (f.summary || f.metrics) return `<div class="review">${f.summary ? reviewMarkdown(f.summary) : ""}${metricSection(f)}</div>`;
+    if (f.summary || f.metrics) return notice + `<div class="review">${f.summary ? reviewMarkdown(f.summary) : ""}${metricSection(f)}</div>`;
     const empty = f.status === "ready" ? ui().ready || "Lista para empezar."
       : f.status === "waiting" ? f.lacking || f.detail || "Podrás iniciarla cuando se integren sus dependencias." : "Todavía no hay resumen.";
-    return `<p style="color:var(--muted)">${esc(empty)}</p>`;
+    return notice + `<p style="color:var(--muted)">${esc(empty)}</p>`;
   }
   const section = (title, html) => `<section><h3>${title}</h3>${html}</section>`;
   const content = (text, empty) => text ? reviewMarkdown(text) : `<p class="missing">${empty}</p>`;
@@ -2089,8 +2114,8 @@ function reviewContent(f) {
       return `<div class="spec"><code>${esc(spec.name)}</code>${changes ? `<ul>${changes}</ul>` : ""}${more(spec.name, "Ver delta completo", spec.body)}</div>`;
     }).join("");
     const phases = r.steps.length ? `<ol>${r.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol>` : "";
-    html = '<div class="eyebrow">Propuesta</div>'
-      + section("Qué se va a hacer", content(r.overview, "Sin resumen de la propuesta."))
+    html = section("Qué se va a hacer", content(r.overview, "Sin resumen de la propuesta."))
+      + notice
       + section("Alcance", content(r.scope, "El alcance no está especificado.")
         + (r.excluded ? `<div class="outside"><b>Fuera de alcance</b>${reviewMarkdown(r.excluded)}</div>` : ""))
       + section("Cambios en las especificaciones", specs || content(r.delta, "No se ha documentado el delta."))
@@ -2099,6 +2124,7 @@ function reviewContent(f) {
   } else {
     html = `<div class="eyebrow">${f.status === "done" ? "Tarea cerrada" : "Revisión final"}</div>`
       + section("Qué se ha hecho", content(r.outcome, "Sin resumen funcional."))
+      + notice
       + section("Cómo se ha hecho", content(r.approach, "Sin resumen técnico."))
       + evidenceSection("Pruebas", "pruebas", r.tests)
       + evidenceSection("Revisión visual", "visual", r.visual)
@@ -2185,7 +2211,6 @@ async function renderBody(f) {
     if ((notes.deferred || []).length) notice += `<div class="notice diag"><b>Verificaciones aplazadas</b> (irán a docs/PENDING.md)${list(notes.deferred)}</div>`;
   }
   if (tab === "summary") {
-    notice += designNotice(f);
     if (f.preview) notice += `<a class="preview-app" target="_blank" rel="noopener noreferrer" href="${esc(f.preview)}">Probar la aplicación ↗ · ${esc(f.preview)}</a>`;
     const key = JSON.stringify([f.id, f.stage, f.review?.kind]);
     const opened = new Set(body.dataset.review === key
@@ -2206,7 +2231,7 @@ async function renderBody(f) {
       <ul>${Object.entries(plan.checks).map(([id, outcome]) => `<li>${esc(id)} · ${esc(outcome)}</li>`).join("")}</ul></div>` : "";
     const overlaps = Object.entries(f.overlaps || {}).map(([id, paths]) =>
       `<p>Archivos compartidos con ${esc(id)} · ${esc(paths.join(", "))}</p>`).join("");
-    const markup = notice + links + shared + overlaps + stamp + reviewContent(f);
+    const markup = reviewContent(f, notice) + designReferences(f) + links + shared + overlaps + stamp;
     if (body.reviewMarkup === markup && body.querySelector(".review")) return;
     body.reviewMarkup = markup;
     body.innerHTML = markup;

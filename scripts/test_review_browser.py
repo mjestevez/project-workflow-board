@@ -40,13 +40,17 @@ def check_review(board, gallery, images):
         page.route("**/*", serve)
         page.goto(root)
         page.evaluate("""images => {
-          state.features = [{id:'example', decisions:[{}], trail:[{}],
+          state.features = [{id:'example', decisions:[{}], trail:[{}], design:{mode:'visual',references:[]},
+            depends_on:[{id:'previous'}], agent:{at:1},
             artifacts:[{id:'captures', label:'Capturas', file:true, images}],
             review:{kind:'proposal',steps:[],specs:[{name:'spec',requirements:[],body:'Texto del requisito'}]}}];
           selected='example';
           $('panel').classList.add('open');
           renderPanel(true);
         }""", list(images))
+        summary = page.locator("#p-body").inner_text()
+        assert summary.startswith("Qué se va a hacer"), summary
+        assert "Se aprueban" not in summary and "previous" in summary, summary
         tabs = page.locator("#tabs button").evaluate_all("els => els.map(el => el.dataset.tab)")
         assert tabs[-3:] == ["decisions", "repairs", "trail"], tabs
         page.locator(".spec summary").click()
