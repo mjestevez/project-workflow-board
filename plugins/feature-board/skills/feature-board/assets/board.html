@@ -1935,6 +1935,8 @@ function buddy(avatar, activity, id = "") {
 }
 
 function activityLabel(f) {
+  if (f.status === "blocked" && f.environment_block) return "bloqueada por entorno";
+  if (f.status === "blocked" && f.repeated) return "requiere operador";
   return f.repairing && f.status === "working" ? "Reparando" : BADGES[f.status] || f.status;
 }
 
@@ -2226,6 +2228,24 @@ async function renderBody(f) {
     const opened = new Set(body.dataset.review === key
       ? Array.from(body.querySelectorAll("details[data-review][open]"), el => el.dataset.review) : []);
     body.dataset.review = key;
+    if (f.overlap) notice += `<div class="notice">${esc(f.overlap)}. Continuará al integrarse.</div>`;
+    if (f.repeated) notice += '<div class="notice diag">Bloqueo repetido. Abre el operador para revisar la causa antes de volver a responder.</div>';
+    if (f.unrelated?.length) notice += `<details class="notice" data-review="excluded"><summary>Archivos fuera del commit</summary>${list(f.unrelated)}</details>`;
+    if (f.suspect?.length) notice += `<div class="notice diag">Archivos excluidos que impiden cerrar${list(f.suspect)}</div>`;
+    const panel = (id, label, content) => `<details class="notice" style="overflow-wrap:anywhere" data-review="${id}" ${opened.has(id) ? "open" : ""}><summary>${label}</summary>${content}</details>`;
+    if (f.preflight?.length) {
+      const labels = {available:"disponible", missing:"falta", manual:"comprobación manual", authorization:"requiere autorización", unknown:"sin confirmar", incompatible:"incompatible", start_required:"requiere arranque"};
+      notice += panel("checks", "Entorno del proyecto", list(f.preflight.map(x => x.name + " · " + (labels[x.status] || x.status))));
+    }
+    const e = f.efficiency;
+    if (e) {
+      const versions = ["skills", "board"].map(k => k + " · " + [e.versions[k+"_version"], e.versions[k+"_commit"] || e.versions[k+"_digest"] || "sin registro"].filter(Boolean).join(" "));
+      notice += panel("efficiency", "Eficiencia de la tarea", list([
+        "Ejecución " + duration(e.active) + " · Espera " + duration(e.waiting) + " · Bloqueo " + (e.blocked == null ? "sin registro" : duration(e.blocked)),
+        e.uncached.toLocaleString("es") + " tokens de entrada sin caché · " + e.cache + " % en caché · " + (f.spent?.output || 0).toLocaleString("es") + " de salida",
+        e.interventions + " intervenciones · " + e.guards + " lecturas bloqueadas",
+        "Reintentos · " + e.retries.length, ...e.retries, ...versions]));
+    }
     const link = (id, done) => `<button data-go="${esc(id)}" class="${done ? "ok" : ""}">${done ? "✔" : "⛓"} ${esc(id)}</button>`;
     const deps = f.depends_on || [], blocks = f.blocks || [];
     const links = deps.length || blocks.length ? `<div class="links">
@@ -2330,6 +2350,8 @@ function renderFoot(f) {
     buttons = `<button class="action${options || f.command ? "" : " launch"}" data-act="answer">${f.command ? "Responder sin permitir" : "Responder"}</button>`
       + (f.command ? `<button class="action launch" data-act="allow" title="El agente podrá ejecutar esta orden exacta una vez">Permitir una vez</button>` : "");
   }
+  if (f.status === "blocked" && !f.queue_position && f.environment_block)
+    buttons += '<button class="action primary" data-act="recheck">Comprobar y reanudar</button>';
   if (f.status === "error") {
     html = `<textarea id="feedback" aria-label="Instrucción para el reintento" placeholder="Instrucción opcional para el orquestador al reintentar"></textarea>`;
     buttons = `<button class="action primary" data-act="retry" title="El orquestador busca la causa, se recupera y sigue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-refresh"/></svg>Reintentar</button>`;

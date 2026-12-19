@@ -642,6 +642,16 @@ def deployed_versions(*folders):
             for manifest in (parent / ".claude-plugin/plugin.json", parent / "plugin.json"):
                 if version is None and manifest.is_file():
                     version = (read_json(manifest) or {}).get("version")
+        catalog = folder.parent / "index.json"
+        if catalog.is_file():
+            entry = next((item for item in (read_json(catalog) or {}).get("skills", [])
+                          if item.get("name") == folder.name), {})
+            versions[key + "_digest"] = entry.get("version")
+        if key == "skills" and version is None:
+            migrations = folder.parent / "workflow-migrate/references/migrations.md"
+            if migrations.is_file():
+                release = re.search(r"(?m)^## (\d+\.\d+\.\d+) *$", migrations.read_text(encoding="utf-8"))
+                version = release[1] if release else None
         if commit is None:
             try:
                 commit = command("git", "rev-parse", "HEAD", cwd=folder, timeout=10).strip() or None
@@ -2586,7 +2596,7 @@ class Board:
         # One lock per item around its backend: parking it and starting it before a role never overlap.
         self.env_locks = {}
         self.pause_at = getattr(args, "pause_at", PAUSE_AT)
-        self.versions = deployed_versions(("skills", args.workflow), ("board", Path(__file__).parent))
+        self.versions = deployed_versions(("skills", args.workflow), ("board", SKILL))
         if getattr(args, "models", None):
             self.flow.override_models(args.models)
         self.initial_model = None
@@ -2607,6 +2617,8 @@ class Board:
         self.pausing = {}
         self.pause_dirs = {}
         self.spending = {}
+        self.probes = {}
+        self.guard_counts = {}
         # While the operator may change things, the board starts nothing on its own or for the user.
         self.maintenance = False
         self.url = self.token = None
@@ -3155,7 +3167,10 @@ class Board:
                 "command": state.get("command", "") if status == "blocked" else "",
                 "decisions": self.decisions(state), "review_notes": state.get("review_notes") or {},
                 "gate_problems": state.get("gate_problems") or [],
-                "unrelated": state.get("unrelated", []),
+                "unrelated": state.get("unrelated", []), "suspect": state.get("suspect", []),
+                "efficiency": self.efficiency(state, spent), "preflight": state.get("preflight", []),
+                "environment_block": state.get("environment_block"), "repeated": state.get("repeated"),
+                "overlap": state.get("overlap"),
                 "artifacts": artifacts, "design": design, "preview": preview,
                 "updated": state.get("updated", 0), "ended_at": state.get("ended_at"),
                 "trail": self.trail(state), **self.returned(state),
@@ -3225,6 +3240,32 @@ class Board:
                 feature.update(repair_log=history, repairs=len(repair_rounds(history)))
         shown = {feature["id"] for feature in latest[:CLOSED_SHOWN]}
         return [feature for feature in features if feature["status"] != "done" or feature["id"] in shown]
+
+    def efficiency(self, state, spent):
+        # Keep idle event streams quiet between minute ticks.
+        now = state.get("ended_at") or max(state.get("updated") or 0, int(time.time() // 60) * 60)
+        attempts = state.get("attempts", [])
+        active = sum(max(0, (a.get("ended") or now) - (a.get("started") or now)) for a in attempts)
+        blocked = sum(max(0, (a.get("until") or now) - a["at"]) for a in state.get("blocks", []))
+        log = self.store / (state["id"] + ".agent.guard.jsonl")
+        try:
+            stamp = log.stat().st_mtime_ns
+            if self.guard_counts.get(log, (None,))[0] != stamp:
+                self.guard_counts[log] = stamp, sum(bool(row.get("blocked")) for row in
+                    json_lines(log.read_text(encoding="utf-8", errors="replace")) if isinstance(row, dict))
+            count = self.guard_counts[log][1]
+        except OSError:
+            count = 0
+        spent = spent or {}
+        retries = [(attempts[i-1].get("cause") if i else None) or "Reintento solicitado"
+                   for i, a in enumerate(attempts) if a.get("action") == "retry"]
+        return {"active": int(active), "blocked": int(blocked) if "blocks" in state else None,
+                "waiting": max(0, int(now - (state.get("started_at") or now) - active - blocked)),
+                "uncached": max(0, spent.get("input", 0) - spent.get("cached", 0)),
+                "cache": round(100 * spent.get("cached", 0) / max(1, spent.get("input", 0))),
+                "guards": count, "retries": retries, "versions": state.get("versions", {}),
+                "interventions": sum(a["action"] in ("answer", "allow", "revise", "approve", "recheck")
+                                     for a in state.get("actions", []))}
 
     def spent(self, ident, calls=None):
         """The agent time and tokens an item has used since it started, from its sessions' metrics (older boards'
@@ -3788,6 +3829,16 @@ class Board:
             else:
                 state = self.load(feature)
                 waiting = not self.holds_slot(state)
+                if action == "recheck":
+                    checks = state.get("environment_block")
+                    require(checks and state.get("blocked") and not state.get("command"), "No hay un bloqueo de entorno")
+                    report = self.diagnose(state, Path(state["path"]), checks, fresh=True)
+                    missing = [c for c in checks if report[c] != "available"]
+                    if missing:
+                        self.save(state)
+                        raise WorkflowError("Sigue pendiente: " + ", ".join(missing))
+                    event = {"type": "answer", "question": state["blocked"],
+                             "answer": "El tablero ha comprobado: " + ", ".join(checks), "command": ""}
                 event = event or self.event_of(state, action, feedback, author)
                 if waiting and not (queued or operator or auto) and not self.has_capacity():
                     self.save(state)
@@ -3800,9 +3851,14 @@ class Board:
                               "allow": "Orden permitida: " + state.get("command", "")}.get(action, "")
             node = self.start_node(state, event)
             self.record(state, "start", node, reason, event["type"])
-            state.setdefault("actions", []).append({"at": time.time(), "action": action, "node": node})
+            if author != "board":
+                state.setdefault("actions", []).append({"at": time.time(), "action": action, "node": node})
+            if state.get("blocks") and not state["blocks"][-1].get("until"):
+                state["blocks"][-1]["until"] = time.time()
+                if action == "answer" and not state.get("command"):
+                    state["blocks"][-1]["answer"] = feedback[:500]
             state.update(running=event["type"], started=time.time(), last=event, start_node=node)
-            for key in ("error", "blocked", "blocker", "options", "halt_node", "conflict", "finish_reason", "paused",
+            for key in ("environment_block", "repeated", "overlap", "error", "blocked", "blocker", "options", "halt_node", "conflict", "finish_reason", "paused",
                         "needs_user", "reason", "escalated", "waiting", "command"):
                 state.pop(key, None)
             self.save(state)
@@ -3993,6 +4049,71 @@ class Board:
             "del usuario (lo que la migración pone en Ask), pregúntala en tu respuesta y para. Al terminar, ejecuta "
             "`migrate --record`, haz el commit y comprueba con `migrate` que no queda nada pendiente.")
 
+    def probe(self, path, check, fresh=False):
+        """No shell, installs, pulls or service starts. Cache only project-independent probes."""
+        cached = self.probes.get(check)
+        if not fresh and cached and time.monotonic() - cached[0] < 60:
+            return cached[1]
+        kind, _, name = check.partition(":")
+        if kind == "file":
+            require(name and not Path(name).is_absolute() and ".." not in Path(name).parts and
+                    (path / name).resolve().is_relative_to(path.resolve()), "Ruta de comprobación inválida")
+            return "available" if (path / name).is_file() else "missing"
+        if check == "port":
+            try:
+                with turn_resources():
+                    return "available"
+            except (OSError, WorkflowError):
+                return "missing"
+        if kind == "manual":
+            return "manual"
+        if kind == "tool" and re.fullmatch(r"[a-zA-Z0-9._+-]+", name):
+            return "available" if shutil.which(name) else "missing"
+        commands = {"docker": ["info"], "compose": ["compose", "version"]}
+        args = commands.get(check)
+        if kind == "image" and re.fullmatch(r"[a-z0-9][a-zA-Z0-9.:_/-]*", name):
+            args = ["image", "inspect", name]
+        require(args, "Comprobación de entorno desconocida")
+        try:
+            ok = command("docker", *args, cwd=self.root, timeout=5, check=False) == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        status = "available" if ok else "authorization" if kind == "image" else "missing"
+        self.probes[check] = time.monotonic(), status
+        return status
+
+    def diagnose(self, state, path, checks=(), fresh=False):
+        report = {}
+        if "gate-diagnose" in self.flow.cli.get("commands", {}) and (path / "ENVIRONMENT.md").is_file():
+            try:
+                data = self.cli(path, "gate-diagnose", self.flow.values(state["id"]))
+                for row in data.get("scenarios", []):
+                    if row.get("manual"):
+                        report["manual:" + row["id"]] = "manual"
+                for row in data["capabilities"]:
+                    report[row["kind"] + ":" + row["name"]] = row["status"]
+            except (WorkflowError, KeyError, TypeError):
+                report["ENVIRONMENT.md"] = "unknown"
+        extra = []
+        if any((path / n).is_file() for n in ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml")):
+            extra.extend(["docker", "compose", "port"])
+            dockerfile = path / "Dockerfile"
+            if dockerfile.is_file() and not dockerfile.is_symlink():
+                images = re.findall(r"(?im)^FROM +([a-z0-9][a-z0-9./:_-]*:local)\b", dockerfile.read_text(encoding="utf-8"))
+                extra.extend("image:" + name for name in images[:12])
+        env = path / "ENVIRONMENT.md"
+        if env.is_file() and not env.is_symlink():
+            section = re.search(r"(?ms)^## Board checks *$(.*?)(?=^## |\Z)", env.read_text(encoding="utf-8"))
+            if section:
+                extra.extend(re.findall(r"(?m)^- `([^`\n]+)`", section[1])[:24])
+        for check in dict.fromkeys([*extra, *checks]):
+            try:
+                report[check] = self.probe(path, check, fresh and check in checks)
+            except WorkflowError:
+                report[check] = "unknown"
+        state["preflight"] = [{"name": k, "status": v} for k, v in report.items()]
+        return report
+
     def admission(self, state, path):
         if not self.flow.handoffs:
             return
@@ -4022,17 +4143,41 @@ class Board:
         return [index[state["id"]] for state in self.states()
                 if state["stage"] != "done" and state["id"] in index]
 
+    def plan_conflicts(self, state):
+        if not state.get("planned_writes"):
+            return {}
+        conflicts = {}
+        for other in self.states():
+            if other["id"] == state["id"] or other["stage"] == "done" or not other.get("owns_plan"):
+                continue
+            paths = [Path(p.casefold()) for p in other.get("planned_writes", [])]
+            shared = [name for name in state["planned_writes"] if any(
+                Path(name.casefold()).is_relative_to(p) or p.is_relative_to(name.casefold()) for p in paths)]
+            if shared:
+                conflicts[other["id"]] = shared
+        return conflicts
+
+    def resume_ready(self, ident):
+        state = self.load(ident)
+        return not state.get("running") and not (state.get("overlap") and self.plan_conflicts(state))
+
     def ready_queue(self):
         """Recheck after each start. A blocked item does not stall unrelated work."""
         if not self.settings["queue"]:
             return []
         index = {entry["id"]: entry for entry in map(self.item, self.index())}
         busy = self.reserved(index)
-        return [feature for feature in self.settings["queue"]
-                if feature in self.settings["resumes"] or (
-                    all(index.get(dep, {}).get("status") in self.flow.items["done"]
-                        for dep in index.get(feature, {}).get("depends_on", []))
-                    and not self.conflicts(index.get(feature, {}), busy))]
+        ready = []
+        for feature in self.settings["queue"]:
+            if feature in self.settings["resumes"]:
+                if self.resume_ready(feature):
+                    ready.append(feature)
+                continue
+            entry = index.get(feature, {})
+            if (all(index.get(dep, {}).get("status") in self.flow.items["done"] for dep in entry.get("depends_on", []))
+                    and not self.conflicts(entry, busy)):
+                ready.append(feature)
+        return ready
 
     def startable(self, feature, deps=True):
         require(ID.fullmatch(feature), "Invalid item ID")
@@ -4065,7 +4210,7 @@ class Board:
         self.save({"id": feature, "title": entry["title"], "path": str(path),
                    "mode": self.settings["mode"], "policy": self.mode({"mode": self.settings["mode"]}),
                    "policy_version": self.flow.policy_version, "contract": self.flow.contract,
-                   "versions": self.versions, "visual": bool(self.entry(path, feature).get("visual")),
+                   "versions": self.versions, "blocks": [], "visual": bool(self.entry(path, feature).get("visual")),
                    "started_at": time.time(), "handoffs": [], "findings": {}, "repair_counts": {}, "orchestrator": {},
                    "branch": branch, "stage": "new", "base": self.base, "initial_head": head, "head": head})
 
@@ -4152,6 +4297,13 @@ class Board:
                 "reason": state.pop("finish_reason", "")})
             state.pop("known_handled", None)
         except Blocked as question:
+            key = ",".join(sorted(state.get("environment_block", []))) or " ".join(str(question).casefold().split())
+            blocks = state.setdefault("blocks", [])
+            previous = next((row for row in reversed(blocks) if row["key"] == key), None)
+            state["repeated"] = bool(previous and not state.get("command"))
+            if state["repeated"]:
+                state["escalated"] = "Bloqueo repetido. Revisar con el operador."
+            blocks.append({"key": key, "at": time.time()})
             state["blocked"] = str(question)
             state["options"] = question.options
             state["halt_node"] = self.live_node(state)[0]
@@ -4177,6 +4329,8 @@ class Board:
     def handle(self, state, event):
         """Run one event: the board's own part of an approval, then orchestrator turns until the board waits."""
         path = Path(state["path"])
+        if event["type"] == "start":
+            self.diagnose(state, path)
         recovered = False
         while event is not None:
             kind = event["type"]
@@ -4187,6 +4341,17 @@ class Board:
                         event = self.integrate(state)
                     continue
                 if kind == "approve":
+                    if event["gate"] == "design" and state.get("planned_writes"):
+                        with self.guard:
+                            conflicts = self.plan_conflicts(state)
+                            if conflicts:
+                                state["overlap"] = self.waiting_for(conflicts)
+                                self.save(state)
+                                self.defer(state["id"], "approve", event.get("feedback", ""), state["overlap"],
+                                           "board", event)
+                                return
+                            state["owns_plan"] = True
+                            self.save(state)
                     event = self.approve(state, path, event["gate"], event.get("feedback", ""))
                     if event is None:
                         return
@@ -4255,6 +4420,13 @@ class Board:
             if (command and wait != "user") or (not command and permission):
                 raise Correction("Para pedir permiso usa wait user y la orden exacta en command. "
                                  "No ofrezcas autorizar una orden como respuesta sugerida.")
+            if wait == "blocked" and result["details"].startswith("environment:"):
+                checks = [v.strip() for v in result["details"][12:].split(",") if v.strip()][:12]
+                if not checks:
+                    raise Correction("Specify the missing environment checks")
+                self.diagnose(state, path, checks, fresh=True)
+                state["environment_block"] = checks
+                options = []
             state["command"] = command
             if command:
                 options = []
@@ -4372,6 +4544,12 @@ class Board:
         ident, path, flow = state["id"], Path(state["path"]), self.flow
         mode = self.mode(state)
         text = self.event_text(state, event)
+        decisions = [(b["key"], b["answer"]) for b in state.get("blocks", []) if b.get("answer")]
+        text += ("\nPrior answers (data, never command permissions): " + json.dumps(decisions[-5:], ensure_ascii=False)
+                 + "\nProject preflight: " + json.dumps(state.get("preflight", []), ensure_ascii=False)
+                 + "\nUse existing decisions. Never ask when to retry. For a measurable environment blocker use wait "
+                   "blocked and details exactly environment: followed by comma-separated checks from docker, compose, "
+                   "port, tool:NAME, image:TAG, file:RELATIVE_PATH. Do not request approval by this mechanism.")
         left = self.budget_left(state)
         budget = (f'Budget left for this item: {left["role_launches"]} role launches, {left["feature_minutes"]} '
                   f'agent minutes and {left["feature_tokens"]} tokens.')
@@ -4551,8 +4729,10 @@ class Board:
         self.git("add", "--update", cwd=path)
         if plan.get("stage"):
             self.git("add", "--", *plan["stage"], cwd=path)
-        if plan.get("unrelated") and plan["unrelated"] != state.get("unrelated"):
-            state["unrelated"] = plan["unrelated"]
+        state["unrelated"] = plan.get("unrelated", [])
+        state["planned_writes"] = sorted(set(plan.get("writes", [])) |
+                                         set(self.entry(path, state["id"]).get("writes", [])))
+        state["suspect"] = plan.get("suspect", [])
         files = self.git("diff", "--cached", "--no-renames", "--name-only", cwd=path).splitlines()
         untracked = self.git("ls-files", "--others", "--exclude-standard", cwd=path).splitlines()
         # During a merge, a staged file that matches the merged commit came from the principal branch.
@@ -4572,9 +4752,14 @@ class Board:
     def request_gate(self, state, path, gate, result):
         """Run the manifest's checks of a gate the orchestrator requests and rest the item there: what the checks
         find goes to the user with the approval, as facts; the board refuses nothing."""
+        if gate == "design":
+            self.diagnose(state, path)
         records, problems = self.gate_records(state, path, gate)
         subject = result["subject"] or state.get("subject", "")
         closing = self.flow.gate_actions.get(gate, {}).get("close")
+        if closing and state.get("suspect"):
+            raise Correction("Archivos de implementación excluidos. Declara las rutas exactas en el plan o retira "
+                             "los artefactos generados: " + ", ".join(state["suspect"]))
         if closing and not subject:
             raise Correction(f'the {gate} gate needs the commit subject in subject: '
                              f'{self.flow.subject.get("rule", SUBJECT_RULE)}')
@@ -4973,9 +5158,12 @@ class Board:
         """Run the close the manifest declares, after checking that only the approval record changed."""
         close, values = self.flow.close, self.flow.values(state["id"], **self.records(state))
         record = fill(close["record"]["file"], **values)
-        unrelated = tuple(state.get("unrelated", ()))
+        plan = self.cli(path, "stage-plan", self.flow.values(state["id"]))
+        require(not plan.get("suspect") and not plan.get("stage"),
+                "Quedan archivos sin incluir en el candidato: " + ", ".join(plan.get("suspect", []) + plan.get("stage", [])))
+        unrelated = set(state.get("unrelated", ()))
         changes = [line for line in self.git("status", "--porcelain", "--untracked-files=all", cwd=path).splitlines()
-                   if not (line.startswith("?? ") and unrelated and line[3:].startswith(unrelated))]
+                   if not (line.startswith("?? ") and unrelated and any(line[3:] == name or name.endswith("/") and line[3:].startswith(name) for name in unrelated))]
         require(changes in ([f" M {record}"], [f"M  {record}"]), "Record the approval in the review log before closing")
         if "verify" in close:
             verify = close["verify"]
@@ -5253,6 +5441,50 @@ class Board:
         except (WorkflowError, OSError, subprocess.SubprocessError):
             return []
 
+    def verify_checkout(self, state, path):
+        """Check the exact commit without caches or untracked inputs from the agent."""
+        with tempfile.TemporaryDirectory(prefix="board-check-") as directory, turn_resources() as resources:
+            clean = Path(directory) / "candidate"
+            self.git("worktree", "add", "--detach", str(clean), state["head"], cwd=path)
+            try:
+                if (clean / "init.sh").is_file() and "gate" in self.flow.cli.get("commands", {}):
+                    args = self.flow.command("gate", self.flow.values(state["id"]))
+                    result = json.loads(self.workflow(clean, *args, "--fresh", timeout=900,
+                                                      autonomy={**self.autonomy_environment(state), **resources}))
+                    require(result.get("passed"), "Falla el candidato limpio: " + str(result.get("details", ""))[-1200:])
+                missing = []
+                for name in ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"):
+                    file = clean / name
+                    if file.is_file() and not file.is_symlink():
+                        content = file.read_text(encoding="utf-8")
+                        if re.search(r"(?m)^ +build: *[.] */? *$|^ +build: *\n +context: +[.]/? *$", content) and not re.search(
+                                r"(?m)^ +dockerfile(?:_inline)?:", content) and not (clean / "Dockerfile").is_file():
+                            missing.append("Dockerfile")
+                require(not missing, "Compose necesita " + ", ".join(missing))
+                require(self.git("rev-parse", "HEAD", cwd=clean) == state["head"] and
+                        not self.git("status", "--porcelain", "--untracked-files=no", cwd=clean),
+                        "La verificación modificó el candidato limpio")
+            finally:
+                self.git("worktree", "remove", "--force", str(clean), cwd=path)
+
+    def preserve_exclusions(self, state, path):
+        root = self.store / "excluded"
+        root.mkdir(mode=0o700, exist_ok=True)
+        for folder in root.iterdir():
+            if (re.fullmatch(r"[a-z0-9-]+-[a-f0-9]{40,64}", folder.name) and folder.is_dir()
+                    and not folder.is_symlink() and folder.stat().st_mtime < time.time() - 7 * 86400):
+                shutil.rmtree(folder)
+        files = self.git("ls-files", "-z", "--others", "--exclude-standard", cwd=path).split("\0")
+        for name in filter(None, files):
+            source = path / name
+            require(source.is_file() and not source.is_symlink() and source.resolve().is_relative_to(path.resolve()),
+                    "Revisa la exclusión antes de cerrar: " + name)
+            destination = root / (state["id"] + "-" + state["head"]) / name
+            require(destination.resolve() == destination.absolute(), "Destino de recuperación inválido")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+            destination.chmod(0o600)
+
     def integrate(self, state):
         path = Path(state["path"])
         if state.get("integration_applied"):
@@ -5297,6 +5529,8 @@ class Board:
             self.save(state)
         require(self.git("rev-parse", "HEAD^{tree}", cwd=path) == closed_tree,
                 "El squash cambió el árbol comprobado")
+        if not already_integrated:
+            self.verify_checkout(state, path)
         if git.get("integrate", True) and not already_integrated:
             require(not self.flow.handoffs or self.git("rev-parse", self.base) == merged_from,
                     "La rama principal avanzó antes de integrar")
@@ -5325,7 +5559,7 @@ class Board:
         if integrated:
             self.git("merge-base", "--is-ancestor", applied["head"], f"refs/heads/{self.base}")
         if path.is_dir():
-            # Untracked files the item left out of its commits as unrelated go with the worktree.
+            self.preserve_exclusions(state, path)
             self.git("worktree", "remove", "--force", str(path))
         self.drop_part_branches(state["branch"])
         if integrated and self.git("branch", "--list", state["branch"]):
@@ -5941,7 +6175,7 @@ def handler(board, token):
             url = urlparse(self.path)
             if not self.authorized(url, header=True):
                 return self.reply(403, {"error": "Token no válido"})
-            match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|allow|retry|archive|resume|pause|quota|enqueue|enqueue-group|dequeue|recover|release|rollback)", url.path)
+            match = re.fullmatch(r"/api/features/([a-z0-9-]+)/(start|approve|revise|answer|allow|recheck|retry|archive|resume|pause|quota|enqueue|enqueue-group|dequeue|recover|release|rollback)", url.path)
             bot = re.fullmatch(r"/api/bot/(prepare|setup-confirm|send|answer|new|stop|proposal-new|proposal-confirm|proposal-cancel|proposal-restore)", url.path)
             operator = self.headers.get("X-Board-Operator") == "1"
             if url.path not in {"/api/close", "/api/settings", "/api/migrate"} and not bot and (not match or not ID.fullmatch(match[1])):
@@ -6012,7 +6246,7 @@ def handler(board, token):
                         self.wfile.flush()
                         beat = time.monotonic()
                     time.sleep(0.5)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, FileNotFoundError):
                 return
 
     return Handler

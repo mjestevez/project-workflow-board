@@ -336,6 +336,27 @@ El cortafuegos de ejemplo [`workflow-board-nftables.conf`](scripts/workflow-boar
 
 El modo local sigue disponible desde la skill y desde la CLI. En modo servidor, las etapas y las pruebas manuales que lancen una aplicación se ejecutan donde corre el servidor. El portal sirve el tablero y sus artefactos. En Docker, publica por separado los puertos de las aplicaciones que quieras abrir desde el navegador.
 
+## Diagnóstico, coordinación y cierre
+
+Al arrancar y al presentar el plan, la tarjeta muestra **Entorno del proyecto**. El tablero consulta el diagnóstico del workflow, detecta Compose y comprueba el motor, la disponibilidad de un puerto de prueba y las imágenes `:local` del Dockerfile. Las consultas a Docker se reutilizan un minuto dentro del proyecto. No se descargan imágenes ni se arrancan servicios durante el diagnóstico.
+
+Para añadir comprobaciones, incluye una sección como esta en `ENVIRONMENT.md`.
+
+```markdown
+## Board checks
+
+- `tool:ffmpeg`
+- `file:fixtures/example.png`
+- `image:example:local`
+- `manual:VM de pruebas`
+```
+
+El orquestador puede devolver `wait=blocked` y `details=environment:docker,compose,file:Dockerfile`. También se admiten `port`, `tool:nombre` e `image:etiqueta`. **Comprobar y reanudar** vuelve a medir las condiciones indicadas y solo inicia un turno si se cumplen todas. El puerto se comprueba en el host del tablero. La publicación y el acceso desde otra red requieren una prueba del proyecto. Las autorizaciones de órdenes siguen siendo explícitas y de un solo uso. Un bloqueo repetido se señala al operador en la tarjeta.
+
+El tablero reserva las rutas de **Expected File Changes** al aprobar el diseño. Si otra implementación conserva alguna de ellas, la aprobación se guarda en la cola hasta que se liberen. **Eficiencia de la tarea** muestra tiempos de las etapas, espera, bloqueo, consumo, intervenciones, reintentos, lecturas bloqueadas y las versiones disponibles. Las tareas anteriores sin registro de bloqueos incluyen ese tiempo en la espera.
+
+Antes de integrar, el tablero detiene el cierre ante exclusiones sospechosas. Comprueba el commit en un worktree limpio, vuelve a ejecutar el gate de Project Workflow si existe `init.sh` y verifica la presencia del Dockerfile predeterminado para compilaciones Compose sencillas en la raíz. Los archivos sin seguimiento que Git no ignora y quedan fuera del commit se guardan en `$(git rev-parse --git-common-dir)/project-workflow-board/excluded/<id>-<commit>/`. El siguiente cierre después de siete días elimina esa copia privada.
+
 ## Pruebas
 
 Puedes desarrollar el Board directamente con Git y Python. Las pruebas de integración usan el manifiesto y los scripts de Project Workflow. Crean repositorios temporales, simulan las sesiones de agente y no requieren Docker ni iniciar un agente.

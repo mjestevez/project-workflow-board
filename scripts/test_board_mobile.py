@@ -299,6 +299,20 @@ class BoardMobile(HttpBoard, BoardCase):
                 self.assertTrue(card.evaluate("""e => e === document.activeElement &&
                     e.closest('[data-node]').dataset.node === 'plan' && e.getBoundingClientRect().right <= innerWidth"""))
 
+    def test_environment_panel(self):
+        for engine, browser in self.engines.items():
+            with self.subTest(engine=engine), self.controlled(browser) as page:
+                self.open_task(page, dict(status="blocked", detail="Falta Docker", environment_block=["docker"],
+                                          preflight=[dict(name="docker", status="missing")],
+                                          efficiency=dict(active=60, waiting=40, blocked=15, uncached=123, cache=95,
+                                                          interventions=1, guards=0, retries=[], versions={})))
+                page.get_by_text("Entorno del proyecto", exact=True).click()
+                page.get_by_text("docker · falta", exact=True).wait_for()
+                page.get_by_text("Eficiencia de la tarea", exact=True).click()
+                page.get_by_text("95 % en caché", exact=False).wait_for()
+                page.get_by_text("Comprobar y reanudar", exact=True).click()
+                self.assertEqual(page.evaluate("posts[0][0]"), "/api/features/example/recheck")
+
     def test_EJE_010_actions(self):
         cases = [("ready", "start", "working"), ("ready", "enqueue", "queued"),
                  ("working", "pause", "paused"), ("paused", "resume", "working"),

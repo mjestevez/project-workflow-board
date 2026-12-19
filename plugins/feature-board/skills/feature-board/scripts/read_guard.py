@@ -196,9 +196,22 @@ class Guard:
         if not isinstance(command, str):
             return None
         try:
-            lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>")
+            # A here-document is input, not a list of operands of cat. Preserve
+            # shell separators after the terminator, including subsequent real reads.
+            lines = iter(command.splitlines(keepends=True))
+            headers = []
+            for line in lines:
+                headers.append(line)
+                marker = re.search(r"""<<(-?)\s*(['"]?)(\w+)\2\s*$""", line)
+                if marker and not line[:marker.start()].endswith("<"):
+                    for body in lines:
+                        if (body.lstrip("\t") if marker[1] else body).rstrip("\r\n") == marker[3]:
+                            break
+            lexer = shlex.shlex("".join(headers), posix=True, punctuation_chars=";&|<>\n")
+            lexer.whitespace = " \t\r"
             lexer.whitespace_split = True
-            tokens = list(lexer)
+            tokens = [part for token in lexer for part in
+                      (token.replace("\n", " \n ").split(" ") if re.fullmatch(r"[;&|<>\n]+", token) else [token]) if part]
         except ValueError:
             return None
         cwd = self.file_dir(workdir) or self.cwd

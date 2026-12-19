@@ -321,6 +321,66 @@ class BaseSyncTest(BoardCase):
 
 
 class BoardTest(HttpBoard, BoardCase):
+    def test_preflight_is_read_only_and_cached(self):
+        (self.root / "compose.yaml").write_text("services: {}")
+        (self.root / "Dockerfile").write_text("FROM local/app:local AS base")
+        state = {"id": "example"}
+        with patch.object(board_module, "command", side_effect=[0, 0, 1, 0]) as run:
+            report = self.board.diagnose(state, self.root)
+            self.assertEqual(report["image:local/app:local"], "authorization")
+            self.assertEqual(report["port"], "available")
+            self.board.diagnose(state, self.root)
+            self.assertEqual(run.call_count, 3)
+            report = self.board.diagnose(state, self.root, ["image:local/app:local"], fresh=True)
+            self.assertEqual(report["image:local/app:local"], "available")
+            self.assertEqual(run.call_args.args, ("docker", "image", "inspect", "local/app:local"))
+        with self.assertRaises(board_module.WorkflowError):
+            self.board.probe(self.root, "file:../outside")
+
+    def test_environment_recheck_and_repeat(self):
+        self.script = [lambda *_: result("blocked", question="Hace falta Dockerfile", details="environment:file:Dockerfile")] * 2
+        state = self.act("start")
+        self.assertEqual(self.view()["environment_block"], ["file:Dockerfile"])
+        with self.assertRaisesRegex(board_module.WorkflowError, "Sigue pendiente"):
+            self.act("recheck")
+        self.assertEqual(len(self.calls), 1)
+        self.act("answer", "Comprobar el archivo")
+        self.assertTrue(self.view()["repeated"])
+        self.assertGreaterEqual(self.view()["efficiency"]["blocked"], 0)
+        (Path(state["path"]) / "Dockerfile").write_text("FROM scratch")
+        self.assertEqual(self.act("recheck")["stage"], "design")
+        self.assertFalse(self.view()["environment_block"])
+
+    def test_plan_overlap_delays_only_design_approval(self):
+        self.act("start")
+        self.board.register("other")
+        other = self.board.load("other")
+        other.update(stage="implementation", owns_plan=True, planned_writes=["APP.ts"])
+        self.board.save(other)
+        state = self.board.load("example")
+        state["planned_writes"] = ["app.ts"]
+        self.board.save(state)
+        self.board.settings["paused"] = True
+        self.act("approve")
+        self.assertIn("other", self.view()["overlap"])
+        self.assertEqual(self.board.ready_queue(), [])
+        other["stage"] = "done"
+        self.board.save(other)
+        self.assertIn("example", self.board.ready_queue())
+
+    def test_clean_checkout_and_exclusion_recovery(self):
+        state = self.act("start")
+        path = Path(state["path"])
+        (path / "compose.yaml").write_text("services:\n  app:\n    build: .\n")
+        self.git("add", "compose.yaml", cwd=path)
+        self.git("commit", "-m", "compose", cwd=path)
+        state["head"] = self.git("rev-parse", "HEAD", cwd=path)
+        (path / "Dockerfile").write_text("FROM scratch")
+        with self.assertRaisesRegex(board_module.WorkflowError, "Dockerfile"):
+            self.board.verify_checkout(state, path)
+        self.board.preserve_exclusions(state, path)
+        self.assertEqual(next((self.board.store / "excluded").glob("*/Dockerfile")).read_text(), "FROM scratch")
+
     def test_initiative_registers_together_and_serializes_only_overlapping_writes(self):
         bot = self.board.bot
         members = [dict(id=i, title=i, summary="Resumen", motivation="Motivo", scope="- Alcance", impact="UI",
@@ -3360,6 +3420,11 @@ class ReadGuardTest(unittest.TestCase):
         result = subprocess.run([sys.executable, str(GUARD)], input=json.dumps(payload), capture_output=True,
                                 encoding="utf-8", env={**os.environ, "FEATURE_BOARD_GUARD": json.dumps(self.config)})
         return result.returncode, result.stderr.strip()
+
+    def test_heredoc_followed_by_script_or_read(self):
+        prefix = "cat > log <<'EOF'\ncat big.swift\nEOF\n"
+        self.assertEqual(self.guard("Bash", {"command": prefix + "python3 big.swift status"})[0], 0)
+        self.assertEqual(self.guard("Bash", {"command": prefix + "cat big.swift"})[0], 2)
 
     def test_TECH_child_activity_does_not_log_command_arguments(self):
         log = self.root / "activity.jsonl"
