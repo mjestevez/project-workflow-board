@@ -368,6 +368,52 @@ class BoardTest(HttpBoard, BoardCase):
         self.board.save(other)
         self.assertIn("example", self.board.ready_queue())
 
+    def test_clean_checkout_owns_its_backend_even_when_the_gate_fails(self):
+        self.fake_backend()
+        state = self.backend_state()
+        self.board.ensure_ready(state, self.root, {"id": "example"})
+        original = state["environment"].copy()
+        for code in (0, 1):
+            with self.subTest(code=code):
+                (self.root / "init.sh").write_text(f"#!/bin/bash\necho checked-clean\nexit {code}\n")
+                self.git("add", "init.sh")
+                self.git("commit", "-m", "test: configure gate")
+                state["head"] = self.git("rev-parse", "HEAD")
+                if code:
+                    with self.assertRaisesRegex(board_module.WorkflowError, "checked-clean"):
+                        self.board.verify_checkout(state, self.root)
+                else:
+                    self.board.verify_checkout(state, self.root)
+                self.assertEqual(state["environment"], original)
+                homes = list(self.board.environment_records()[0].glob("*/env.json"))
+                self.assertEqual(len(homes), code + 2)
+                for file in homes:
+                    record = json.loads(file.read_text())
+                    worktree = Path(record["worktree"])
+                    if worktree == self.root.resolve():
+                        self.assertTrue((file.parent / "up").exists())
+                    else:
+                        self.assertTrue(worktree.is_relative_to(self.board.worktrees))
+                        self.assertFalse(worktree.exists())
+                        self.assertFalse((file.parent / "up").exists())
+                        self.assertEqual(record["state"], "absent")
+
+    def test_clean_checkout_preserves_worktree_when_teardown_fails(self):
+        self.fake_backend()
+        (self.root / "init.sh").write_text("#!/bin/bash\nexit 0\n")
+        self.git("add", "init.sh")
+        self.git("commit", "-m", "test: configure passing gate")
+        state = self.backend_state()
+        state["head"] = self.git("rev-parse", "HEAD")
+        with patch.object(self.board, "stop_environment", side_effect=board_module.WorkflowError("stop failed")) as stop:
+            with self.assertRaisesRegex(board_module.WorkflowError, "stop failed"):
+                self.board.verify_checkout(state, self.root)
+        clean = stop.call_args.args[0]
+        self.assertTrue(clean.is_dir())
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=clean), state["head"])
+        self.board.stop_environment(clean)
+        self.git("worktree", "remove", str(clean))
+
     def test_clean_checkout_and_exclusion_recovery(self):
         state = self.act("start")
         path = Path(state["path"])

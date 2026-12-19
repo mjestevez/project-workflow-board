@@ -5453,12 +5453,26 @@ class Board:
 
     def verify_checkout(self, state, path):
         """Check the exact commit without caches or untracked inputs from the agent."""
-        with tempfile.TemporaryDirectory(prefix="board-check-") as directory, turn_resources() as resources:
-            clean = Path(directory) / "candidate"
-            self.git("worktree", "add", "--detach", str(clean), state["head"], cwd=path)
+        # Container engines may only see the configured worktrees mount. The detached
+        # checkout has its own integration project, independent of the feature's backend.
+        self.worktrees.mkdir(parents=True, exist_ok=True)
+        with turn_resources() as resources:
+            clean = Path(tempfile.mkdtemp(prefix=".board-check-", dir=self.worktrees))
             try:
-                if (clean / "init.sh").is_file() and "gate" in self.flow.cli.get("commands", {}):
-                    args = self.flow.command("gate", self.flow.values(state["id"]))
+                self.git("worktree", "add", "--detach", str(clean), state["head"], cwd=path)
+            except Exception:
+                if clean.is_dir() and not any(clean.iterdir()):
+                    clean.rmdir()
+                raise
+            owns_backend = False
+            try:
+                commands = self.flow.cli.get("commands", {})
+                if (clean / "init.sh").is_file() and "gate" in commands:
+                    values = self.flow.values(state["id"])
+                    if "integration-ensure" in commands and "integration-stop" in commands:
+                        owns_backend = True
+                        self.start_environment(state, clean, values, record=None)
+                    args = self.flow.command("gate", values)
                     result = json.loads(self.workflow(clean, *args, "--fresh", timeout=900,
                                                       autonomy={**self.autonomy_environment(state), **resources}))
                     require(result.get("passed"), "Falla el candidato limpio: " + str(result.get("details", ""))[-1200:])
@@ -5475,6 +5489,9 @@ class Board:
                         not self.git("status", "--porcelain", "--untracked-files=no", cwd=clean),
                         "La verificación modificó el candidato limpio")
             finally:
+                if owns_backend:
+                    # Keep the checkout for recovery if strict teardown fails.
+                    self.stop_environment(clean)
                 self.git("worktree", "remove", "--force", str(clean), cwd=path)
 
     def preserve_exclusions(self, state, path):
