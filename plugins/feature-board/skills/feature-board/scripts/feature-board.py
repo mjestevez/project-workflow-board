@@ -1625,6 +1625,10 @@ class Manifest:
              and isinstance(self.close["record"].get("file"), str)
              and isinstance(self.close["record"].get("line"), str) and isinstance(self.close.get("status"), str),
              "close needs the record file and line and the final status")
+        review_only = self.close.get("review_only", [])
+        need(isinstance(review_only, list) and all(isinstance(name, str) and ID.fullmatch(name)
+             for name in review_only) and (not review_only or self.close.get("removes") == "{folder}"),
+             "close.review_only requires direct subfolder names and removal of {folder}")
         need(not self.edits or self.edits.get("node") in reportable, "edits.node must be a work node")
         need(isinstance(self.checks, dict) and set(self.checks) <= set(gates)
              and all(item.get("type") in CHECKS for items in self.checks.values() for item in items),
@@ -5159,10 +5163,16 @@ class Board:
         close, values = self.flow.close, self.flow.values(state["id"], **self.records(state))
         record = fill(close["record"]["file"], **values)
         plan = self.cli(path, "stage-plan", self.flow.values(state["id"]))
-        require(not plan.get("suspect") and not plan.get("stage"),
-                "Quedan archivos sin incluir en el candidato: " + ", ".join(plan.get("suspect", []) + plan.get("stage", [])))
+        # Gate checks can generate a viewer after the last checkpoint. Only the workflow's
+        # close command deletes review material, after verifying the approved evidence.
+        review = [f"{values['folder']}/{name}" for name in close.get("review_only", [])]
+        prefixes = tuple(folder + "/" for folder in review)
+        pending = plan.get("suspect", []) + [name for name in plan.get("stage", []) if not name.startswith(prefixes)]
+        require(not pending, "Quedan archivos sin incluir en el candidato: " + ", ".join(pending))
         unrelated = set(state.get("unrelated", ()))
-        changes = [line for line in self.git("status", "--porcelain", "--untracked-files=all", cwd=path).splitlines()
+        exclusions = [f":(exclude,literal){folder}" for folder in review]
+        status = self.git("status", "--porcelain", "--untracked-files=all", "--", ".", *exclusions, cwd=path)
+        changes = [line for line in status.splitlines()
                    if not (line.startswith("?? ") and unrelated and any(line[3:] == name or name.endswith("/") and line[3:].startswith(name) for name in unrelated))]
         require(changes in ([f" M {record}"], [f"M  {record}"]), "Record the approval in the review log before closing")
         if "verify" in close:

@@ -1663,6 +1663,35 @@ class BoardTest(HttpBoard, BoardCase):
         self.assertEqual(board_module.proposal_review(folder, "")["delta"], "Ajuste sin cambios de requisitos.")
         self.assertIsNone(board_module.delivery_review("Informe antiguo"))
 
+    def test_close_cleans_late_review_files_without_an_agent(self):
+        self.act("start")
+        state = self.act("approve")
+        folder = Path(state["path"]) / "docs/features/example"
+        (folder / "screenshots/captures.html").write_text("generated after checkpoint")
+        (folder / "screenshots/01-inicio.png").write_bytes(b"refreshed")
+        (folder / "prototype/assets").mkdir(parents=True, exist_ok=True)
+        (folder / "prototype/assets/image.png").write_bytes(b"image")
+        (folder / "prototype/prototype.html").write_text("prototype")
+        with patch.object(self.board, "turn", side_effect=AssertionError("unexpected recovery")):
+            state = self.act("approve")
+        self.assertEqual(state["stage"], "done", state.get("error"))
+        archive = self.root / "docs/features/archive/example"
+        self.assertTrue((archive / "validation.md").is_file())
+        for name in ("prototype", "screenshots"):
+            self.assertFalse((archive / name).exists())
+
+    def test_close_still_rejects_files_beside_review_folders(self):
+        self.act("start")
+        state = self.act("approve")
+        path = Path(state["path"])
+        folder = path / "docs/features/example"
+        (folder / "screenshots/captures.html").write_text("viewer")
+        (folder / "screenshots-old").mkdir()
+        (folder / "screenshots-old/notes.md").write_text("unapproved")
+        with self.assertRaisesRegex(board_module.WorkflowError, "screenshots-old/notes.md"):
+            self.board.apply_close(state, path)
+        self.assertTrue((folder / "screenshots/captures.html").exists())
+
     def test_EJE_002_implementation_approval_needs_no_agent(self):
         self.act("start")
         self.act("approve")
