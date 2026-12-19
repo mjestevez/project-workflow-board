@@ -406,6 +406,23 @@ class BoardTest(HttpBoard, BoardCase):
         self.assertEqual(self.act("recheck")["stage"], "design")
         self.assertFalse(self.view()["environment_block"])
 
+    def test_shared_root_docs_release_an_already_queued_approval(self):
+        docs = ["DESIGN.md", "ENVIRONMENT.md"]
+        self.assertEqual(self.board.conflicts({"id": "example", "writes": docs},
+                                              [{"id": "other", "writes": docs}]), {})
+        self.act("start")
+        self.board.register("other")
+        other = self.board.load("other")
+        other.update(stage="implementation", owns_plan=True, planned_writes=docs + ["web"])
+        self.board.save(other)
+        state = self.board.load("example")
+        state.update(planned_writes=["./design.md", "Environment.md"], overlap="Archivos en uso por other")
+        self.board.save(state)
+        self.board.defer("example", "approve", "", state["overlap"], "board", {"type": "approve", "gate": "design"})
+        self.assertEqual(self.board.ready_queue(), ["example"])
+        state["planned_writes"].append("web/DESIGN.md")
+        self.assertEqual(self.board.plan_conflicts(state), {"other": ["web/DESIGN.md"]})
+
     def test_plan_overlap_delays_only_design_approval(self):
         self.act("start")
         self.board.register("other")
@@ -487,8 +504,8 @@ class BoardTest(HttpBoard, BoardCase):
         members = [dict(id=i, title=i, summary="Resumen", motivation="Motivo", scope="- Alcance", impact="UI",
                         areas=["registrar"], visual=False, depends_on=[], writes=[i + ".ts"])
                    for i in ("salud", "comida", "actividad", "crecimiento", "medicacion")]
-        members[0]["writes"].append("DESIGN.md")
-        members[1]["writes"].append("design.md")
+        members[0]["writes"].extend(["DESIGN.md", "ENVIRONMENT.md", "Shared.ts"])
+        members[1]["writes"].extend(["design.md", "environment.md", "shared.ts"])
         members[-1].update(depends_on=[m["id"] for m in members[:-1]], initiative_plan=dict(
             goal="Registrar", shared=["Selector común"], checks={"REG-ALL": "Cinco opciones"}))
         proposal = dict(id="registrar", title="Registrar", summary="Resumen", scope="Cinco", members=members)
@@ -506,7 +523,7 @@ class BoardTest(HttpBoard, BoardCase):
         bot.proposal_confirm()
         self.assertEqual(bot.view()["proposal_state"], "created", bot.view())
         self.assertEqual(self.view("comida")["initiative"]["final"], "medicacion")
-        self.assertEqual(self.view("comida")["overlaps"], {"salud": ["design.md"]})
+        self.assertEqual(self.view("comida")["overlaps"], {"salud": ["shared.ts"]})
         with patch.object(self.board, "dispatch"):
             self.board.queue_initiative("salud")
             self.board.queue_initiative("comida")

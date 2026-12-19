@@ -4134,8 +4134,13 @@ class Board:
         require(not pending or state.get("stage") == "integration", f"Hay un cierre pendiente: {pending}")
 
     @staticmethod
+    def exclusive_writes(paths):
+        """Keep shared root documentation in the plan, but never reserve it across tasks."""
+        return [path for path in paths if Path(path).as_posix().casefold() not in {"design.md", "environment.md"}]
+
+    @staticmethod
     def conflicts(entry, others):
-        paths = {path.casefold(): path for path in entry.get("writes", [])}
+        paths = {path.casefold(): path for path in Board.exclusive_writes(entry.get("writes", []))}
         if not paths:
             return {}
         result = {}
@@ -4155,14 +4160,15 @@ class Board:
                 if state["stage"] != "done" and state["id"] in index]
 
     def plan_conflicts(self, state):
-        if not state.get("planned_writes"):
+        writes = self.exclusive_writes(state.get("planned_writes", []))
+        if not writes:
             return {}
         conflicts = {}
         for other in self.states():
             if other["id"] == state["id"] or other["stage"] == "done" or not other.get("owns_plan"):
                 continue
-            paths = [Path(p.casefold()) for p in other.get("planned_writes", [])]
-            shared = [name for name in state["planned_writes"] if any(
+            paths = [Path(p.casefold()) for p in self.exclusive_writes(other.get("planned_writes", []))]
+            shared = [name for name in writes if any(
                 Path(name.casefold()).is_relative_to(p) or p.is_relative_to(name.casefold()) for p in paths)]
             if shared:
                 conflicts[other["id"]] = shared
