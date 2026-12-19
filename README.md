@@ -43,17 +43,17 @@ Si un servicio existente pasa `--jobs` en su comando de arranque, retira ese arg
 
 ## Resumen de las aprobaciones
 
-Antes de aprobar una propuesta, **Resumen** muestra qué se va a hacer, el alcance y las exclusiones, los requisitos que se añaden, modifican o eliminan en cada especificación y el plan de implementación. **Ver delta completo** despliega el texto de la especificación propuesto en `feature.md`, incluidos los escenarios. Las fases proceden de `plan.md`.
+Al aprobar la **propuesta**, verás qué se va a hacer, qué incluye el cambio, qué queda fuera y las preguntas abiertas. Puedes consultar el diseño en **Prototipo** cuando esté disponible.
 
-Antes de cerrar, **Resumen** destaca qué se ha hecho y cómo. Las comprobaciones pendientes y los problemas detectados siguen a la vista. Despliega **Cómo probarlo** o **Informe completo** para consultar las instrucciones y las evidencias disponibles. Las tareas antiguas sin secciones reconocibles conservan el resumen original.
+En la **revisión final**, verás qué ha cambiado, cuántos escenarios se han superado y cómo probarlo cuando haya instrucciones. Los problemas detectados, las limitaciones documentadas y las comprobaciones manuales o aplazadas quedan a la vista. Si hay una galería, puedes recorrerla en **Capturas**.
 
-En la revisión final, **Resumen** distingue los escenarios de las suites, los fallos previos y los límites documentados. Incluye la revisión visual y los informes disponibles. **Prototipo** y **Capturas** tienen pestañas independientes. Cada una aparece cuando dispone de contenido. Puedes abrir el prototipo interactivo o la galería completa en otra pestaña del navegador.
+En ambas paradas, abre **Más información** para consultar el entorno, la eficiencia, las dependencias y las referencias de diseño. En la propuesta encontrarás también el plan y los cambios de cada especificación con **Ver delta completo**. En la entrega podrás consultar la implementación, las pruebas por escenario y suite, la revisión visual, los informes y las métricas. Las tareas antiguas sin secciones reconocibles conservan el resumen original.
 
 Las métricas distinguen el trabajo (incluidas las repeticiones) de las esperas y cuentan las rondas de reparación. El consumo usa los intervalos medidos por rol o, si faltan, las sesiones del ejecutor. Los totales compartidos figuran sin atribuir. La entrada ya incluye la caché. Los datos ausentes se indican como tales. Esta vista aprovecha Project Workflow 1.1.2 con contrato 10 y sigue admitiendo manifiestos del contrato 9 sin exigir estos datos.
 
 ### Revisión visual y aplicación de prueba
 
-El resumen de la propuesta empieza por **Qué se va a hacer**. Si hay referencias de diseño, puedes abrirlas debajo del resumen para consultar los criterios. La pestaña **Prototipo** conserva la navegación entre estados y **Capturas** muestra la galería de la implementación.
+El resumen de la propuesta empieza por **Qué se va a hacer**. Si hay referencias de diseño, puedes abrirlas en **Más información** para consultar los criterios. La pestaña **Prototipo** conserva la navegación entre estados y **Capturas** muestra la galería de la implementación.
 
 Para ofrecer **Probar la aplicación**, abre el worktree de implementación del commit que sirve tu entorno de prueba y registra su dirección. Sustituye la ruta al script, el identificador y la URL por los del proyecto.
 

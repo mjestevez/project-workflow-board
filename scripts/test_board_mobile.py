@@ -299,6 +299,42 @@ class BoardMobile(HttpBoard, BoardCase):
                 self.assertTrue(card.evaluate("""e => e === document.activeElement &&
                     e.closest('[data-node]').dataset.node === 'plan' && e.getBoundingClientRect().right <= innerWidth"""))
 
+    def test_approval_summaries(self):
+        for engine, browser in self.engines.items():
+            with self.subTest(engine=engine), self.controlled(browser) as page:
+                proposal = dict(kind="proposal", overview="Exportar pedidos", scope="Solo pedidos activos",
+                                excluded="Sin históricos", questions="¿Incluir impuestos?", specs=[], steps=["Crear API"])
+                self.open_task(page, dict(status="approval", stage="design", review=proposal,
+                                          preflight=[dict(name="docker", status="available")],
+                                          efficiency=dict(active=60, waiting=40, blocked=0, uncached=123, cache=95,
+                                                          interventions=1, guards=0, retries=[], versions={})))
+                body = page.locator("#p-body")
+                more = body.get_by_text("Más información", exact=True)
+                for text in [proposal["overview"], proposal["scope"], proposal["excluded"], proposal["questions"]]:
+                    self.assertIn(text, body.inner_text())
+                self.assertNotIn("Crear API", body.inner_text())
+                self.assertNotIn("Entorno del proyecto", body.inner_text())
+                more.click()
+                self.assertIn("Crear API", body.inner_text())
+                page.evaluate("""change({stage:'implementation', review:{kind:'delivery', outcome:'Descarga disponible',
+                    approach:'Endpoint CSV', try:'Pulsa Exportar', tests:{Límites:'Solo en local', Suites:'API 4/5'},
+                    visual:{Pendientes:'Revisar contraste'}}, metrics:{roles:{}},
+                    review_notes:{manual:['Abrir el CSV'], coverage:{scenarios:{passed:9,total:10},
+                      suites:[{suite:'API', regressions:['CSV']}, {suite:'PDF', status:'unknown'}]}}})""")
+                visible = body.inner_text()
+                for text in ["Descarga disponible", "Pulsa Exportar", "9 de 10", "Revisar fallos en API",
+                             "Sin verificar · PDF", "Solo en local", "Revisar contraste", "Abrir el CSV"]:
+                    self.assertIn(text, visible)
+                hidden = ["Endpoint CSV", "API 4/5", "Entorno del proyecto", "Eficiencia de la tarea", "Métricas"]
+                for text in hidden:
+                    self.assertNotIn(text, visible)
+                more.click()
+                body.get_by_text("Eficiencia de la tarea", exact=True).click()
+                page.evaluate("change({repairs:2})")
+                for text in hidden + ["95 % en caché"]:
+                    self.assertIn(text, body.inner_text())
+                self.assertTrue(body.evaluate("el => el.scrollWidth <= el.clientWidth"))
+
     def test_environment_panel(self):
         for engine, browser in self.engines.items():
             with self.subTest(engine=engine), self.controlled(browser) as page:

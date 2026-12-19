@@ -13,7 +13,7 @@ from dump_portal_screens import serve, submit
 
 
 class ArtifactBrowser(HttpBoard, BoardCase):
-    def start_browser(self, prototype=True, captures=True, project=False):
+    def start_browser(self, prototype=True, captures=True, project=False, live=True):
         self.artifact_fixture(prototype, captures, project)
         self.serve()
         pw = sync_playwright().start()
@@ -23,6 +23,9 @@ class ArtifactBrowser(HttpBoard, BoardCase):
         page = browser.new_page(viewport={"width": 390, "height": 800})
         page.set_default_timeout(10000)
         page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(status=200, content_type="application/javascript", body="window.marked={parse:s=>s};window.DOMPurify={sanitize:s=>s};"))
+        if not live:
+            # Tests that simulate updates must not race the initial event stream snapshot.
+            page.add_init_script("window.EventSource = class {};")
         page.goto(self.base + "/?t=t")
         page.locator('.chip[data-id="example"]').click()
         return page
@@ -31,7 +34,7 @@ class ArtifactBrowser(HttpBoard, BoardCase):
         page.locator(f'[data-tab="art:{name}"]').click()
 
     def test_tabs_track_available_artifacts(self):
-        page = self.start_browser()
+        page = self.start_browser(live=False)
         page.evaluate("""() => {
             const f = feature();
             window.savedArtifacts = f.artifacts;
@@ -48,7 +51,14 @@ class ArtifactBrowser(HttpBoard, BoardCase):
 
     def test_project_review_has_separate_tabs_on_mobile_and_desktop(self):
         page = self.start_browser(project=True)
-        for text in ("Diseño del proyecto", "Prueba de recarga", "Orden correcto", "18 min", "12.400 tokens"):
+        body = page.locator("#p-body")
+        self.assertIn("Pausa persistente", body.inner_text())
+        self.assertTrue(page.locator(".preview-app").is_visible())
+        extra = ("Diseño del proyecto", "Prueba de recarga", "Orden correcto", "18 min", "12.400 tokens")
+        for text in extra:
+            self.assertNotIn(text, body.inner_text())
+        body.get_by_text("Más información", exact=True).click()
+        for text in extra:
             self.assertIn(text, page.locator("#p-body").inner_text())
         self.assertEqual(page.locator(".preview-app").get_attribute("href"), "https://demo.test/clock")
         page.locator(".design-note summary").click()

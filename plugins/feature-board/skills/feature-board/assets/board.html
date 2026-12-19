@@ -147,7 +147,6 @@ main { padding: 8px 24px 32px; position: relative; }
 @media (max-width:640px) {
   .review dl { grid-template-columns:minmax(0,1fr); }
 }
-.review .eyebrow { font: var(--caption) var(--mono); color: var(--cyan); text-transform: uppercase; letter-spacing: .1em; }
 .review section { padding: 15px 0; border-bottom: 1px solid var(--line); }
 .review h3 { margin: 0 0 8px; font-size: 16px; }
 .review .md > :first-child { margin-top: 0; }
@@ -165,6 +164,8 @@ main { padding: 8px 24px 32px; position: relative; }
 .review .spec > ul > li { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px; }
 .review .operation { color: var(--muted); font: var(--data)/1.8 var(--mono); }
 .review summary { padding: 9px 0; color: var(--cyan); cursor: pointer; }
+.review > details[data-review="more"] { margin-top: 8px; }
+.review > details[data-review="more"] > summary { font-weight: 600; padding: 12px 0; }
 .review summary:focus-visible { outline: 2px solid currentColor; }
 .review details[open] > summary { margin-bottom: 4px; }
 .review .missing { color: var(--muted); margin: 0; }
@@ -2104,48 +2105,65 @@ function designReferences(f) {
   if (!d || (!d.missing && !d.references.length)) return "";
   return `<section class="design-note"><h3>Diseño del proyecto</h3>
     ${d.missing ? "<p>Falta una referencia del proyecto.</p>" : ""}
-    ${d.references.map(r => `<details><summary>Referencia · ${esc(r.source)}</summary>${esc(r.criteria)}
+    ${d.references.map(r => `<details data-review="ref:${esc(r.image)}"><summary>Referencia · ${esc(r.source)}</summary>${esc(r.criteria)}
       <img loading="lazy" alt="${esc(r.source)}" src="${esc(api('/api/features/' + f.id + '/artifacts/prototype/' + r.image))}"></details>`).join("")}</section>`;
 }
 
-function reviewContent(f, notice) {
+function reviewContent(f, notice, context, diagnostics) {
   const r = f.review;
+  const details = (id, label, html) => html
+    ? `<details data-review="${esc(id)}"><summary>${label}</summary>${html}</details>` : "";
+  const wrap = (main, extra) => `<div class="review">${main}${details("more", "Más información", extra + context + diagnostics)}</div>`;
   if (!r) {
-    if (f.summary || f.metrics) return notice + `<div class="review">${f.summary ? reviewMarkdown(f.summary) : ""}${metricSection(f)}</div>`;
     const empty = f.status === "ready" ? ui().ready || "Lista para empezar."
       : f.status === "waiting" ? f.lacking || f.detail || "Podrás iniciarla cuando se integren sus dependencias." : "Todavía no hay resumen.";
-    return notice + `<p style="color:var(--muted)">${esc(empty)}</p>`;
+    const main = f.summary ? reviewMarkdown(f.summary) : `<p class="missing">${esc(empty)}</p>`;
+    if (f.status === "approval" || f.status === "done") return wrap(notice + main, metricSection(f));
+    return notice + diagnostics + `<div class="review">${main}${metricSection(f)}</div>` + context;
   }
   const section = (title, html) => `<section><h3>${title}</h3>${html}</section>`;
   const content = (text, empty) => text ? reviewMarkdown(text) : `<p class="missing">${empty}</p>`;
-  const more = (key, title, text) => text ? `<details data-review="${esc(key)}"><summary>${title}</summary>${reviewMarkdown(text)}</details>` : "";
-  let html;
+  const more = (key, title, text) => text ? details(key, title, reviewMarkdown(text)) : "";
+  let html, extra;
   if (r.kind === "proposal") {
     const specs = r.specs.map(spec => {
       const changes = spec.requirements.map(change => `<li><span class="operation">${esc(change.operation)}</span><span>${esc(change.requirement)}${change.change ? reviewMarkdown(change.change) : ""}</span></li>`).join("");
-      return `<div class="spec"><code>${esc(spec.name)}</code>${changes ? `<ul>${changes}</ul>` : ""}${more(spec.name, "Ver delta completo", spec.body)}</div>`;
+      return `<div class="spec"><code>${esc(spec.name)}</code>${changes ? `<ul>${changes}</ul>` : ""}${more("spec:" + spec.name, "Ver delta completo", spec.body)}</div>`;
     }).join("");
     const phases = r.steps.length ? `<ol>${r.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol>` : "";
     html = section("Qué se va a hacer", content(r.overview, "Sin resumen de la propuesta."))
       + notice
       + section("Alcance", content(r.scope, "El alcance no está especificado.")
         + (r.excluded ? `<div class="outside"><b>Fuera de alcance</b>${reviewMarkdown(r.excluded)}</div>` : ""))
-      + section("Cambios en las especificaciones", specs || content(r.delta, "No se ha documentado el delta."))
-      + section("Plan de implementación", (r.plan ? reviewMarkdown(r.plan) : "") + phases || content("", "Sin plan documentado."))
       + (r.questions ? section("Preguntas abiertas", reviewMarkdown(r.questions)) : "");
+    extra = section("Cambios en las especificaciones", specs || content(r.delta, "No se ha documentado el delta."))
+      + section("Plan de implementación", (r.plan ? reviewMarkdown(r.plan) : "") + phases || content("", "Sin plan documentado."));
   } else {
-    html = `<div class="eyebrow">${f.status === "done" ? "Tarea cerrada" : "Revisión final"}</div>`
-      + section("Qué se ha hecho", content(r.outcome, "Sin resumen funcional."))
+    const coverage = f.review_notes?.coverage;
+    const scenarios = coverage?.scenarios;
+    const results = [];
+    if (scenarios?.passed != null && scenarios.total != null)
+      results.push(`${scenarios.passed} de ${scenarios.total} escenarios superados automáticamente`);
+    for (const suite of coverage?.suites || []) {
+      if (suite.status === "failed" || suite.regressions?.length || suite.unclassified?.length)
+        results.push(`Revisar fallos en ${suite.suite}`);
+      else if (suite.status === "skipped") results.push(`Sin ejecutar · ${suite.suite}`);
+      else if (suite.status === "unknown") results.push(`Sin verificar · ${suite.suite}`);
+    }
+    const checks = results.length ? `<ul>${results.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
+    const pending = [r.tests?.["Límites"], r.visual?.Pendientes].filter(Boolean).map(reviewMarkdown).join("");
+    html = section("Qué se ha hecho", content(r.outcome, "Sin resumen funcional."))
       + notice
-      + section("Cómo se ha hecho", content(r.approach, "Sin resumen técnico."))
+      + (checks || pending ? section("Comprobaciones", checks + pending) : "")
+      + (r.try ? section("Cómo probarlo", reviewMarkdown(r.try)) : "");
+    extra = (r.approach ? section("Cómo se ha hecho", reviewMarkdown(r.approach)) : "")
       + evidenceSection("Pruebas", "pruebas", r.tests)
       + evidenceSection("Revisión visual", "visual", r.visual)
-      + metricSection(f)
-      + more("try", "Cómo probarlo", r.try)
       + more("validation", "Informe de validación", r.validationReport)
-      + more("visual", "Informe visual", r.visualReport);
+      + more("visual", "Informe visual", r.visualReport)
+      + metricSection(f);
   }
-  return `<div class="review">${html}${more("report", "Informe completo", f.summary)}</div>`;
+  return wrap(html, extra + more("report", "Informe completo", f.summary));
 }
 
 // The sandboxed gallery cannot send the panel's SameSite session cookie.
@@ -2216,31 +2234,33 @@ async function renderBody(f) {
   const notes = f.review_notes || {};
   const list = (items) => `<ul>${items.map((item) => `<li>${esc(typeof item === "string" ? item : `${item.key}: ${item.reason || ""}`)}</li>`).join("")}</ul>`;
   if (f.status === "approval" && tab === "summary") {
-    if ((f.gate_problems || []).length) notice += `<div class="notice diag"><b>Problemas que encontraron las comprobaciones de la puerta</b> (el tablero no bloquea: decide tú)${list(f.gate_problems)}</div>`;
-    if ((notes.problems || []).length) notice += `<div class="notice diag"><b>Problemas que informa la evidencia</b> (check-evidence)${list(notes.problems)}</div>`;
+    if ((f.gate_problems || []).length) notice += `<div class="notice diag"><b>Problemas antes de aprobar</b>${list(f.gate_problems)}</div>`;
+    if ((notes.problems || []).length) notice += `<div class="notice diag"><b>Problemas de validación</b>${list(notes.problems)}</div>`;
     if ((notes.known_failures || []).length) notice += `<div class="notice diag"><b>Fallos que ya estaban en la rama base</b> (aceptados con su prueba)${list(notes.known_failures)}</div>`;
-    if ((notes.manual || []).length) notice += `<div class="notice diag"><b>Pruébalo tú: escenarios manuales</b>${list(notes.manual)}</div>`;
-    if ((notes.deferred || []).length) notice += `<div class="notice diag"><b>Verificaciones aplazadas</b> (irán a docs/PENDING.md)${list(notes.deferred)}</div>`;
+    if ((notes.manual || []).length) notice += `<div class="notice diag"><b>Pendiente de comprobación manual</b>${list(notes.manual)}</div>`;
+    if ((notes.deferred || []).length) notice += `<div class="notice diag"><b>Verificaciones aplazadas</b>${list(notes.deferred)}</div>`;
   }
   if (tab === "summary") {
     if (f.preview) notice += `<a class="preview-app" target="_blank" rel="noopener noreferrer" href="${esc(f.preview)}">Probar la aplicación ↗ · ${esc(f.preview)}</a>`;
     const key = JSON.stringify([f.id, f.stage, f.review?.kind]);
-    const opened = new Set(body.dataset.review === key
+    const sameReview = body.dataset.review === key;
+    const opened = new Set(sameReview
       ? Array.from(body.querySelectorAll("details[data-review][open]"), el => el.dataset.review) : []);
     body.dataset.review = key;
     if (f.overlap) notice += `<div class="notice">${esc(f.overlap)}. Continuará al integrarse.</div>`;
     if (f.repeated) notice += '<div class="notice diag">Bloqueo repetido. Abre el operador para revisar la causa antes de volver a responder.</div>';
     if (f.unrelated?.length) notice += `<details class="notice" data-review="excluded"><summary>Archivos fuera del commit</summary>${list(f.unrelated)}</details>`;
     if (f.suspect?.length) notice += `<div class="notice diag">Archivos excluidos que impiden cerrar${list(f.suspect)}</div>`;
-    const panel = (id, label, content) => `<details class="notice" style="overflow-wrap:anywhere" data-review="${id}" ${opened.has(id) ? "open" : ""}><summary>${label}</summary>${content}</details>`;
+    let diagnostics = "";
+    const panel = (id, label, content) => `<details class="notice" style="overflow-wrap:anywhere" data-review="${id}"><summary>${label}</summary>${content}</details>`;
     if (f.preflight?.length) {
       const labels = {available:"disponible", missing:"falta", manual:"comprobación manual", authorization:"requiere autorización", unknown:"sin confirmar", incompatible:"incompatible", start_required:"requiere arranque"};
-      notice += panel("checks", "Entorno del proyecto", list(f.preflight.map(x => x.name + " · " + (labels[x.status] || x.status))));
+      diagnostics += panel("checks", "Entorno del proyecto", list(f.preflight.map(x => x.name + " · " + (labels[x.status] || x.status))));
     }
     const e = f.efficiency;
     if (e) {
       const versions = ["skills", "board"].map(k => k + " · " + [e.versions[k+"_version"], e.versions[k+"_commit"] || e.versions[k+"_digest"] || "sin registro"].filter(Boolean).join(" "));
-      notice += panel("efficiency", "Eficiencia de la tarea", list([
+      diagnostics += panel("efficiency", "Eficiencia de la tarea", list([
         "Ejecución " + duration(e.active) + " · Espera " + duration(e.waiting) + " · Bloqueo " + (e.blocked == null ? "sin registro" : duration(e.blocked)),
         e.uncached.toLocaleString("es") + " tokens de entrada sin caché · " + e.cache + " % en caché · " + (f.spent?.output || 0).toLocaleString("es") + " de salida",
         e.interventions + " intervenciones · " + e.guards + " lecturas bloqueadas",
@@ -2261,8 +2281,9 @@ async function renderBody(f) {
       <ul>${Object.entries(plan.checks).map(([id, outcome]) => `<li>${esc(id)} · ${esc(outcome)}</li>`).join("")}</ul></div>` : "";
     const overlaps = Object.entries(f.overlaps || {}).map(([id, paths]) =>
       `<p>Archivos compartidos con ${esc(id)} · ${esc(paths.join(", "))}</p>`).join("");
-    const markup = reviewContent(f, notice) + designReferences(f) + links + shared + overlaps + stamp;
-    if (body.reviewMarkup === markup && body.querySelector(".review")) return;
+    const context = designReferences(f) + links + shared + overlaps + stamp;
+    const markup = reviewContent(f, notice, context, diagnostics);
+    if (sameReview && body.reviewMarkup === markup && body.querySelector(".review")) return;
     body.reviewMarkup = markup;
     body.innerHTML = markup;
     for (const el of body.querySelectorAll("details[data-review]")) el.open = opened.has(el.dataset.review);

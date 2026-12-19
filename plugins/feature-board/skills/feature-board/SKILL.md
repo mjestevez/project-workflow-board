@@ -11,7 +11,7 @@ The whole flow comes from the manifest that the skill publishes (`assets/workflo
 
 ## Review an implementation
 
-The proposal summary starts with the planned work. Project references appear below the review when supplied. Open Prototipo and Capturas in their own tabs. For an existing review deployment, run `feature-board.py preview <id> --url <url>` in the matching implementation worktree. Only register a URL verified for that commit and reachable from the user's browser. Use synthetic data, omit credentials and session tokens, and keep remote deployments behind their own access control. Use `preview <id> --clear` when retiring the environment. This action only registers a link. It never starts a service or publishes the application.
+The proposal summary starts with the planned work. Expand Más información for project references, implementation details, reports and metrics. The final review shows the outcome, checks and instructions for trying the change when available. Open Prototipo and Capturas in their own tabs. For an existing review deployment, run `feature-board.py preview <id> --url <url>` in the matching implementation worktree. Only register a URL verified for that commit and reachable from the user's browser. Use synthetic data, omit credentials and session tokens, and keep remote deployments behind their own access control. Use `preview <id> --clear` when retiring the environment. This action only registers a link. It never starts a service or publishes the application.
 
 ## Open the board
 

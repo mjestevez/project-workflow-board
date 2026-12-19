@@ -50,7 +50,9 @@ def check_review(board, gallery, images):
         }""", list(images))
         summary = page.locator("#p-body").inner_text()
         assert summary.startswith("Qué se va a hacer"), summary
-        assert "Se aprueban" not in summary and "previous" in summary, summary
+        assert "previous" not in summary and "Plan de implementación" not in summary, summary
+        page.get_by_text("Más información", exact=True).click()
+        assert "previous" in page.locator("#p-body").inner_text()
         tabs = page.locator("#tabs button").evaluate_all("els => els.map(el => el.dataset.tab)")
         assert tabs[-3:] == ["decisions", "repairs", "trail"], tabs
         page.locator(".spec summary").click()
