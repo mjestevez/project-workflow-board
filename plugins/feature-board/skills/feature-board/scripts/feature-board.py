@@ -6,7 +6,7 @@ import hashlib
 import html
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from functools import lru_cache
@@ -2577,6 +2577,7 @@ class Board:
         self.jobs = {}
         self.guard = threading.RLock()
         self.integration = threading.Lock()
+        self.waiting_to_close = set()
         self.status_seen = {}
         self.pulses = {}
         self.feeds = {}
@@ -3366,6 +3367,12 @@ class Board:
         self.observe_status(state)
         node, steps, repairs = self.flow.walk(state.get("start_node") or self.rest_node(state),
                                           self.job_events(state, started, float("inf")))
+        if state["id"] in self.waiting_to_close:
+            gate = next((name for name, spec in self.flow.gate_actions.items() if spec.get("close")), None)
+            node = self.flow.rest.get(state["stage"], node)
+            if node == self.flow.rest["integration"] and gate:
+                node = self.flow.rest[gate]
+            return {"node": node, "repairs": repairs, "repairing": False, "text": "Esperando turno de cierre"}
         activity = self.activity_of(state["id"])
         return {"node": node, "repairs": repairs, "repairing": bool(steps and steps[-1]["event"] == "repair"),
                 "text": activity.get("text", "") if activity.get("at", 0) >= started else ""}
@@ -4330,19 +4337,53 @@ class Board:
             state["halt_node"] = self.live_node(state)[0]
         return outcome, cause, None
 
+    @contextmanager
+    def close_turn(self, feature):
+        self.waiting_to_close.add(feature)
+        try:
+            while not self.integration.acquire(timeout=1):
+                self.beat(feature)
+                self.check_close_wait(feature)
+        finally:
+            self.waiting_to_close.discard(feature)
+        try:
+            self.check_close_wait(feature)
+            yield
+        finally:
+            self.integration.release()
+
+    def check_close_wait(self, feature):
+        if self.closing == "now" or feature in self.stopping or feature in self.pausing:
+            raise WorkflowError("Cierre detenido mientras esperaba turno")
+
     def handle(self, state, event):
         """Run one event: the board's own part of an approval, then orchestrator turns until the board waits."""
         path = Path(state["path"])
         if event["type"] == "start":
             self.diagnose(state, path)
+        with ExitStack() as stack:
+            self.handle_events(state, path, event, stack)
+
+    def handle_events(self, state, path, event, stack):
         recovered = False
+        owns_close = False
         while event is not None:
             kind = event["type"]
+            # Keep the same turn through base updates, orchestrator revalidation and automatic reapproval.
+            if not owns_close and (kind in {"integrate", "base_moved"} or state.get("reapprove")
+                                   or (kind == "approve" and self.flow.gate_actions.get(event["gate"], {}).get("close"))):
+                # A paused automatic approval must resume the close, not the preceding agent turn.
+                if kind == "approve" and state.get("last") != event:
+                    state["last"] = event
+                    self.save(state)
+                stack.enter_context(self.close_turn(state["id"]))
+                owns_close = True
+                state["start_node"] = self.flow.rest["integration"]
+                self.save(state)
             try:
                 if kind == "integrate":
-                    with self.integration:
-                        self.avatars[state["id"]] = "archivist"
-                        event = self.integrate(state)
+                    self.avatars[state["id"]] = "archivist"
+                    event = self.integrate(state)
                     continue
                 if kind == "approve":
                     if event["gate"] == "design" and state.get("planned_writes"):
@@ -4808,13 +4849,12 @@ class Board:
         state.pop("waiting", None)
         state.pop("reapprove", None)
         if spec.get("close"):
-            with self.integration:
-                self.avatars[state["id"]] = "archivist"
-                if spec.get("update_base") and not state.get("closing_candidate"):
-                    event = self.follow_base(state, path, gate)
-                    if event:
-                        return event
-                return self.close_item(state, path)
+            self.avatars[state["id"]] = "archivist"
+            if spec.get("update_base") and not state.get("closing_candidate"):
+                event = self.follow_base(state, path, gate)
+                if event:
+                    return event
+            return self.close_item(state, path)
         values = self.flow.values(state["id"])
         head = self.git("rev-parse", "HEAD", cwd=path)
         for item in spec.get("approve", []):

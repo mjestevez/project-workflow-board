@@ -251,6 +251,61 @@ class BoardCase(unittest.TestCase):
 
 
 
+class CloseTurnTest(BoardCase):
+    def test_revalidation_keeps_the_turn_until_automatic_reapproval_finishes(self):
+        board = self.board
+        entered, resume, waiting = threading.Event(), threading.Event(), threading.Event()
+        order = []
+        approval = {"type": "approve", "gate": "implementation"}
+        first = {"id": "example", "path": str(self.root), "stage": "implementation"}
+        second = dict(first, id="other", stage="integration")
+
+        def revalidate(state, event):
+            self.assertEqual(event["type"], "base_moved")
+            entered.set()
+            self.assertTrue(resume.wait(10))
+            return approval
+
+        with patch.object(board, "save"), patch.object(board, "beat", side_effect=lambda ident: waiting.set()), \
+                patch.object(board, "follow_base", side_effect=[{"type": "base_moved"}, None]), \
+                patch.object(board, "converse", side_effect=revalidate), \
+                patch.object(board, "close_item", side_effect=lambda state, path: order.append(state["id"])), \
+                patch.object(board, "integrate", side_effect=lambda state: order.append(state["id"])), \
+                board_module.ThreadPoolExecutor(max_workers=2) as pool:
+            one = pool.submit(board.handle, first, approval)
+            try:
+                self.assertTrue(entered.wait(5))
+                two = pool.submit(board.handle, second, {"type": "integrate"})
+                self.assertTrue(waiting.wait(5))
+                self.assertEqual(order, [])
+                self.assertEqual(board.live_node(second), ("revision", "Esperando turno de cierre"))
+            finally:
+                resume.set()
+            one.result(timeout=5)
+            two.result(timeout=5)
+        self.assertEqual(order, ["example", "other"])
+        self.assertFalse(board.waiting_to_close)
+        self.assertFalse(board.integration.locked())
+
+    def test_pause_and_failure_release_the_turn(self):
+        board = self.board
+        state = {"id": "example", "path": str(self.root), "stage": "implementation"}
+        approval = {"type": "approve", "gate": "implementation", "feedback": ""}
+        board.pausing["example"] = "now"
+        with patch.object(board, "converse", return_value=approval), patch.object(board, "save"):
+            with self.assertRaisesRegex(board_module.WorkflowError, "esperaba turno"):
+                board.handle(state, {"type": "resumed"})
+        state["paused"] = board_module.MANUAL_PAUSE.copy()
+        self.assertEqual(board.event_of(state, "retry", ""), approval)
+        self.assertFalse(board.integration.locked())
+        board.pausing.clear()
+        with patch.object(board, "save"), patch.object(board, "integrate", side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                board.handle(state, {"type": "integrate"})
+        self.assertFalse(board.integration.locked())
+        self.assertFalse(board.waiting_to_close)
+
+
 class ExampleWorkflowTest(BoardCase):
     def test_doc_flow_reviews_and_closes_the_example(self):
         examples = Path(__file__).resolve().parents[1] / "examples"
