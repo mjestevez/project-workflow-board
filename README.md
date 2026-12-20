@@ -51,6 +51,12 @@ Para compartir capacidad entre proyectos del mismo host, el CLI usa `WORKFLOW_RE
 
 El [adaptador de Tomcat](plugins/feature-board/skills/feature-board/scripts/tomcat_identity.py) es opcional y específico de los proyectos aislados de Bebuna. Para habilitarlo, define `WORKFLOW_INTEGRATION_PREFIX=bebuna-live-` y `WORKFLOW_INTEGRATION_ADAPTER` con la ruta absoluta de solo lectura al adaptador en el contenedor. Requiere el comando de inicio de Bebuna, Gradle y el servicio Compose `tomcat`. Verifica los fuentes, el WAR montado, las clases y `WEB-INF/web.xml`. Si difieren, ejecuta la compilación incremental y fuerza al script del proyecto a recrear el despliegue aislado. La comprobación de identidad se repite antes de darlo por disponible.
 
+## Preguntas y permisos
+
+Cuando el agente necesita una decisión, **Resumen** reúne la pregunta, su contexto y las respuestas sugeridas. Pulsa una opción para enviarla o escribe otra respuesta. En **Más información** puedes consultar las dependencias, la iniciativa, los archivos compartidos y los datos de ejecución.
+
+Si el agente pide permiso, revisa la orden completa en el recuadro desplazable. **Permitir una vez** autoriza esa orden para una ejecución. También puedes responder sin autorizarla.
+
 ## Resumen de las aprobaciones
 
 Al aprobar la **propuesta**, verás qué se va a hacer, qué incluye el cambio, qué queda fuera y las preguntas abiertas. Puedes consultar el diseño en **Prototipo** cuando esté disponible.

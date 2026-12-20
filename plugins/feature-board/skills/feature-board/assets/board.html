@@ -172,7 +172,11 @@ main { padding: 8px 24px 32px; position: relative; }
 .answers { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
 .answers .hint { font: var(--caption) var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
 .actions { justify-content: flex-end; }
-.answers .action { text-align: left; white-space: normal; }
+.answers .action { align-items: flex-start; justify-content: flex-start; text-align: left; white-space: normal; }
+.review .decision { padding-top: 0; }
+.review .decision h3 { font-size: 18px; line-height: 1.4; white-space: pre-wrap; }
+.decision .answers { margin: 16px 0 0; }
+.panel .foot .cmd { max-height: min(7em, 15dvh); overflow: auto; overflow-wrap: anywhere; }
 .notice.diag { white-space: normal; border-color: var(--line); background: transparent; }
 .notice.diag p, .notice.diag ul { margin: 4px 0 0; }
 .steps.decisions li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 12px 0; overflow-wrap: anywhere; }
@@ -2109,11 +2113,36 @@ function designReferences(f) {
       <img loading="lazy" alt="${esc(r.source)}" src="${esc(api('/api/features/' + f.id + '/artifacts/prototype/' + r.image))}"></details>`).join("")}</section>`;
 }
 
+function needsDecision(f) {
+  return f.status === "blocked" && !f.queue_position;
+}
+
+function decisionContent(f, notice) {
+  const summary = (f.summary || "").trim().replace(/^#{1,6}[ \t]+Decisión pendiente[ \t]*(?:\r?\n|$)/i, "").trim();
+  const detail = (f.detail || "").trim();
+  const split = detail.match(/^(¿[^?]+\?)\s+([\s\S]+)$/);
+  const question = split ? split[1] : detail;
+  const explanation = split ? split[2] : "";
+  const context = summary && ![detail, question, explanation].includes(summary) ? reviewMarkdown(summary) : "";
+  const options = f.command ? [] : f.options || [];
+  const answers = options.map((option, i) => {
+    const label = i ? option : option.replace(/\s*\(recomendad[oa]\)\s*$/i, "") || option;
+    return `<button class="action${i ? "" : " launch"}" data-answer="${esc(option)}">${i ? "" : "<small>Recomendada</small>"}${esc(label)}</button>`;
+  }).join("");
+  return `<section class="decision"><h3>${esc(question)}</h3>${notice}${explanation ? `<p>${esc(explanation)}</p>` : ""}${context}
+    ${answers ? `<div class="answers"><span class="hint">Elige una respuesta</span>${answers}</div>` : ""}</section>`;
+}
+
 function reviewContent(f, notice, context, diagnostics) {
   const r = f.review;
   const details = (id, label, html) => html
     ? `<details data-review="${esc(id)}"><summary>${label}</summary>${html}</details>` : "";
   const wrap = (main, extra) => `<div class="review">${main}${details("more", "Más información", extra + context + diagnostics)}</div>`;
+  if (needsDecision(f)) {
+    const decision = decisionContent(f, notice);
+    if (f.environment_block) return `<div class="review">${decision}${diagnostics}${details("more", "Más información", context)}</div>`;
+    return wrap(decision, metricSection(f));
+  }
   if (!r) {
     const empty = f.status === "ready" ? ui().ready || "Lista para empezar."
       : f.status === "waiting" ? f.lacking || f.detail || "Podrás iniciarla cuando se integren sus dependencias." : "Todavía no hay resumen.";
@@ -2219,7 +2248,7 @@ async function renderBody(f) {
   const body = $("p-body");
   body.dataset.shots = shotsKey(f);
   let notice = "";
-  if (f.status === "blocked") notice = `<div class="notice">${f.queue_position ? "" : buddy("owner", "question", f.id)}${esc(f.detail)}</div>`;
+  if (f.status === "blocked" && (tab !== "summary" || !needsDecision(f))) notice = `<div class="notice">${f.queue_position ? "" : buddy("owner", "question", f.id)}${esc(f.detail)}</div>`;
   if (f.status === "error") notice = `<div class="notice err">${esc(f.detail)}</div>`;
   if (f.status === "paused") notice = `<div class="notice">⏸ ${esc(f.detail)}. ${f.paused_by_user ? "No sigue hasta que la reanudes; al reanudar, la etapa continúa desde su último paso sobre lo que ya hay en el worktree." : f.paused_until ? `Sigue sola tras el reinicio: ${when(f.paused_until)}.` : ""}</div>`;
   if (f.pausing === "step") notice = `<div class="notice">⏸ Se pausará cuando termine el agente actual, antes de que empiece el siguiente. Después no sigue hasta que la reanudes.</div>`;
@@ -2242,16 +2271,20 @@ async function renderBody(f) {
   }
   if (tab === "summary") {
     if (f.preview) notice += `<a class="preview-app" target="_blank" rel="noopener noreferrer" href="${esc(f.preview)}">Probar la aplicación ↗ · ${esc(f.preview)}</a>`;
-    const key = JSON.stringify([f.id, f.stage, f.review?.kind]);
+    const key = needsDecision(f) ? requestKey(f) : JSON.stringify([f.id, f.stage, f.review?.kind]);
     const sameReview = body.dataset.review === key;
     const opened = new Set(sameReview
       ? Array.from(body.querySelectorAll("details[data-review][open]"), el => el.dataset.review) : []);
     body.dataset.review = key;
     if (f.overlap) notice += `<div class="notice">${esc(f.overlap)}. Continuará al integrarse.</div>`;
     if (f.repeated) notice += '<div class="notice diag">Bloqueo repetido. Abre el operador para revisar la causa antes de volver a responder.</div>';
-    if (f.unrelated?.length) notice += `<details class="notice" data-review="excluded"><summary>Archivos fuera del commit</summary>${list(f.unrelated)}</details>`;
-    if (f.suspect?.length) notice += `<div class="notice diag">Archivos excluidos que impiden cerrar${list(f.suspect)}</div>`;
     let diagnostics = "";
+    if (f.unrelated?.length) {
+      const excluded = `<details class="notice" data-review="excluded"><summary>Archivos fuera del commit</summary>${list(f.unrelated)}</details>`;
+      if (needsDecision(f)) diagnostics += excluded;
+      else notice += excluded;
+    }
+    if (f.suspect?.length) notice += `<div class="notice diag">Archivos excluidos que impiden cerrar${list(f.suspect)}</div>`;
     const panel = (id, label, content) => `<details class="notice" style="overflow-wrap:anywhere" data-review="${id}"><summary>${label}</summary>${content}</details>`;
     if (f.preflight?.length) {
       const labels = {available:"disponible", missing:"falta", manual:"comprobación manual", authorization:"requiere autorización", unknown:"sin confirmar", incompatible:"incompatible", start_required:"requiere arranque"};
@@ -2290,6 +2323,12 @@ async function renderBody(f) {
     if (sameReview && body.reviewMarkup === markup && body.querySelector(".review")) return;
     body.reviewMarkup = markup;
     body.innerHTML = markup;
+    if (needsDecision(f)) {
+      if (!sameReview) body.scrollTop = 0;
+      body.querySelectorAll(":scope > .review > .decision > .answers > [data-answer]").forEach((button, i) => {
+        if (!f.command && f.options?.[i]) button.onclick = () => act(f, "answer", button, f.options[i]);
+      });
+    }
     for (const el of body.querySelectorAll("details[data-review]")) el.open = opened.has(el.dataset.review);
     body.querySelectorAll("[data-go]").forEach((a) => a.onclick = () => { if (state.features.some((x) => x.id === a.dataset.go)) openPanel(a.dataset.go); });
   } else if (tab === "agent") {
@@ -2366,11 +2405,9 @@ function renderFoot(f) {
     buttons = `<button class="action warning" data-act="revise"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-revise"/></svg>Pedir cambios</button><button class="action launch" data-act="approve"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-approve"/></svg>${esc(state.nodes.find((node) => (node.stages || []).includes(f.stage))?.approve || "Aprobar")}</button>`;
   }
   if (f.status === "blocked" && !f.queue_position) {
-    // The agent's suggested answers, the recommended one first; any other answer goes in the text box.
-    const options = (f.command ? [] : f.options || []).map((option, i) => `<button class="action${i === 0 ? " launch" : ""}" data-answer="${esc(option)}">${i === 0 ? "<small>Recomendada</small>" : ""}${esc(option)}</button>`).join("");
+    const options = !f.command && f.options?.length;
     if (f.command) foot.dataset.testid = "detalle.permiso.acciones";
-    html = (f.command ? `<div class="notice"><b>Permiso para esta orden</b><code class="cmd">${esc(f.command)}</code>Si la permites, el agente puede ejecutar esa orden exacta una sola vez.</div>` : "")
-      + (options ? `<div class="answers"><span class="hint">Respuestas sugeridas</span>${options}</div>` : "")
+    html = (f.command ? `<div class="notice"><b>Si das permiso, se podrá ejecutar una vez</b><code class="cmd" tabindex="0">${esc(f.command)}</code></div>` : "")
       + `<textarea id="feedback" aria-label="${f.command ? "Responder sin dar permiso" : "Tu respuesta para el agente"}" placeholder="${f.command ? "Responder sin dar permiso" : options ? "O escribe otra respuesta" : "Tu respuesta para el agente"}"></textarea>`;
     buttons = `<button class="action${options || f.command ? "" : " launch"}" data-act="answer">${f.command ? "Responder sin permitir" : "Responder"}</button>`
       + (f.command ? `<button class="action launch" data-act="allow" title="El agente podrá ejecutar esta orden exacta una vez">Permitir una vez</button>` : "");
@@ -2410,7 +2447,6 @@ function renderFoot(f) {
     };
   }
   $("p-foot").querySelectorAll("[data-act]").forEach((button) => button.onclick = () => act(f, button.dataset.act, button));
-  $("p-foot").querySelectorAll("[data-answer]").forEach((button) => button.onclick = () => act(f, "answer", button, button.dataset.answer));
   $("p-foot").querySelectorAll("[data-pause]").forEach((button) => button.onclick = () => act(f, "pause", button, button.dataset.pause));
   $("p-foot").querySelectorAll("[data-choice]").forEach((button) => button.onclick = () => act(f, "quota", button, button.dataset.choice));
 }
@@ -2419,7 +2455,7 @@ function setTaskPending(id) {
   if (id !== selected) return;
   const pending = pendingTasks.has(id);
   $("p-foot").setAttribute("aria-busy", pending);
-  $("p-foot").querySelectorAll("button").forEach(button => button.disabled = pending);
+  $("panel").querySelectorAll("#p-foot button, .decision > .answers > [data-answer]").forEach(button => button.disabled = pending);
   if ($("feedback")) $("feedback").readOnly = pending;
 }
 

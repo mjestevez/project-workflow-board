@@ -404,6 +404,32 @@ class BoardMobile(HttpBoard, BoardCase):
                                  [["revise", "Añadir código de almacén"], ["revise", "Añadir otro almacén"], ["approve", ""]])
                 page.evaluate("reply()")
 
+    def test_decision_summary(self):
+        for engine, browser in self.engines.items():
+            with self.subTest(engine=engine), self.controlled(browser) as page:
+                question = "¿Qué ejemplares cuentan?"
+                options = ["Solo los confirmados (recomendado)", "Todos, incluidos los desconocidos", "Los conocidos"]
+                self.open_task(page, dict(status="blocked", detail=question, options=options,
+                    summary="### Decisión pendiente\nEl criterio determina los huecos.",
+                    preflight=[dict(name="docker", status="available")],
+                    depends_on=[dict(id="inventario", done=True)], overlaps={"otra":["api/export.py"]}))
+                body = page.locator("#p-body")
+                visible = body.inner_text()
+                self.assertTrue(visible.startswith(question), visible)
+                self.assertIn("El criterio determina los huecos.", visible)
+                self.assertEqual(visible.lower().count("recomendada"), 1)
+                for text in ["Decisión pendiente", "(recomendado)", "Entorno del proyecto", "inventario", "api/export.py"]:
+                    self.assertNotIn(text, visible)
+                self.assertEqual(body.locator("[data-answer]").count(), 3)
+                body.get_by_text("Más información", exact=True).click()
+                self.assertIn("api/export.py", body.inner_text())
+                page.evaluate("change({detail:'¿Qué criterio usamos?'})")
+                self.assertNotIn("api/export.py", body.inner_text())
+                body.locator("[data-answer]").first.click()
+                self.assertTrue(body.locator("[data-answer]").last.is_disabled())
+                self.assertEqual(page.evaluate("posts[0][1].feedback"), options[0])
+                page.evaluate("reply()")
+
     def test_EJE_010_permission(self):
         for engine, browser in self.engines.items():
             with self.subTest(engine=engine), self.controlled(browser) as page:
@@ -413,6 +439,14 @@ class BoardMobile(HttpBoard, BoardCase):
                 self.open_task(page, PERMISSION)
                 self.assertEqual(page.locator(".cmd").text_content(), PERMISSION["command"])
                 self.assertEqual(page.locator("[data-answer]").count(), 0)
+                command = "python3 -c " + "x" * 3000
+                page.evaluate("command => change({command, detail:'¿Das permiso? La descarga ya terminó.'})", command)
+                self.assertEqual(page.locator(".decision h3").inner_text(), "¿Das permiso?")
+                self.assertIn("La descarga ya terminó.", page.locator("#p-body").inner_text())
+                self.assertEqual(page.locator(".cmd").text_content(), command)
+                self.assertTrue(page.locator(".cmd").evaluate(
+                    "el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth"))
+                self.assertLessEqual(page.locator('[data-act="allow"]').bounding_box()["y"], 800)
                 field = page.locator("#feedback")
                 field.fill("Sin permiso")
                 page.evaluate("change({command:'otra orden'})")
