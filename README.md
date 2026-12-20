@@ -41,6 +41,16 @@ El selector **Autonomía** usa los modos del manifiesto. Puedes cambiarlo cuando
 
 Si un servicio existente pasa `--jobs` en su comando de arranque, retira ese argumento al actualizar y configura el límite en el tablero.
 
+### Integración y capacidad
+
+Con Project Workflow, el tablero actualiza la base al aprobar el diseño, al recibir `wait: validate` antes de la validación independiente y antes de mostrar la revisión final. El turno exclusivo vuelve a comprobar la base al cerrar. Si cambia el alcance, el plan de verificación, los riesgos manuales o queda una comprobación pendiente, la tarea vuelve a revisión. **Eficiencia de la tarea** muestra los conflictos, las revalidaciones y los tiempos de espera. El informe de métricas incluye estos datos en `flow` para las ejecuciones nuevas.
+
+El límite de tareas del proyecto sigue aplicándose. Dentro de ese límite, las variables `WORKFLOW_PLANNING_LIMIT`, `WORKFLOW_IMPLEMENTATION_LIMIT` y `WORKFLOW_VALIDATION_LIMIT` permiten por defecto 3 turnos de planificación, 2 de implementación y 1 de validación por proyecto. En Linux, si el contenedor supera el 85 % de su memoria o quedan menos de 1,5 GiB en el sistema, espera a que acaben los turnos activos antes de admitir otro. El cierre sigue siendo exclusivo.
+
+Para compartir capacidad entre proyectos del mismo host, el CLI usa `WORKFLOW_RESOURCE_DIR`, por defecto `~/.workflow-board/limits` en el tablero. `WORKFLOW_BACKEND_LIMIT` y `WORKFLOW_BROWSER_LIMIT` admiten de 1 a 64 plazas, una por defecto. Los límites cubren los arranques y comprobaciones gestionados por el CLI. Los comandos lanzados directamente por las herramientas del proyecto quedan fuera de esos bloqueos. `WORKFLOW_TOOL_PATH` antepone directorios de herramientas al PATH de los agentes y las comprobaciones. Usa las mismas rutas en el arranque y en las sesiones de inicio de sesión.
+
+El [adaptador de Tomcat](plugins/feature-board/skills/feature-board/scripts/tomcat_identity.py) es opcional y específico de los proyectos aislados de Bebuna. Para habilitarlo, define `WORKFLOW_INTEGRATION_PREFIX=bebuna-live-` y `WORKFLOW_INTEGRATION_ADAPTER` con la ruta absoluta de solo lectura al adaptador en el contenedor. Requiere el comando de inicio de Bebuna, Gradle y el servicio Compose `tomcat`. Verifica los fuentes, el WAR montado, las clases y `WEB-INF/web.xml`. Si difieren, ejecuta la compilación incremental y fuerza al script del proyecto a recrear el despliegue aislado. La comprobación de identidad se repite antes de darlo por disponible.
+
 ## Resumen de las aprobaciones
 
 Al aprobar la **propuesta**, verás qué se va a hacer, qué incluye el cambio, qué queda fuera y las preguntas abiertas. Puedes consultar el diseño en **Prototipo** cuando esté disponible.

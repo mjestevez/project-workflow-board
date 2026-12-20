@@ -392,6 +392,101 @@ class BoardTest(HttpBoard, BoardCase):
         with self.assertRaises(board_module.WorkflowError):
             self.board.probe(self.root, "file:../outside")
 
+    def test_preparation_refreshes_before_implementation_validation_and_review(self):
+        def advance(name):
+            (self.root / name).write_text(name)
+            self.git("add", name)
+            self.git("commit", "-m", "test: advance")
+
+        def implement(state, event):
+            self.assertEqual(event["phase"], "implementation")
+            self.assertTrue((Path(state["path"]) / "during-plan").exists())
+            advance("during-implementation")
+            return result("validate")
+
+        def validate(state, event):
+            self.assertEqual(event["phase"], "validation")
+            self.assertTrue((Path(state["path"]) / "during-implementation").exists())
+            advance("during-validation")
+            return result("approval", gate="implementation", subject="feat: example")
+
+        self.act("start")
+        advance("during-plan")
+        self.script = [implement, validate]
+        state = self.act("approve")
+        self.assertEqual(state["stage"], "implementation", state.get("error"))
+        self.assertNotIn("reapprove", state)
+        self.assertEqual([x["phase"] for x in state["base_updates"]], ["implementation", "validation", "review"])
+        self.assertEqual(self.view()["efficiency"]["flow"]["base_updates"], 3)
+        self.assertEqual(self.act("approve")["stage"], "done")
+
+    def test_live_environment_recovery_is_bounded_and_never_grants_permission(self):
+        self.script = [lambda *_: result("blocked", question="Falta Git", details="environment:tool:git")] * 2
+        state = self.act("start")
+        self.assertEqual(len(state["recoveries"]), 1)
+        self.assertEqual(state["blocked"], "Falta Git")
+        self.assertEqual([kind for kind, _ in self.calls], ["start", "retry"])
+        self.assertFalse(state.get("command"))
+
+    def test_changed_review_scope_requires_user_after_base_update(self):
+        self.act("start")
+        self.act("approve")
+        (self.root / "shared").write_text("new")
+        self.git("add", "shared")
+        self.git("commit", "-m", "test: advance")
+        def changed(state, event):
+            self.assertEqual(event["type"], "base_moved")
+            folder = Path(state["path"]) / "docs/features/example"
+            (folder / "verification-plan.json").write_text("{}")
+            return result("approval", gate="implementation", subject="feat: changed")
+        self.script = [changed]
+        state = self.act("approve")
+        self.assertEqual(state.get("waiting"), "approval", state.get("error"))
+        self.assertNotIn("reapprove", state)
+        self.assertNotIn("integrated_head", state)
+
+    def test_memory_pressure_serializes_turns_and_releases_capacity(self):
+        board = self.board
+        entered = threading.Event()
+        second = {"id": "other"}
+        def worker():
+            with board.phase_slot(second, {"type": "start"}):
+                entered.set()
+        with patch.object(board_module, "memory_pressure", return_value=True), patch.object(board, "beat"):
+            with board.phase_slot({"id": "example"}, {"type": "start"}):
+                runner = threading.Thread(target=worker)
+                runner.start()
+                self.assertFalse(entered.wait(.2))
+            runner.join(5)
+        self.assertTrue(entered.is_set())
+        self.assertGreater(second["wait_seconds"]["planning"], .1)
+
+    def test_reapproval_refreshes_stale_verification_once(self):
+        state = self.act("start")
+        state = self.act("approve")
+        state["reapprove"] = "implementation"
+        response = result("approval", gate="implementation", subject="feat: example")
+        problem = "Missing or stale validator verification (environment_key)"
+        with patch.object(self.board, "gate_records", return_value=({}, [problem])):
+            event = self.board.settle(state, Path(state["path"]), response)
+            self.assertEqual(event["type"], "correction")
+            self.assertIsNone(self.board.settle(state, Path(state["path"]), response))
+            self.assertEqual(state.get("waiting"), "approval")
+
+    def test_browser_probe_only_runs_on_explicit_recheck(self):
+        with patch.object(board_module, "command", return_value=0) as run:
+            report = self.board.diagnose({"id":"example"}, self.root, ["browser:webkit"])
+            self.assertEqual(report["browser:webkit"], "unknown")
+            run.assert_not_called()
+            self.assertEqual(self.board.probe(self.root, "browser:webkit", True), "available")
+            self.assertEqual(run.call_args.args[-1], "webkit")
+
+    def test_role_path_pins_tools_and_preserves_resources(self):
+        env = board_module.role_environment({"PATH": "/system", "WORKFLOW_TOOL_PATH": "/tools",
+                                             "WORKFLOW_RESOURCE_DIR": "/shared"})
+        self.assertEqual(env["PATH"].split(os.pathsep)[0], "/tools")
+        self.assertEqual(env["WORKFLOW_RESOURCE_DIR"], "/shared")
+
     def test_environment_recheck_and_repeat(self):
         self.script = [lambda *_: result("blocked", question="Hace falta Dockerfile", details="environment:file:Dockerfile")] * 2
         state = self.act("start")
@@ -2881,7 +2976,7 @@ class OrchestratorTest(BoardCase):
         state = self.act("start")
         kinds = [kind for kind, _ in self.calls]
         self.assertEqual(kinds, ["start", "correction", "correction"])
-        self.assertIn("wait must be user, approval, close or blocked", self.calls[1][1])
+        self.assertIn("wait must be user, validate, approval, close or blocked", self.calls[1][1])
         self.assertIn("only valid after the user approved the implementation", self.calls[2][1])
         self.assertEqual((state["stage"], self.view()["status"]), ("design", "approval"))
 

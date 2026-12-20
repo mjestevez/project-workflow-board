@@ -75,7 +75,7 @@ QUOTA_WINDOWS = {300: "5h", 10080: "semana"}
 CLAUDE_WINDOWS = {"five_hour": "5h", "seven_day": "semana"}
 CHILD_POLL = 8
 # A preflight may start Docker or a database and wait for them: it gets longer than an ordinary CLI call.
-PREFLIGHT_TIMEOUT = 900
+PREFLIGHT_TIMEOUT = 1860  # one backend capacity wait plus the 900 s start deadline and final probes
 # Only the board stops an integration backend: the workflow's integration-stop requires this variable, which
 # no agent session inherits.
 ENV_OWNER = "WORKFLOW_BOARD_ENV_OWNER"
@@ -852,10 +852,34 @@ def turn_resources():
                "TMPDIR": scratch, "TMP": scratch, "TEMP": scratch}
 
 
+def memory_pressure():
+    """Limit new concurrent turns under Linux container or VM memory pressure."""
+    try:
+        root = Path("/sys/fs/cgroup")
+        limit = (root / "memory.max").read_text().strip()
+        if limit != "max" and int((root / "memory.current").read_text()) > int(limit) * .85:
+            return True
+        available = re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())
+        return bool(available and int(available[1]) < 1536 * 1024)
+    except (OSError, ValueError):
+        return False
+
+
+def flow_metrics(state):
+    updates = state.get("base_updates", [])
+    return {"base_updates": len(updates), "conflicts": sum(len(x["conflicts"]) for x in updates),
+            "revalidations": sum(x["phase"] in ("review", "close") for x in updates),
+            "blocks": len(state.get("blocks", [])), "recoveries": len(state.get("recoveries", [])),
+            "wait_seconds": {k: round(v, 1) for k, v in state.get("wait_seconds", {}).items()}}
+
+
 def role_environment(env=None, autonomy=None):
     env = {key: value for key, value in (os.environ if env is None else env).items() if key != ENV_OWNER}
     env.update(autonomy or {})
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+    env.setdefault("WORKFLOW_RESOURCE_DIR", str(Path.home() / ".workflow-board" / "limits"))
+    if env.get("WORKFLOW_TOOL_PATH"):
+        env["PATH"] = env["WORKFLOW_TOOL_PATH"] + os.pathsep + env["PATH"]
     return env
 
 
@@ -2578,6 +2602,11 @@ class Board:
         self.guard = threading.RLock()
         self.integration = threading.Lock()
         self.waiting_to_close = set()
+        self.resource_wait = {}
+        self.phase_counts = {"planning": 0, "implementation": 0, "validation": 0}
+        self.phase_limits = {k: max(1, int(os.environ.get("WORKFLOW_" + k.upper() + "_LIMIT", n)))
+                             for k, n in zip(self.phase_counts, (3, 2, 1))}
+        self.phase_condition = threading.Condition()
         self.status_seen = {}
         self.pulses = {}
         self.feeds = {}
@@ -3264,7 +3293,7 @@ class Board:
         spent = spent or {}
         retries = [(attempts[i-1].get("cause") if i else None) or "Reintento solicitado"
                    for i, a in enumerate(attempts) if a.get("action") == "retry"]
-        return {"active": int(active), "blocked": int(blocked) if "blocks" in state else None,
+        return {"flow": flow_metrics(state), "active": int(active), "blocked": int(blocked) if "blocks" in state else None,
                 "waiting": max(0, int(now - (state.get("started_at") or now) - active - blocked)),
                 "uncached": max(0, spent.get("input", 0) - spent.get("cached", 0)),
                 "cache": round(100 * spent.get("cached", 0) / max(1, spent.get("input", 0))),
@@ -3367,6 +3396,9 @@ class Board:
         self.observe_status(state)
         node, steps, repairs = self.flow.walk(state.get("start_node") or self.rest_node(state),
                                           self.job_events(state, started, float("inf")))
+        resource = self.resource_wait.get(state["id"])
+        if resource:
+            return {"node": node, "repairs": repairs, "repairing": False, "text": "Esperando " + resource}
         if state["id"] in self.waiting_to_close:
             gate = next((name for name, spec in self.flow.gate_actions.items() if spec.get("close")), None)
             node = self.flow.rest.get(state["stage"], node)
@@ -3844,12 +3876,16 @@ class Board:
                     checks = state.get("environment_block")
                     require(checks and state.get("blocked") and not state.get("command"), "No hay un bloqueo de entorno")
                     report = self.diagnose(state, Path(state["path"]), checks, fresh=True)
-                    missing = [c for c in checks if report[c] != "available"]
+                    missing = [c for c in checks if report[c] != "available" and c != "integration"]
+                    if "integration" in checks:
+                        require("integration-ensure" in self.flow.cli.get("commands", {}),
+                                "El flujo no gestiona el backend")
                     if missing:
                         self.save(state)
                         raise WorkflowError("Sigue pendiente: " + ", ".join(missing))
                     event = {"type": "answer", "question": state["blocked"],
-                             "answer": "El tablero ha comprobado: " + ", ".join(checks), "command": ""}
+                             "answer": ("El tablero verificará el despliegue antes de continuar" if "integration" in checks
+                                        else "El tablero ha comprobado: " + ", ".join(checks)), "command": ""}
                 event = event or self.event_of(state, action, feedback, author)
                 if waiting and not (queued or operator or auto) and not self.has_capacity():
                     self.save(state)
@@ -3931,7 +3967,9 @@ class Board:
             if last.get("type") in {"approve", "integrate"}:
                 # The board's own part of an approval (its commands, the close) failed: it runs again.
                 return {**last, "feedback": last.get("feedback", "")}
-            if last.get("type") == "base_moved":
+            if last.get("type") == "correction" and state.get("refresh_requested"):
+                return last
+            if last.get("type") in ("base_moved", "prepare"):
                 # The revalidation after updating with the base stopped: it starts again, never the approval, whose
                 # update is done. The merge the orchestrator was resolving may have conflicts left or none.
                 conflicts = self.git("diff", "--name-only", "--diff-filter=U", cwd=state["path"]).splitlines()
@@ -4078,6 +4116,15 @@ class Board:
                 return "missing"
         if kind == "manual":
             return "manual"
+        if fresh and kind == "browser" and name in ("chromium", "webkit", "firefox"):
+            script = ("const pw=require('@playwright/test');"
+                      "pw[process.argv[1]].launch({headless:true}).then(b=>b.close()).catch(()=>process.exit(1))")
+            try:
+                folder = path / "web" if (path / "web/package.json").is_file() else path
+                return "available" if command("node", "-e", script, name, cwd=folder, timeout=20,
+                                              check=False, env=role_environment()) == 0 else "missing"
+            except (OSError, subprocess.TimeoutExpired):
+                return "missing"
         if kind == "tool" and re.fullmatch(r"[a-zA-Z0-9._+-]+", name):
             return "available" if shutil.which(name) else "missing"
         commands = {"docker": ["info"], "compose": ["compose", "version"]}
@@ -4119,7 +4166,25 @@ class Board:
                 extra.extend(re.findall(r"(?m)^- `([^`\n]+)`", section[1])[:24])
         for check in dict.fromkeys([*extra, *checks]):
             try:
-                report[check] = self.probe(path, check, fresh and check in checks)
+                declared = "tools:" + check[5:] if check.startswith("tool:") else check
+                if declared in report and report[declared] != "unknown":
+                    report[check] = report[declared]
+                elif fresh and check == "tool:java" and declared in report:
+                    try:
+                        version = subprocess.run(["java", "-version"], capture_output=True, timeout=5,
+                                                 env=role_environment(), text=True)
+                        match = re.search(r'version "(\d+)', version.stderr + version.stdout)
+                        minimum = next((row.get("minimum") for row in data["capabilities"]
+                                        if row["kind"] == "tools" and row["name"] == "java"), None)
+                        report[check] = ("available" if not version.returncode and match
+                                         and int(match[1]) >= int((minimum or "0").split(".")[0]) else "missing")
+                    except (OSError, subprocess.TimeoutExpired):
+                        report[check] = "unknown"
+                elif check == "integration":
+                    statuses = [v for k, v in report.items() if k.startswith("integration:")]
+                    report[check] = "available" if statuses and set(statuses) == {"available"} else "start_required"
+                else:
+                    report[check] = self.probe(path, check, fresh and check in checks)
             except WorkflowError:
                 report[check] = "unknown"
         state["preflight"] = [{"name": k, "status": v} for k, v in report.items()]
@@ -4362,6 +4427,38 @@ class Board:
         if self.closing == "now" or feature in self.stopping or feature in self.pausing:
             raise WorkflowError("Cierre detenido mientras esperaba turno")
 
+    @staticmethod
+    def add_wait(state, name, seconds):
+        times = state.setdefault("wait_seconds", {})
+        times[name] = times.get(name, 0) + max(0, seconds)
+
+    @contextmanager
+    def phase_slot(self, state, event):
+        phase = ("validation" if event["type"] == "base_moved" or state.get("validating")
+                 else "implementation" if state.get("owns_plan") or (state.get("approved") or {}).get("gate") == "design"
+                 else "planning")
+        ident = state["id"]
+        began = time.monotonic()
+        with self.phase_condition:
+            try:
+                while (self.phase_counts[phase] >= self.phase_limits[phase]
+                       or (any(self.phase_counts.values()) and memory_pressure())):
+                    self.resource_wait[ident] = {"validation": "validación", "implementation": "implementación",
+                                                 "planning": "planificación"}[phase]
+                    self.phase_condition.wait(1)
+                    self.check_close_wait(ident)
+                    self.beat(ident)
+                self.phase_counts[phase] += 1
+            finally:
+                self.resource_wait.pop(ident, None)
+                self.add_wait(state, phase, time.monotonic() - began)
+        try:
+            yield
+        finally:
+            with self.phase_condition:
+                self.phase_counts[phase] -= 1
+                self.phase_condition.notify_all()
+
     def handle(self, state, event):
         """Run one event: the board's own part of an approval, then orchestrator turns until the board waits."""
         path = Path(state["path"])
@@ -4382,7 +4479,9 @@ class Board:
                 if kind == "approve" and state.get("last") != event:
                     state["last"] = event
                     self.save(state)
+                began = time.monotonic()
                 stack.enter_context(self.close_turn(state["id"]))
+                self.add_wait(state, "close", time.monotonic() - began)
                 owns_close = True
                 state["start_node"] = self.flow.rest["integration"]
                 self.save(state)
@@ -4396,17 +4495,21 @@ class Board:
                         with self.guard:
                             conflicts = self.plan_conflicts(state)
                             if conflicts:
+                                state.setdefault("overlap_since", time.time())
                                 state["overlap"] = self.waiting_for(conflicts)
                                 self.save(state)
                                 self.defer(state["id"], "approve", event.get("feedback", ""), state["overlap"],
                                            "board", event)
                                 return
+                            if "overlap_since" in state:
+                                self.add_wait(state, "files", time.time() - state.pop("overlap_since"))
                             state["owns_plan"] = True
                             self.save(state)
                     event = self.approve(state, path, event["gate"], event.get("feedback", ""))
                     if event is None:
                         return
-                event = self.converse(state, event)
+                with self.phase_slot(state, event):
+                    event = self.converse(state, event)
             except WorkflowError as error:
                 if recovered or kind == "integrate" or not self.recoverable(state, error):
                     raise
@@ -4432,7 +4535,8 @@ class Board:
         while True:
             self.check_budget(state)
             try:
-                self.ensure_ready(state, path, self.flow.values(state["id"]))
+                if not event.get("conflicts"):
+                    self.ensure_ready(state, path, self.flow.values(state["id"]))
             except EnvironmentDown:
                 # The orchestrator sees the blocker first (a Setup command, a service to start); the user, when it
                 # comes back down after that turn.
@@ -4461,6 +4565,11 @@ class Board:
         """Apply where a turn ended: a gate, a question, the close. Returns the next event or None."""
         wait = result["wait"]
         options = [line.strip(" -•*") for line in result["options"].splitlines() if line.strip(" -•*")][:4]
+        if wait == "validate":
+            if (state.get("approved") or {}).get("gate") != "design" or state.get("validating") or state.get("reapprove"):
+                raise Correction("Only request validate once after design approval. Continue validation.")
+            state["validating"] = True
+            return self.prepare(state, path, "validation") or self.prepare_event(state, "validation")
         if wait in {"user", "blocked"}:
             question = result["question"].strip() or result["details"].strip()
             if not question:
@@ -4475,7 +4584,18 @@ class Board:
                 checks = [v.strip() for v in result["details"][12:].split(",") if v.strip()][:12]
                 if not checks:
                     raise Correction("Specify the missing environment checks")
-                self.diagnose(state, path, checks, fresh=True)
+                report = self.diagnose(state, path, checks, fresh=True)
+                key = sorted(set(checks))
+                if (all(report.get(c) == "available" for c in checks) or
+                        (key == ["integration"] and "integration-ensure" in self.flow.cli.get("commands", {}))):
+                    if not any(row["checks"] == key and row["run"] == state.get("started")
+                               for row in state.get("recoveries", [])):
+                        state.setdefault("recoveries", []).append({"at": time.time(), "checks": key,
+                                                                   "run": state.get("started")})
+                        event = {"type": "retry", "error": question, "note": "Recheck live prerequisites: " + ", ".join(key)}
+                        state["last"] = event
+                        self.save(state)
+                        return event
                 state["environment_block"] = checks
                 options = []
             state["command"] = command
@@ -4491,8 +4611,35 @@ class Board:
             gate = result["gate"].strip()
             if gate not in self.flow.gates:
                 raise Correction(f'wait approval needs gate, one of {", ".join(self.flow.gates)}')
-            self.request_gate(state, path, gate, result)
+            closing = self.flow.gate_actions.get(gate, {}).get("close")
             again = state.get("reapprove") == gate
+            if closing and not again and not state.get("prepared_review"):
+                update = self.prepare(state, path, "review")
+                if update:
+                    state["prepared_review"] = True
+                    self.save(state)
+                    return update
+            previous = state.get("review_notes") or {}
+            scope = state.get("approved_scope")
+            self.request_gate(state, path, gate, result)
+            if again:
+                notes = state.get("review_notes") or {}
+                changed = scope is not None and scope != self.review_scope(state, path)
+                risk = any(notes.get(k) != previous.get(k) for k in ("manual", "deferred", "known_failures"))
+                if changed or risk or result.get("details", "").startswith("decision:"):
+                    state.pop("reapprove", None)
+                    self.save(state)
+                    return None
+            problems = state.get("gate_problems") or []
+            if (again and problems and all(re.match(r"Missing or stale (validator|visual) verification", reason)
+                                           for reason in problems) and not state.get("refresh_requested")):
+                state["refresh_requested"] = True
+                state.pop("waiting", None)
+                event = {"type": "correction", "problem": "Refresh stale evidence on the integrated tree once: "
+                         + ", ".join(problems) + ". Request approval again after checking the affected criteria."}
+                state["last"] = event
+                self.save(state)
+                return event
             # With problems the board's checks found, the gate waits for the user even in an automatic mode.
             if not (again or gate in self.mode(state).get("auto_gates", ())) or self.closing == "now" \
                     or state.get("gate_problems"):
@@ -4508,7 +4655,7 @@ class Board:
                 raise Correction("wait close is only valid after the user approved the implementation: request that "
                                  "approval with wait approval instead")
             return {"type": "approve", "gate": approved["gate"], "feedback": ""}
-        raise Correction("wait must be user, approval, close or blocked: the board closes the item itself after the "
+        raise Correction("wait must be user, validate, approval, close or blocked: the board closes the item itself after the "
                          "final approval, so request it with wait approval")
 
     def turn(self, state, event):
@@ -4600,7 +4747,13 @@ class Board:
                  + "\nProject preflight: " + json.dumps(state.get("preflight", []), ensure_ascii=False)
                  + "\nUse existing decisions. Never ask when to retry. For a measurable environment blocker use wait "
                    "blocked and details exactly environment: followed by comma-separated checks from docker, compose, "
-                   "port, tool:NAME, image:TAG, file:RELATIVE_PATH. Do not request approval by this mechanism.")
+                   "port, tool:NAME, image:TAG, file:RELATIVE_PATH, browser:chromium, browser:webkit, integration. "
+                   "Use integration alone for stale deployed code. Do not request approval by this mechanism.")
+        if "design" in flow.gates and "implementation" in flow.gates:
+            if (state.get("approved") or {}).get("gate") == "design" and not state.get("validating"):
+                text += " Return wait: validate once before independent validation so the board can refresh the base."
+            if state.get("reapprove"):
+                text += " For changed behavior or a new product decision prefix details with decision: to request review."
         left = self.budget_left(state)
         budget = (f'Budget left for this item: {left["role_launches"]} role launches, {left["feature_minutes"]} '
                   f'agent minutes and {left["feature_tokens"]} tokens.')
@@ -4678,6 +4831,11 @@ class Board:
             note = f' The user adds: {event["note"]}' if event.get("note") else ""
             return (f'The last turn ended with an error: {event.get("error", "")[:1500]}.{note} Find the cause, '
                     "recover as the guide's unexpected situations say and continue.")
+        if kind == "prepare":
+            return (f"Continue {event['phase']} before final user approval. The board checked {self.base}. "
+                    f"Update: {json.dumps(event, ensure_ascii=False)}. Resolve any conflicts through the implementer "
+                    "and stage resolutions without committing. Check shared regressions and refresh affected evidence. "
+                    "For validation proceed directly to independent validators. For review request implementation approval.")
         if kind == "base_moved":
             conflicts = event.get("conflicts") or []
             merge = (f'The merge left conflicts in: {", ".join(conflicts)}. Launch an implementer to resolve them '
@@ -4816,6 +4974,8 @@ class Board:
                              f'{self.flow.subject.get("rule", SUBJECT_RULE)}')
         if closing and self.flow.handoffs:
             self.record_candidate(state, path, records)
+        if closing:
+            state["review_scope"] = self.review_scope(state, path)
         state["gate_problems"] = problems
         state.update(stage=gate, records=records, subject=subject, waiting="approval",
                      head=self.git("rev-parse", "HEAD", cwd=path), summary=result["summary"] or state.get("summary", ""))
@@ -4847,6 +5007,23 @@ class Board:
             state["review_notes"]["coverage"] = evidence["coverage"]
 
 
+    def review_scope(self, state, path):
+        folder = path / self.flow.values(state["id"])["folder"]
+        return {name: hashlib.sha256((folder / name).read_bytes()).hexdigest()
+                for name in ("feature.md", "verification-plan.json") if (folder / name).is_file()
+                and not (folder / name).is_symlink()}
+
+    def prepare_event(self, state, phase, **facts):
+        event = {"type": "prepare", "phase": phase, **facts}
+        state["last"] = event
+        self.save(state)
+        return event
+
+    def prepare(self, state, path, phase):
+        if not self.flow.gate_actions.get("implementation", {}).get("update_base") or not self.behind(path):
+            return None
+        return self.follow_base(state, path, None, phase)
+
     def approve(self, state, path, gate, feedback=""):
         """The board's part of a gate approval: its commands, or updating the branch and closing the item.
         Returns the orchestrator event that follows, or None when the item closed."""
@@ -4855,6 +5032,7 @@ class Board:
         state.pop("waiting", None)
         state.pop("reapprove", None)
         if spec.get("close"):
+            state["approved_scope"] = state.get("review_scope") or self.review_scope(state, path)
             self.avatars[state["id"]] = "archivist"
             if spec.get("update_base") and not state.get("closing_candidate"):
                 event = self.follow_base(state, path, gate)
@@ -4867,9 +5045,17 @@ class Board:
             output = self.cli(path, item["run"], values)
             values.update({name: output[field] for name, field in item.get("save", {}).items()})
         self.checkpoint(state, path, head)
+        if gate == "design":
+            state.pop("prepared_review", None)
+            state.pop("validating", None)
+            event = self.prepare(state, path, "implementation")
+            if event:
+                event["feedback"] = feedback
+                self.save(state)
+                return event
         return {"type": "approve", "gate": gate, "feedback": feedback}
 
-    def follow_base(self, state, path, gate):
+    def follow_base(self, state, path, gate, phase="close"):
         """Bring an approved item up to date with the principal branch before closing it. Returns the base_moved
         event with what the update brought, for the orchestrator to decide what to revalidate, or None when the base
         did not move. The board judges nothing here: it only updates the branch and states the facts."""
@@ -4894,11 +5080,16 @@ class Board:
         # Every item records itself in the index and the board merges it: sharing it says nothing about the item.
         brought = sorted(set(theirs.splitlines()) - {index})
         shared = sorted((set(own.splitlines()) & set(brought)))
+        state.setdefault("base_updates", []).append({"at": time.time(), "phase": phase, "conflicts": conflicts,
+                                                     "shared": shared, "files": len(brought)})
+        if gate is None:
+            return self.prepare_event(state, phase, conflicts=conflicts, shared=shared, brought=brought[:200])
         event = {"type": "base_moved", "conflicts": conflicts, "shared": shared, "brought": brought[:200],
                  "static": None if conflicts else self.static_gate(state, path)}
         # The user approved it already: once the orchestrator revalidates what it judges necessary and requests the
         # approval again, the board closes it without asking. A retry or the resume after a pause repeats this event,
         # not the approval, whose update is already done.
+        state.pop("refresh_requested", None)
         state["reapprove"] = gate
         state["last"] = event
         self.save(state)
@@ -6515,7 +6706,7 @@ def board_metrics(store, since=0.0):
             first_pass = bool(state.get("integrated_head") and verdicts and not opens
                               and all(h.get("outcome") == "accept" and not h.get("problems") for h in verdicts))
         report.append({
-            "id": ident, "calls": len(calls),
+            "id": ident, "calls": len(calls), "flow": flow_metrics(state),
             "started_at": started, "mode": state.get("mode"), "visual": state.get("visual"),
             "policy_version": state.get("policy_version"), "contract": state.get("contract"),
             "versions": state.get("versions"), "status": ("cancelled" if state.get("cancelled") else
