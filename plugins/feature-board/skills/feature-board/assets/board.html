@@ -451,6 +451,10 @@ body > .version { position: static; margin: 0 var(--gutter) 0 auto; padding-bott
   .steps li { grid-template-columns: 70px minmax(0, 1fr); gap: 4px 8px; }
   .steps li > .step-entry { grid-column: 1 / -1; }
 }
+.batch-item {min-width:0;margin:12px 0;padding:12px;border:1px solid currentColor;border-radius:10px;overflow-wrap:anywhere}
+.batch-item legend {max-width:100%;font-weight:600}
+.batch-item label {display:block;padding:8px 0;cursor:pointer}
+.batch-item input[type=text] {width:100%;box-sizing:border-box;font:inherit;padding:8px}
 </style>
 </head>
 <body>
@@ -2086,6 +2090,14 @@ function evidenceSection(title, key, rows) {
     `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join("")}</dl></section>`;
 }
 
+function timingBreakdown(t) {
+  const s = t?.seconds;
+  if (!s) return "";
+  return ["Ejecución " + duration(s.execution), "Reparación " + duration(s.repair),
+          "Espera humana " + duration(s.human), "Espera técnica " + duration(s.technical),
+          ...(t.unknown >= 1 ? ["Sin clasificar " + duration(t.unknown)] : [])].join(" · ");
+}
+
 function metricSection(f) {
   const m = f.metrics;
   if (!m) return "";
@@ -2100,6 +2112,7 @@ function metricSection(f) {
     <div class="measures"><span class="pill">Trabajo <b>${time(m.work)}</b></span>
     <span class="pill">Espera <b>${time(m.wait)}</b></span>
     <span class="pill">Reparaciones <b>${f.repairs ?? "Sin datos"}</b></span></div>
+    ${m.seconds ? `<p>${esc(timingBreakdown(m))}</p>` : ""}
     ${m.partial ? '<p class="missing">Tiempos parciales</p>' : ""}
     <dl><dt>Consumo por rol</dt><dd>${usage || "Sin datos"}${usage ? `<small>${esc(m.source)}</small>` : ""}</dd></dl></section>`;
 }
@@ -2124,6 +2137,13 @@ function decisionContent(f, notice) {
   const question = split ? split[1] : detail;
   const explanation = split ? split[2] : "";
   const context = summary && ![detail, question, explanation].includes(summary) ? reviewMarkdown(summary) : "";
+  if (!f.command && f.product_batch?.length) {
+    const fields = f.product_batch.map((item, i) =>
+      `<fieldset class="batch-item"><legend>${esc(item.question)}</legend>
+       ${item.options.map((o,j) => `<label><input type="radio" name="choice-${i}" value="${j}"> ${esc(o)}${j ? "" : " · Recomendada"}</label>`).join("")}
+       <input type="text" aria-label="Otra respuesta ${i+1}" placeholder="Otra respuesta"></fieldset>`).join("");
+    return `<section class="decision"><h3>${esc(detail)}</h3>${notice}${context}${fields}</section>`;
+  }
   const options = f.command ? [] : f.options || [];
   const answers = options.map((option, i) => {
     const label = i ? option : option.replace(/\s*\(recomendad[oa]\)\s*$/i, "") || option;
@@ -2294,11 +2314,11 @@ async function renderBody(f) {
     if (e) {
       const versions = ["skills", "board"].map(k => k + " · " + [e.versions[k+"_version"], e.versions[k+"_commit"] || e.versions[k+"_digest"] || "sin registro"].filter(Boolean).join(" "));
       diagnostics += panel("efficiency", "Eficiencia de la tarea", list([
-        "Ejecución " + duration(e.active) + " · Espera " + duration(e.waiting) + " · Bloqueo " + (e.blocked == null ? "sin registro" : duration(e.blocked)),
+        (timingBreakdown(e.timing) && timingBreakdown(e.timing) + (e.timing.partial ? " · Parcial" : "")) || "Ejecución " + duration(e.active) + " · Espera " + duration(e.waiting) + " · Bloqueo " + (e.blocked == null ? "sin registro" : duration(e.blocked)),
         e.uncached.toLocaleString("es") + " tokens de entrada sin caché · " + e.cache + " % en caché · " + (f.spent?.output || 0).toLocaleString("es") + " de salida",
         e.interventions + " intervenciones · " + e.guards + " lecturas bloqueadas",
         ...(e.flow ? [e.flow.base_updates + " actualizaciones de base · " + e.flow.conflicts + " conflictos · " + e.flow.revalidations + " revalidaciones",
-          e.flow.blocks + " bloqueos · " + e.flow.recoveries + " recuperaciones automáticas",
+          (e.flow.questions == null ? "" : e.flow.questions + " preguntas · ") + e.flow.blocks + " bloqueos · " + e.flow.recoveries + " recuperaciones automáticas",
           "Espera por archivos " + duration(e.flow.wait_seconds.files || 0) + " · Cierre " + duration(e.flow.wait_seconds.close || 0) +
           " · Recursos " + duration(["planning","implementation","validation"].reduce((n,k) => n + (e.flow.wait_seconds[k] || 0), 0))] : []),
         "Reintentos · " + e.retries.length, ...e.retries, ...versions]));
@@ -2325,6 +2345,22 @@ async function renderBody(f) {
     body.innerHTML = markup;
     if (needsDecision(f)) {
       if (!sameReview) body.scrollTop = 0;
+      body.querySelectorAll(".batch-item").forEach((field, i) => {
+        const key = requestKey(f) + ":" + i;
+        const free = field.querySelector("input[type=text]");
+        const radios = [...field.querySelectorAll("input[type=radio]")];
+        const draft = drafts.get(key);
+        if (draft?.index != null) radios[draft.index].checked = true;
+        free.value = draft?.text || "";
+        free.oninput = () => {
+          radios.forEach(r => r.checked = false);
+          drafts.set(key, {text: free.value});
+        };
+        radios.forEach((radio, index) => radio.onchange = () => {
+          free.value = "";
+          drafts.set(key, {index});
+        });
+      });
       body.querySelectorAll(":scope > .review > .decision > .answers > [data-answer]").forEach((button, i) => {
         if (!f.command && f.options?.[i]) button.onclick = () => act(f, "answer", button, f.options[i]);
       });
@@ -2374,7 +2410,7 @@ async function renderBody(f) {
 // Drafts are local to the task and question. A live queue update must not reset a field.
 const drafts = new Map(), pendingTasks = new Set();
 function requestKey(f) {
-  return JSON.stringify([f.id, f.status, f.stage, f.command, f.options, f.detail, f.summary, f.trail?.at(-1)?.at]);
+  return JSON.stringify([f.id, f.status, f.stage, f.command, f.options, f.product_batch, f.detail, f.summary, f.trail?.at(-1)?.at]);
 }
 
 function renderFoot(f) {
@@ -2424,6 +2460,10 @@ function renderFoot(f) {
   if (f.status === "paused") buttons = f.paused_by_user ? `<button class="action primary" data-act="resume">Reanudar</button>`
     : (f.pausing ? "" : `<button class="action" data-pause="now" title="No sigue sola tras el reinicio de la cuota">Mantener en pausa</button>`) + `<button class="action primary" data-act="resume" title="Lanza la sesión aunque la cuota esté por encima del umbral">Reanudar ya</button>`;
   if (f.quota_notice) buttons = `<button class="action launch" data-choice="continue"><small>Recomendada</small>Dejar terminar</button><button class="action" data-choice="stop">Detener y reanudar tras el reinicio</button>`;
+  if (needsDecision(f) && f.product_batch?.length && !f.command) {
+    html = "";
+    buttons = '<button class="action launch" data-act="answer">Enviar respuestas</button>';
+  }
   $("p-foot").style.display = html || buttons ? "" : "none";
   $("p-foot").innerHTML = html + `<div class="actions"><span class="msg" role="alert" id="msg"></span>${buttons}</div>`;
   if (f.status === "approval") $("msg").dataset.testid = "detalle.revision.error";
@@ -2455,14 +2495,25 @@ function setTaskPending(id) {
   if (id !== selected) return;
   const pending = pendingTasks.has(id);
   $("p-foot").setAttribute("aria-busy", pending);
-  $("panel").querySelectorAll("#p-foot button, .decision > .answers > [data-answer]").forEach(button => button.disabled = pending);
+  $("panel").querySelectorAll("#p-foot button, .decision > .answers > [data-answer], .batch-item input").forEach(button => button.disabled = pending);
   if ($("feedback")) $("feedback").readOnly = pending;
 }
 
 async function act(f, action, button, chosen) {
   if (pendingTasks.has(f.id)) return;
   const request = requestKey(f);
-  const feedback = action === "allow" ? "" : chosen || $("feedback")?.value.trim() || "";
+  let feedback = action === "allow" ? "" : chosen || $("feedback")?.value.trim() || "";
+  if (action === "answer" && f.product_batch?.length && !f.command) {
+    const answers = f.product_batch.map((item,i) => {
+      const row = drafts.get(request + ":" + i);
+      return row?.index == null ? row?.text?.trim() : item.options[row.index];
+    });
+    if (answers.some(v => !v)) {
+      $("msg").textContent = "Responde a cada pregunta antes de enviar.";
+      return;
+    }
+    feedback = JSON.stringify(answers);
+  }
   if ((action === "revise" || action === "answer") && !feedback) {
     $("msg").textContent = action === "revise" ? "Escribe qué quieres cambiar." : "Escribe una respuesta.";
     $("feedback").focus();
@@ -2475,6 +2526,7 @@ async function act(f, action, button, chosen) {
       method: "POST", headers: { "Content-Type": "application/json", "X-Board-Token": TOKEN }, body: JSON.stringify({ feedback }) });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "No se pudo completar la acción");
+    f.product_batch?.forEach((_,i) => drafts.delete(request + ":" + i));
     drafts.delete(request);
     const close = selected === f.id && $("p-foot").request === request;
     if (close && $("feedback")) $("feedback").value = "";

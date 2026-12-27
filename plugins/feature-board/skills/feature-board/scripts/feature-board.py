@@ -865,10 +865,105 @@ def memory_pressure():
         return False
 
 
+def product_batch(result):
+    raw = result["options"].strip()
+    if not raw.startswith("batch:"):
+        return []
+    try:
+        rows = json.loads(raw[6:])
+    except ValueError:
+        rows = None
+    if (result["wait"] != "user" or result["command"].strip() or result["gate"].strip()
+            or not isinstance(rows, list) or not 2 <= len(rows) <= 4):
+        raise Correction("Use batch: with 2–4 independent product questions only, wait user, no gate or command")
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {"question", "options"}
+                or not isinstance(row["options"], list) or not 2 <= len(row["options"]) <= 4
+                or not all(isinstance(s, str) and 0 < len(s.strip()) <= 300 and "\n" not in s
+                           for s in [row["question"], *row["options"]])
+                or any(re.search(r"(?i)\b(?:autorizar|permitir|allow)\s+`", s) for s in row["options"])
+                or len(set(row["options"])) != len(row["options"])):
+            raise Correction("Each batch item needs question and 2–4 distinct short options")
+    if len({r["question"] for r in rows}) != len(rows):
+        raise Correction("Duplicate batch question")
+    return rows
+
+
+def board_timing(state, ledger, now):
+    """Partition elapsed time. Only classify gaps with a known cause."""
+    start = state.get("started_at")
+    attempts = state.get("attempts", [])
+    if not start or not attempts or now < start:
+        return {"seconds": None, "partial": True}
+    spans, changes = [], {start, now}
+    partial = attempts[0].get("n", 1) != 1
+
+    def add(left, right, kind):
+        if left is None or right is None or right <= left:
+            return
+        left, right = max(start, left), min(now, right)
+        if left < right:
+            spans.append((left, right, kind))
+            changes.update((left, right))
+
+    for i, row in enumerate(attempts):
+        if not row.get("started") or (not row.get("ended") and row.get("outcome")):
+            partial = True
+            continue
+        add(row["started"], row.get("ended") or now, "execution")
+        if i and row.get("action") in ("approve", "revise", "allow"):
+            add(attempts[i-1].get("ended"), row["started"], "human")
+    if (state.get("stage") in ("design", "implementation") and state.get("waiting", "approval") == "approval"
+            and not any(state.get(k) for k in ("running", "blocked", "paused", "error", "escalated"))):
+        add(attempts[-1].get("ended"), now, "human")
+    for span in state.get("resource_waits", []):
+        add(span["at"], span["until"], "technical")
+    if sum(state.get("wait_seconds", {}).values()) - sum(
+            span["until"] - span["at"] for span in state.get("resource_waits", [])) > 1:
+        partial = True
+    for row in state.get("blocks", []):
+        kind = row.get("kind") or ("human" if "¿" in row.get("key", "") else "unknown")
+        if not row.get("kind") and kind == "human":
+            partial = True  # Legacy questions carry no explicit wait type.
+        add(row.get("at"), row.get("until") or now, kind)
+    repair = None
+    for row in ledger.get("handoffs", []):
+        if not isinstance(row, dict) or row.get("problems") or row.get("duplicate_of"):
+            continue
+        at = row.get("at")
+        if type(at) not in (int, float):
+            partial = True
+            continue
+        if row.get("outcome") in ("revise", "polish"):
+            repair = repair or at
+        elif repair and row.get("outcome") in ("implemented", "logic", "accept"):
+            add(repair, at, "repair")
+            repair = None
+    if repair:
+        add(repair, now, "repair")
+    points = sorted(changes)
+    seconds = dict(execution=0, repair=0, human=0, technical=0)
+    unknown = 0
+    for left, right in zip(points, points[1:]):
+        kinds = {kind for lo, hi, kind in spans if lo <= left and right <= hi}
+        if "execution" not in kinds:
+            kinds.discard("repair")
+        kind = next((k for k in ("technical", "human", "unknown", "repair", "execution") if k in kinds), None)
+        if kind in seconds:
+            seconds[kind] += right - left
+        else:
+            unknown += right - left
+    # Sub-second bookkeeping between recorded boundaries is below the display precision.
+    return {"seconds": seconds, "unknown": unknown, "partial": bool(partial or unknown >= 1 or not ledger.get("handoffs")),
+            "source": "board"}
+
+
 def flow_metrics(state):
     updates = state.get("base_updates", [])
     return {"base_updates": len(updates), "conflicts": sum(len(x["conflicts"]) for x in updates),
             "revalidations": sum(x["phase"] in ("review", "close") for x in updates),
+            "questions": sum(row.get("questions", 0) for row in state["blocks"])
+                         if "blocks" in state and all("questions" in row for row in state["blocks"]) else None,
             "blocks": len(state.get("blocks", [])), "recoveries": len(state.get("recoveries", [])),
             "wait_seconds": {k: round(v, 1) for k, v in state.get("wait_seconds", {}).items()}}
 
@@ -1393,21 +1488,56 @@ def task_timing(path, inode, modified, size):
             if not isinstance(row, dict):
                 continue
             start, end, kind = row.get("start"), row.get("end"), row.get("kind")
-            if kind not in ("active", "repeat", "service", "approval", "channel", "environment", "product", "permission"):
+            if kind not in ("active", "repair", "repeat", "service", "approval", "channel", "environment", "product", "permission"):
                 continue
             if not all(type(value) in (int, float) for value in (start, end)) or end < start:
                 times["partial"] = True
                 continue
-            key = "work" if kind in ("active", "repeat") else "wait"
+            key = "work" if kind in ("active", "repair", "repeat") else "wait"
             times[key] = times.get(key, 0) + end - start
+            bucket = ("repair" if kind == "repair" else "execution" if key == "work"
+                      else "human" if kind in ("approval", "product", "permission") else "technical")
+            seconds = times.setdefault("seconds", dict(execution=0, repair=0, human=0, technical=0))
+            seconds[bucket] += end - start
+            if key == "work":
+                phase = row.get("phase")
+                role_key = {"implementation": "implementer", "validation": "validator", "visual": "visual"}
+                times.setdefault("observed", set()).add(role_key.get(phase, row.get("role")))
+                if kind == "active" and phase == "implementation":
+                    times.setdefault("implementations", []).append((start, end))
             role = row.get("role")
             if isinstance(role, str) and role and (key == "work" or "input_tokens" in row or "output_tokens" in row):
                 add_consumption(roles, role, *token_count(row, ("input_tokens", "output_tokens")))
     return times, roles
 
 
+def session_timing(times, ledger):
+    # Never mutate the cached intervals. Older sessions marked repairs as ordinary implementation.
+    if not times.get("seconds"):
+        return {}
+    seconds = times["seconds"].copy()
+    rows = [h for h in ledger.get("handoffs", []) if isinstance(h, dict)
+            and not h.get("problems") and not h.get("duplicate_of")]
+    expected = {h.get("role") for h in rows} & {"implementer", "validator", "visual"}
+    missing = expected - times.get("observed", set())
+    events = sorted((h for h in rows if type(h.get("at")) in (float, int)), key=lambda h: h["at"], reverse=True)
+    pending = set()
+    for start, end in times.get("implementations", []):
+        while events and events[-1]["at"] <= start:
+            event = events.pop()
+            if event.get("outcome") in ("revise", "polish"):
+                pending.add(event.get("role"))
+            elif event.get("outcome") == "accept":
+                pending.discard(event.get("role"))
+        if pending:
+            seconds["execution"] -= end - start
+            seconds["repair"] += end - start
+    return {"seconds": seconds, "partial": bool(missing or times.get("partial")), "missing_roles": sorted(missing)}
+
+
 def delivery_metrics(timing, calls):
     times, roles = timing
+    times = {k: v for k, v in times.items() if k not in ("observed", "implementations")}
     # Workflow intervals and executor sessions can cover the same activity. Never sum both sources.
     if any(item["tokens"] is not None for item in roles.values()):
         return {**times, "roles": roles, "source": "Intervalos del flujo"}
@@ -2265,7 +2395,7 @@ def repair_history(state, ledger):
         if not isinstance(item, dict):
             continue
         outcome = item.get("outcome")
-        if item.get("role") == "implementer" or outcome == "accept":
+        if not item.get("problems") and outcome in ("implemented", "logic", "accept"):
             seen.clear()
         if outcome not in ("revise", "polish"):
             continue
@@ -3189,7 +3319,17 @@ class Board:
                 evidence = evidence_rows(summary, validation, visual, notes.get("coverage") or {})
                 if evidence:
                     review = {**(review or {"kind": "delivery", "outcome": summary}), **evidence}
-                metrics = delivery_metrics(review_file(base / "workflow-timing.json", task_timing, ({}, {})), calls)
+                timing = review_file(base / "workflow-timing.json", task_timing, ({}, {}))
+                metrics = delivery_metrics(timing, calls)
+                if timing[0].get("seconds"):
+                    metrics.update(session_timing(timing[0], ledger))
+                else:
+                    clock = board_timing(state, ledger, state.get("ended_at") or state.get("updated") or time.time())
+                    if clock["seconds"]:
+                        totals = clock["seconds"]
+                        metrics.update(seconds=totals, partial=clock["partial"], unknown=clock["unknown"],
+                                       work=totals["execution"] + totals["repair"], wait=totals["human"] + totals["technical"])
+
             artifacts = self.artifacts(state)
             visual = {item["id"] for item in artifacts}
             design = self.design(state) if "prototype" in visual else None
@@ -3202,7 +3342,7 @@ class Board:
                 "decisions": self.decisions(state), "review_notes": state.get("review_notes") or {},
                 "gate_problems": state.get("gate_problems") or [],
                 "unrelated": state.get("unrelated", []), "suspect": state.get("suspect", []),
-                "efficiency": self.efficiency(state, spent), "preflight": state.get("preflight", []),
+                "efficiency": self.efficiency(state, spent, ledger), "preflight": state.get("preflight", []),
                 "environment_block": state.get("environment_block"), "repeated": state.get("repeated"),
                 "overlap": state.get("overlap"),
                 "artifacts": artifacts, "design": design, "preview": preview,
@@ -3212,6 +3352,7 @@ class Board:
                 "repairs": repairs, "repairing": repairing, "avatar": avatar,
                 **self.agent_view(state),
                 "transition_at": (state.get("history") or [{}])[-1].get("at"),
+                "product_batch": state.get("product_batch", []) if status == "blocked" else [],
                 "options": options, "paused_until": (state.get("paused") or {}).get("until"),
                 "queue_position": queue.get(state["id"]),
                 "paused_by_user": bool((state.get("paused") or {}).get("manual")),
@@ -3275,7 +3416,7 @@ class Board:
         shown = {feature["id"] for feature in latest[:CLOSED_SHOWN]}
         return [feature for feature in features if feature["status"] != "done" or feature["id"] in shown]
 
-    def efficiency(self, state, spent):
+    def efficiency(self, state, spent, ledger=None):
         # Keep idle event streams quiet between minute ticks.
         now = state.get("ended_at") or max(state.get("updated") or 0, int(time.time() // 60) * 60)
         attempts = state.get("attempts", [])
@@ -3293,7 +3434,7 @@ class Board:
         spent = spent or {}
         retries = [(attempts[i-1].get("cause") if i else None) or "Reintento solicitado"
                    for i, a in enumerate(attempts) if a.get("action") == "retry"]
-        return {"flow": flow_metrics(state), "active": int(active), "blocked": int(blocked) if "blocks" in state else None,
+        return {"timing": board_timing(state, ledger or {}, now), "flow": flow_metrics(state), "active": int(active), "blocked": int(blocked) if "blocks" in state else None,
                 "waiting": max(0, int(now - (state.get("started_at") or now) - active - blocked)),
                 "uncached": max(0, spent.get("input", 0) - spent.get("cached", 0)),
                 "cache": round(100 * spent.get("cached", 0) / max(1, spent.get("input", 0))),
@@ -3893,6 +4034,8 @@ class Board:
                     return
                 path = Path(state["path"])
                 self.admission(state, path if state["stage"] == "integration" and path.is_dir() else self.root)
+            if action == "answer" and state.get("product_batch"):
+                feedback = event["answer"]
             reason = note or {"retry": "Reintento" + (f": {feedback}" if feedback else ""),
                               "revise": "Cambios pedidos: " + feedback, "answer": "Respuesta: " + feedback,
                               "allow": "Orden permitida: " + state.get("command", "")}.get(action, "")
@@ -3903,10 +4046,10 @@ class Board:
             if state.get("blocks") and not state["blocks"][-1].get("until"):
                 state["blocks"][-1]["until"] = time.time()
                 if action == "answer" and not state.get("command"):
-                    state["blocks"][-1]["answer"] = feedback[:500]
+                    state["blocks"][-1]["answer"] = feedback if state.get("product_batch") else feedback[:500]
             state.update(running=event["type"], started=time.time(), last=event, start_node=node)
             for key in ("environment_block", "repeated", "overlap", "error", "blocked", "blocker", "options", "halt_node", "conflict", "finish_reason", "paused",
-                        "needs_user", "reason", "escalated", "waiting", "command"):
+                        "needs_user", "reason", "escalated", "waiting", "command", "product_batch"):
                 state.pop(key, None)
             self.save(state)
             record_metric(self.store / f"{feature}.agent.jsonl", action=action, step_started=time.time(), node=node)
@@ -3985,6 +4128,7 @@ class Board:
             question = state.get("blocked") or state.get("escalated")
             require(question, "No hay ninguna pregunta pendiente")
             if action == "allow":
+                require(not state.get("product_batch"), "Las decisiones de producto no conceden permisos")
                 command_line = state.get("command", "")
                 require(command_line, "No hay ninguna orden que permitir")
                 permits = self.permits(state)
@@ -3992,6 +4136,16 @@ class Board:
                 permit_file(permits, command_line).write_text(command_line, encoding="utf-8")
                 feedback = f"The user allowed the command `{command_line}`: run it now, exactly as written, once."
             require(feedback, "Escribe una respuesta")
+            if state.get("product_batch"):
+                try:
+                    answers = json.loads(feedback)
+                except ValueError:
+                    answers = None
+                batch = state["product_batch"]
+                require(isinstance(answers, list) and len(answers) == len(batch)
+                        and all(isinstance(v, str) and v.strip() for v in answers), "Responde a cada pregunta")
+                feedback = "\n".join(f"{i}. {item['question']} — {value.strip()}"
+                                     for i, (item, value) in enumerate(zip(batch, answers), 1))
             self.keep_instruction(state, feedback, action, author)
             if state.get("budget_exhausted"):
                 # The orchestrator asked with the budget spent: the user's answer to it extends the budget.
@@ -4385,7 +4539,9 @@ class Board:
             state["repeated"] = bool(previous and not state.get("command"))
             if state["repeated"]:
                 state["escalated"] = "Bloqueo repetido. Revisar con el operador."
-            blocks.append({"key": key, "at": time.time()})
+            blocks.append({"key": key, "at": time.time(),
+                           "kind": "human" if state.get("waiting") == "user" or state.get("command") else "technical",
+                           "questions": len(state.get("product_batch", [])) or int(state.get("waiting") == "user")})
             state["blocked"] = str(question)
             state["options"] = question.options
             state["halt_node"] = self.live_node(state)[0]
@@ -4431,6 +4587,9 @@ class Board:
     def add_wait(state, name, seconds):
         times = state.setdefault("wait_seconds", {})
         times[name] = times.get(name, 0) + max(0, seconds)
+        if seconds > 0.001:
+            end = time.time()
+            state.setdefault("resource_waits", []).append({"at": end - seconds, "until": end, "name": name})
 
     @contextmanager
     def phase_slot(self, state, event):
@@ -4564,6 +4723,7 @@ class Board:
     def settle(self, state, path, result):
         """Apply where a turn ended: a gate, a question, the close. Returns the next event or None."""
         wait = result["wait"]
+        batch = product_batch(result)
         options = [line.strip(" -•*") for line in result["options"].splitlines() if line.strip(" -•*")][:4]
         if wait == "validate":
             if (state.get("approved") or {}).get("gate") != "design" or state.get("validating") or state.get("reapprove"):
@@ -4597,6 +4757,9 @@ class Board:
                         self.save(state)
                         return event
                 state["environment_block"] = checks
+                options = []
+            if batch:
+                state["product_batch"] = batch
                 options = []
             state["command"] = command
             if command:
@@ -4805,6 +4968,9 @@ class Board:
                   "options (two to four, one per line, your recommendation first) with user or blocked; command, with "
                   "user, the exact system command you ask permission to run. For command permissions always use "
                   "wait user, fill command and leave options empty. Only the board can offer the allow action. "
+                  'For 2–4 independent product choices use wait user, a Spanish question heading and options as '
+                  'a single string batch:[{"question":"¿…?","options":["A","B"]},...] with 2–4 options each, '
+                  'recommended first. Keep command and gate empty. Never batch permissions or approvals. '
                   "summary, Spanish Markdown for the card "
                   "and the gate, at the implementation gate in these sections: " + ", ".join(flow.review) +
                   f"; subject, once the implementation is done: {flow.subject.get('rule', SUBJECT_RULE)}; details, "
@@ -6060,7 +6226,9 @@ class Bot:
                  if self.board.flow.items.get("coordination") else "")
         return (f"Use feature-propose from {self.board.flow.folder.parent / 'feature-propose' / 'SKILL.md'} "
                 f"for the project {self.board.root}. Work read-only: never write or register a draft. "
-                "Interview one decision at a time; when agreed present the complete scope for confirmation. "
+                "Group independent scope decisions in one numbered reply with recommended choices per question "
+                "and empty options for a batch. Ask for numbered answers. Resolve missing or dependent choices "
+                "separately. When agreed present the complete scope for confirmation. "
                 "Return strings: reply in Spanish; state decision or confirm; options as one per line; "
                 "proposal empty for decision, otherwise a JSON object with id, title, summary, motivation, scope "
                 "(Markdown bullets), impact, areas (array), depends_on (array), visual (boolean). "
@@ -6705,7 +6873,13 @@ def board_metrics(store, since=0.0):
             verdicts = [h for h in handoffs if h.get("role") in ("validator", "visual")]
             first_pass = bool(state.get("integrated_head") and verdicts and not opens
                               and all(h.get("outcome") == "accept" and not h.get("problems") for h in verdicts))
+        timing_base = Path(state.get("path") or store.parent.parent).resolve() / "docs/features" / ident
+        if not timing_base.is_dir():
+            timing_base = store.parent.parent.resolve() / "docs/features/archive" / ident
+        times, _ = review_file(timing_base / "workflow-timing.json", task_timing, ({}, {}))
+        clock = session_timing(times, ledger) or board_timing(state, ledger, state.get("ended_at") or time.time())
         report.append({
+            "timing": clock,
             "id": ident, "calls": len(calls), "flow": flow_metrics(state),
             "started_at": started, "mode": state.get("mode"), "visual": state.get("visual"),
             "policy_version": state.get("policy_version"), "contract": state.get("contract"),
@@ -6714,7 +6888,7 @@ def board_metrics(store, since=0.0):
                 "exception" if state.get("error") else state.get("stage", "incomplete")),
             "integrated_head": state.get("integrated_head"), "integrated_tree": state.get("integrated_tree"),
             "first_pass": first_pass and not history, "open_findings": opens,
-            "defect_returns": len(returns) if history else len(defects),
+            "defect_returns": len(rounds) if history else len(defects),
             "resubmissions": sum(entry.get("kind") == "repeat" for entry in returns),
             "invalid_returns": sum(entry.get("kind") == "invalid" for entry in returns),
             "self_corrections": sum(len(event.get("self_corrections", ())) for event in handoffs),

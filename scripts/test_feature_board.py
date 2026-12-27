@@ -2920,6 +2920,48 @@ class OrchestratorTest(BoardCase):
             return result("approval", gate=gate, summary="## Resumen", **fields)
         return turn
 
+    def test_session_timing_infers_repairs_without_mutating_the_cache(self):
+        times = dict(seconds=dict(execution=12, repair=0, human=2, technical=0),
+                     observed={"implementer"}, implementations=[(0, 7), (9, 14)])
+        ledger = dict(handoffs=[dict(role="validator", outcome="revise", at=8)])
+        for _ in range(2):
+            timing = board_module.session_timing(times, ledger)
+            self.assertEqual(timing["missing_roles"], ["validator"])
+            self.assertEqual(timing["seconds"], dict(execution=7, repair=5, human=2, technical=0))
+        self.assertEqual(times["seconds"]["repair"], 0)
+
+    def test_batch_decisions_require_every_answer_and_no_permissions(self):
+        rows = [{"question": "¿Qué cuenta?", "options": ["Familia", "Personal"]},
+                {"question": "¿Cuántas?", "options": ["Dos", "Una"]}]
+        raw = "batch:" + json.dumps(rows)
+        for kwargs in ({"command": "npm ci"}, {"gate": "design"}):
+            with self.assertRaises(board_module.Correction):
+                board_module.product_batch(result("user", options=raw, **kwargs))
+        self.script = [lambda state, event: result("user", question="Dos decisiones", options=raw)]
+        state = self.act("start")
+        self.assertEqual(self.view()["product_batch"], rows)
+        self.assertEqual(self.view()["efficiency"]["flow"]["questions"], 2)
+        for action, text in [("answer", '["Una"]'), ("allow", ""), ("answer", '["Una"," "]')]:
+            with self.assertRaises(board_module.WorkflowError):
+                self.board.event_of(state, action, text)
+        self.script = [self.approval()]
+        self.act("answer", json.dumps(["Personal", "Tres"]))
+        self.assertIn("¿Cuántas? — Tres", self.calls[-1][1])
+        self.assertEqual(self.board.load("example")["blocks"][-1]["answer"], self.calls[-1][1])
+        self.assertFalse(self.view()["product_batch"])
+
+    def test_board_timing_does_not_double_count_waits_or_repeated_reports(self):
+        state = dict(started_at=1, attempts=[dict(started=1, ended=10), dict(action="approve", started=15, ended=25)],
+                     blocks=[dict(kind="human", at=4, until=6)], resource_waits=[dict(at=16, until=17)])
+        ledger = dict(handoffs=[dict(outcome="revise", at=2, problems=["bad"]),
+                                dict(outcome="revise", at=3), dict(outcome="revise", at=8, duplicate_of="h-2"),
+                                dict(outcome="implemented", at=19)])
+        timing = board_module.board_timing(state, ledger, 25)
+        self.assertEqual(timing["seconds"], dict(execution=8, repair=8, human=7, technical=1))
+        self.assertFalse(timing["partial"])
+        state["attempts"][1]["action"] = "retry"
+        self.assertEqual(board_module.board_timing(state, ledger, 25)["unknown"], 5)
+
     def test_TECH_permission_suggestion_requires_a_structured_command(self):
         self.script = [
             lambda state, event: result("blocked", question="¿Autorizas la instalación?",

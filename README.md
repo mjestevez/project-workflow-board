@@ -401,3 +401,9 @@ Para consultar el catálogo visual sin conexión, ejecuta `python3 -B scripts/re
 ## Galería del equipo
 
 Ejecuta `node scripts/galeria.cjs` desde la raíz y abre `docs/equipo/equipo.html` en el navegador. Selecciona una actividad para comparar las animaciones o pulsa un nombre para ver todos sus estados. Los nombres se usan solo en la galería. El manifiesto sigue asignando los personajes por rol.
+
+## Decisiones agrupadas y tiempos
+
+El tablero reúne hasta cuatro decisiones independientes con opciones y respuesta libre por pregunta. El orquestador usa `wait=user` y el prefijo `batch:` en `options` seguido de una lista JSON de objetos con `question` y `options`. La aplicación comprueba todas las respuestas antes de continuar. Los permisos y las aprobaciones se tramitan por separado.
+
+El panel de eficiencia y el comando `metrics` distinguen ejecución, reparación, espera humana, espera técnica y tiempo sin clasificar. Los intervalos del flujo tienen prioridad en la revisión. Si faltan, se cruzan los intentos del tablero con las devoluciones y esperas registradas. El tiempo de reparación del tablero abarca la actividad entre una devolución válida y la entrega siguiente, descontando esperas identificadas. Los datos parciales se indican expresamente.
